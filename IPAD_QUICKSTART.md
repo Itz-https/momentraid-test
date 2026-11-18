@@ -1,0 +1,36 @@
+# MomentRaid — iPad first test (GitHub Codespaces)
+
+Goal: turn a short video that **you own or have permission to edit** into a vertical clip. **Do not add creator accounts or API keys yet.**
+
+## First step — create a PRIVATE GitHub repository
+
+1. In iPad Safari, open https://github.com/new
+2. Under *Repository name*, enter `momentraid-test`.
+3. Select **Private**.
+4. Select **Add a README file** to initialize the repository.
+5. Tap **Create repository**.
+6. Return to ChatGPT and say **Done**. ChatGPT can then use the connected GitHub integration to add the project files, subject to repository permissions.
+
+## After the project files appear in the repo
+
+1. Open the repository in Safari, tap **Code** → **Codespaces** → **Create codespace on main**.
+2. The included `.devcontainer/devcontainer.json` installs Python packages and FFmpeg in your Codespace. Do not proceed until setup completes.
+3. Open **Terminal** in Codespaces and enter:
+
+   ```bash
+   python app.py
+   ```
+
+4. Open the **Ports** tab and open port `8000` in Safari. Ensure its visibility is **Private**, not Public.
+5. In MomentRaid's dashboard, select **Instant Short maker** and upload a short gameplay video you own. Check the rights checkbox and tap process. The clip should appear in **Your clip library**.
+6. When finished, stop the server with `Ctrl+C` (using the Codespaces terminal) and stop the Codespace in GitHub to avoid unnecessary billing/usage.
+
+## Important caveats
+
+- This is an upload-to-Shorts test, not a reliable unattended 24/7 recorder.
+- Codespaces is temporary development infrastructure, **not** an always-on recording server.
+- Keep port `8000` **Private**. This app has no account system. If someone else can reach the port, they may be able to upload or access clips.
+- Do **not** commit `.env` files, access tokens, copyrighted video or recordings to GitHub.
+- Automatic YouTube/Twitch stream detection has not been verified against actual creator streams yet.
+- YouTube and other platform rules may restrict automated stream downloading even if the creator consents. Prefer recordings supplied directly by participating creators.
+- Codespaces usage and storage can incur charges beyond your allowance. Review https://github.com/settings/billing before using it for long sessions.
