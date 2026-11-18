@@ -1,1 +1,139 @@
-# momentraid-test
+# MomentRaid Live — real livestream watcher + Shorts generator (MVP)
+
+Self-hosted web dashboard for **authorized** YouTube/Twitch livestream recording and **real** vertical MP4 clip creation.
+
+## Features actually implemented
+
+| Feature | Status |
+|---|---|
+| Web dashboard + library with MP4 preview/download | ✅ |
+| Upload an MP4/MOV/MKV/WebM to generate 9:16 Shorts | ✅ Works without API keys |
+| Find energetic moments from audio peaks/contrast | ✅ Heuristic, **not AI understanding** |
+| Portrait video with full-width gameplay and blurred side/background + title overlay | ✅ |
+| Optional on-device speech-to-text captions (faster-whisper) | ✅ If installed/enabled; extra processing |
+| Watch YouTube channel IDs or @handles for LIVE streams | ✅ Needs YouTube Data API key + quota |
+| Watch Twitch usernames for LIVE streams | ✅ Needs Twitch developer app keys |
+| Start recording detected lives via Streamlink + FFmpeg | ✅ Best-effort, platform support/permissions required |
+| Save the complete livestream locally | ✅ Full recording merged from 10-minute segments when the stream ends |
+| Automatically make clips when the livestream ends | ✅ After recording completes |
+| Optional Telegram ready notifications | ✅ Needs bot token and chat ID |
+| X/Twitter live support | ❌ Not included in MVP |
+| Auto-post to YouTube Shorts/Instagram Reels | ❌ Deliberately not enabled |
+| Semantic AI understanding, face tracking, pro motion graphics | ❌ Roadmap |
+| 24/7 operation without your computer/server running | ❌ Requires always-on host |
+
+### Important copyright and platform rules
+
+Only use this app for **your own streams**, a creator you represent, or content for which you have necessary rights and an authorized capture method. YouTube's terms restrict downloading/copying video without permitted authorization, and editing a video doesn't automatically grant redistribution rights. Platform-approved clips/VOD downloads and direct creator-supplied recordings are preferred. Streamlink does not bypass DRM, restrictions, paywalls, or access controls. The permissions checkbox is an acknowledgment, not proof of actual rights.
+
+## 1. Install
+
+You'll need a **computer or Linux server** with **Python 3.11+**, **FFmpeg** and disk space. This is a Python web application, not a GitHub Pages site. You may *open the dashboard on an iPad*, but the recording/processing engine must run elsewhere.
+
+Install FFmpeg:
+- macOS: `brew install ffmpeg` (requires Homebrew)
+- Windows: `winget install Gyan.FFmpeg` (open a new terminal afterwards)
+- Ubuntu/Debian: `sudo apt update && sudo apt install ffmpeg`
+
+Unzip the project, open a terminal in the `momentraid-live` folder and run:
+
+```bash
+python -m venv .venv
+```
+
+Activate it:
+- Mac/Linux: `source .venv/bin/activate`
+- Windows PowerShell: `.venv\Scripts\Activate.ps1`
+
+Then:
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env  # Mac/Linux. On Windows, manually copy this file.
+python app.py
+```
+
+Open **http://127.0.0.1:8000** on the same device. The web app starts automatically monitoring saved creators while the server is running.
+
+**First try:** Skip all API keys. Upload your own 60–120 second gameplay video under **Instant Short maker**. Once processing finishes, scroll down to **Your clip library**. This tests the core video editing pipeline end to end.
+
+## 2. Enable automatic live detection
+
+Make a copy of `.env.example` named `.env`, edit the values, and restart the app.
+
+### YouTube
+
+1. Create a project in [Google Cloud Console](https://console.cloud.google.com/).
+2. Enable **YouTube Data API v3** and create an API key. Restrict and protect your key appropriately.
+3. Add `YOUTUBE_API_KEY=...` to `.env`.
+4. Add a YouTube channel by `@handle`, `https://www.youtube.com/@handle` or `UC...` channel ID.
+
+The app uses the official `channels.list(forHandle=...)` and `search.list(eventType=live)` methods. As of November 2026, YouTube documents a *default quota of 100 search.list calls per day*, separate from general daily units. The app polls **once per 20 minutes per channel**, so a single channel uses up to ~72 searches per day; **two continuously monitored YouTube channels can exceed the default search quota**. Manual checks also consume calls. Live detection can be up to 20 minutes late and can miss short streams. Actual recording is best-effort and depends on platform availability and rights; no guarantee for every YouTube live.
+
+### Twitch
+
+1. Create a developer application on [Twitch Developer Console](https://dev.twitch.tv/console/apps).
+2. Put the app's Client ID and Client Secret in `.env`.
+3. Add a Twitch creator username or channel URL in the dashboard.
+
+Twitch uses the official **Get Streams** API with an app access token. It checks about every 2 minutes. Recording uses Streamlink and can fail if stream access is restricted or changes.
+
+### Telegram alerts (optional)
+
+Create a Telegram bot with BotFather, start a chat with the bot, obtain your chat ID, then set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env`. Telegram notifications are sent when a stream is detected, when a clip is ready, and when the job completes. If Telegram isn't configured, the dashboard still works and refreshes every 12 seconds.
+
+## 3. Optional local captions
+
+The base app intentionally does **not** install a giant AI model. To add automatically transcribed captions:
+
+```bash
+pip install faster-whisper
+```
+
+Set `ENABLE_CAPTIONS=true` in `.env`, restart, and try an upload. The first use downloads a Whisper model (`WHISPER_MODEL=tiny` by default). It uses local CPU, may take time, and caption quality can be inaccurate for gameplay or mixed-language speech. Requires FFmpeg with `ass` subtitle filter. Otherwise clips still render, without captions. Auto-captions are not required for the base pipeline.
+
+## 4. How it works, in plain English
+
+- **Watcher** checks authorized creator accounts through YouTube or Twitch APIs.
+- **Streamlink** reads a supported livestream; **FFmpeg** writes 10-minute video chunks.
+- After the stream ends, FFmpeg merges those chunks into `data/recordings/<job>/full_stream.mkv`.
+- The **highlight estimator** listens for louder, more dynamic stretches. This is a basic algorithm and may miss jokes, plot reveals, visual-only events, or exciting moments without loud audio.
+- **Editor** makes short 720×1280, H.264 portrait MP4s. It keeps horizontal gameplay visible against a blurred background, overlays a headline, and can optionally transcribe captions.
+- Files live in `data/`; **Clip library** serves generated clips for review and download.
+
+Uploads generate clips in a background thread. Livestreams only produce clips **after the recording ends** (not midstream yet). Videos are *not* automatically posted to social platforms.
+
+### Recommended roadmap
+
+1. **V1 (this repo)**: reliable upload→Shorts pipeline, plus permission-based auto-watch and capture.
+2. **V2**: process live segments before stream ends, built-in chat spikes/markers and game-event highlights.
+3. **V3**: opt-in multimodal AI scoring, speech/visual cues, speaker/face tracking, better framing, animated word-level captions.
+4. **V4**: review/editor with timelines and quality presets, multi-channel scale, secure accounts, object storage, approved publish integrations.
+
+## 5. Cost and hosting
+
+- Local development: software is free/open source. You pay for your own electricity, compute, storage and internet.
+- Optional **always-on VPS**: usually paid; needs sufficiently powerful CPU, storage and bandwidth. Video editing can be compute-heavy. A free web hosting tier or GitHub Pages **will not keep a continuous recorder running**.
+- An iPad is fine for the **browser interface**. It cannot independently host this Python/FFmpeg server using Safari.
+- The app has **no account/login system**. It binds to `127.0.0.1` by default. **Never open it to the public internet as-is**; use an authenticated private tunnel or add authentication/HTTPS before remote deployment.
+- Respect API quotas, creator/platform licensing, clip review, and upload rights.
+
+## Troubleshooting
+
+- **`ModuleNotFoundError`**: activate `.venv`, then `pip install -r requirements.txt`.
+- **`ffmpeg not found`**: install FFmpeg and reopen the terminal.
+- **API key missing**: edit `.env` and restart `python app.py`.
+- **YouTube 403 quota error**: reduce monitored YouTube creators/polls, and check Google Cloud quotas.
+- **Stream detected, recording fails**: inspect `data/recordings/<job>/recorder.log`. Some streams are inaccessible or not supported by Streamlink. Have the creator share their recording instead.
+- **No good highlights**: the first version scores audio; pick a higher-energy game recording or improve its scoring in `engine.py`.
+- **Status stuck after shutdown**: the app must remain running to record; it marks interrupted jobs after a restart.
+
+## Verify without API keys
+
+Run `pytest -q` (install `pytest` if needed), or upload a short authorized sample video. Tests cover parsing, ranking and an actual FFmpeg MP4 clip render.
+
+MIT licensed. This is a **working MVP**, not a production SaaS or a guaranteed YouTube/Twitch recorder.
+
+## iPad via GitHub Codespaces
+
+For the shortest first test on an iPad, see [IPAD_QUICKSTART.md](IPAD_QUICKSTART.md). The devcontainer installs FFmpeg and Python dependencies. Keep the forwarded web port **private** and test only with content you're authorized to edit.
