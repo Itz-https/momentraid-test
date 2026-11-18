@@ -60,38 +60,50 @@ def energy_curve(path: Path) -> list[float]:
 
 def choose_highlights(energy: list[float], duration: float, count: int = 5,
                       length: int = 32) -> list[tuple[float, float, float]]:
-    """Return (start_sec, length_sec, score), high-score first and non-overlapping."""
-    if duration <= 0:
+    """Rank energetic audio moments, keeping brief peaks and context around them.
+
+    This is a heuristic: it has NO understanding of gameplay or speech meaning.
+    """
+    if duration <= 0 or count < 1:
         return []
     clip_length = min(float(length), duration)
-    n = int(math.ceil(duration))
+    max_start = max(duration - clip_length, 0.0)
     if not energy or max(energy) < 0.0001:
-        max_start = max(duration - clip_length, 0)
-        starts = [max_start * (i + 0.5) / count for i in range(count)] if count else []
-        return [(round(min(s, max_start), 1), round(clip_length, 1), 0) for s in starts
-                if duration > 0][:max(1, int(duration / max(clip_length, 1)))]
+        # Silent clips cannot be meaningfully ranked: pick evenly spaced candidates.
+        starts = np.linspace(0, max_start, min(count, max(1, int(duration / clip_length))), endpoint=True)
+        return [(round(float(s), 1), round(clip_length, 1), 0.0) for s in starts]
+
     e = np.asarray(energy, dtype=np.float64)
+    # Include regularly spaced windows, plus extra windows with a little lead-in
+    # before especially active 3-second audio moments.
+    smoothed = np.convolve(e, np.ones(3) / 3, mode="same")
+    peaks = np.argsort(smoothed)[-min(40, len(smoothed)):]
+    starts = {0.0, max_start}
+    starts.update(float(min(max_start, s)) for s in np.arange(0, max_start + 1, 4.0))
+    starts.update(float(min(max_start, max(0, int(p) - clip_length * .4))) for p in peaks)
+
     candidates = []
-    last_start = max(0, duration - clip_length)
-    possible = list(np.arange(0, last_start + 0.1, 4.0))
-    if not possible or possible[-1] < last_start:
-        possible.append(last_start)
-    for start in possible:
-        segment = e[int(start):int(min(len(e), start + clip_length))]
+    for start in sorted(starts):
+        i = int(start)
+        segment = e[i:min(len(e), int(math.ceil(start + clip_length)))]
         if not segment.size:
             continue
-        spikes = float(np.percentile(segment, 92))
+        peak = float(np.percentile(segment, 95))
         avg = float(np.mean(segment))
-        changes = float(np.mean(np.abs(np.diff(segment)))) if segment.size > 1 else 0
-        score = 0.56 * spikes + 0.30 * avg + 0.14 * changes
-        candidates.append((float(start), clip_length, score))
+        change = float(np.percentile(np.abs(np.diff(segment)), 90)) if segment.size > 1 else 0.0
+        history = e[max(0, i - 60):i]
+        baseline = float(np.median(history if history.size else e))
+        novelty = min(3.0, max(0.0, (peak - baseline) / max(0.05, baseline)))
+        score = .50 * peak + .20 * avg + .15 * change + .15 * novelty * peak
+        candidates.append((start, clip_length, score))
+
     selected = []
-    for candidate in sorted(candidates, key=lambda c: c[2], reverse=True):
-        start, length, _ = candidate
-        if all(max(0, min(start + length, s + l) - max(start, s)) < 0.20 * min(length, l)
+    for start, length, score in sorted(candidates, key=lambda c: c[2], reverse=True):
+        if any(max(0, min(start + length, s + l) - max(start, s)) > .20 * min(length, l)
                for s, l, _ in selected):
-            selected.append(candidate)
-        if len(selected) >= count:
+            continue
+        selected.append((round(start, 1), round(length, 1), float(score)))
+        if len(selected) == count:
             break
     return selected
 
