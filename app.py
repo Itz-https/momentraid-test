@@ -1,0 +1,481 @@
+"""MomentRaid Live — a self-hosted livestream watcher and Shorts generator.
+
+Run locally with: python app.py
+Requires FFmpeg. Automatic recording is ONLY for streams you have rights to capture.
+The server is loopback-only by default and intentionally has no public auth.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import requests
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
+
+from engine import ProcessingError, make_highlights
+
+ROOT = Path(__file__).parent.resolve()
+load_dotenv(ROOT / ".env")
+DATA = Path(os.getenv("MOMENTRAID_DATA_DIR", str(ROOT / "data"))).resolve()
+DATA.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA / "momentraid.sqlite3"
+CHUNKS = DATA / "recordings"
+UPLOADS = DATA / "uploads"
+CLIPS = DATA / "clips"
+for folder in (CHUNKS, UPLOADS, CLIPS):
+    folder.mkdir(parents=True, exist_ok=True)
+INDEX = ROOT / "index.html"
+YT_KEY = os.getenv("YOUTUBE_API_KEY", "")
+TWITCH_ID = os.getenv("TWITCH_CLIENT_ID", "")
+TWITCH_SECRET = os.getenv("TWITCH_CLIENT_SECRET", "")
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
+CLIP_COUNT = min(max(int(os.getenv("CLIPS_PER_STREAM", "5")), 1), 12)
+ENABLE_CAPTIONS = os.getenv("ENABLE_CAPTIONS", "false").lower() in ("true", "1", "yes")
+MAX_UPLOAD_BYTES = 1024 * 1024 * 1024 * 2  # 2 GiB
+check_lock = threading.Lock()
+stop_event = threading.Event()
+twitch_token = {"value": "", "expires": 0}
+
+
+def utcnow():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def connect():
+    db = sqlite3.connect(DB_PATH, timeout=30)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA busy_timeout=30000")
+    return db
+
+
+def setup_db():
+    with connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS channels (
+            id TEXT PRIMARY KEY, platform TEXT NOT NULL, handle TEXT NOT NULL,
+            channel_id TEXT DEFAULT '', active INTEGER DEFAULT 1, rights INTEGER NOT NULL,
+            last_checked TEXT DEFAULT '', status TEXT DEFAULT 'waiting',
+            error TEXT DEFAULT '', last_live_id TEXT DEFAULT '', next_check REAL DEFAULT 0,
+            UNIQUE(platform, handle))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+            id TEXT PRIMARY KEY, channel_id TEXT, creator TEXT NOT NULL,
+            platform TEXT NOT NULL, stream_id TEXT DEFAULT '',
+            stream_url TEXT DEFAULT '', title TEXT DEFAULT '',
+            status TEXT NOT NULL, started TEXT, ended TEXT, error TEXT DEFAULT '',
+            recording TEXT DEFAULT '')""")
+        db.execute("""CREATE TABLE IF NOT EXISTS clips (
+            id TEXT PRIMARY KEY, job_id TEXT NOT NULL, path TEXT NOT NULL,
+            start REAL DEFAULT 0, duration REAL DEFAULT 0, score REAL DEFAULT 0,
+            created TEXT NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
+        # A restart interrupts in-progress work: show this rather than leaving a fake running state.
+        db.execute("UPDATE jobs SET status='interrupted', error='App stopped or restarted while this job was running' WHERE status IN ('recording','processing','queued')")
+
+
+def select(sql, params=()):
+    with connect() as db:
+        return [dict(row) for row in db.execute(sql, params).fetchall()]
+
+
+def modify(sql, params=()):
+    with connect() as db:
+        return db.execute(sql, params).rowcount
+
+
+def notification(message: str):
+    if not (TELEGRAM_TOKEN and TELEGRAM_CHAT):
+        return
+    try:
+        requests.post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
+                      json={"chat_id": TELEGRAM_CHAT, "text": message[:3900]}, timeout=10)
+    except requests.RequestException:
+        pass
+
+
+def parse_creator(platform: str, raw: str):
+    raw = raw.strip()
+    if not raw:
+        raise ValueError("Paste a creator handle or channel URL")
+    path = raw
+    if raw.startswith(("https://", "http://")):
+        parts = urlsplit(raw)
+        domain = (parts.hostname or "").lower()
+        if platform == "youtube" and domain not in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+            raise ValueError("Enter a youtube.com channel URL")
+        if platform == "twitch" and domain not in ("twitch.tv", "www.twitch.tv"):
+            raise ValueError("Enter a twitch.tv channel URL")
+        path = parts.path
+    if platform == "youtube":
+        path = path.strip("/")
+        if path.startswith("@"):
+            path = path.split("/")[0]
+        if path.startswith("channel/"):
+            path = path[8:].split("/")[0]
+        if re.fullmatch(r"UC[A-Za-z0-9_-]{22}", path):
+            return path
+        if re.fullmatch(r"@[A-Za-z0-9._-]{3,30}", path):
+            return path
+        raise ValueError("Use @creator or youtube.com/channel/UC... (not a video URL)")
+    if platform == "twitch":
+        handle = path.strip("/").split("/")[0].lower()
+        if re.fullmatch(r"[a-z0-9_]{3,25}", handle):
+            return handle
+        raise ValueError("Use a valid Twitch username or channel URL")
+    raise ValueError("Only YouTube and Twitch monitoring are supported in v1")
+
+
+def json_get(url, *, params, headers=None):
+    response = requests.get(url, params=params, headers=headers, timeout=20)
+    if response.status_code != 200:
+        details = response.text[:220]
+        raise RuntimeError(f"Platform API {response.status_code}: {details}")
+    return response.json()
+
+
+def youtube_live(channel: dict):
+    if not YT_KEY:
+        raise RuntimeError("Add YOUTUBE_API_KEY to .env first")
+    cid = channel["channel_id"]
+    if not cid:
+        handle = channel["handle"]
+        if handle.startswith("UC"):
+            cid = handle
+        else:
+            response = json_get("https://www.googleapis.com/youtube/v3/channels", params={
+                "part": "id", "forHandle": handle, "key": YT_KEY,
+            })
+            items = response.get("items", [])
+            if not items:
+                raise RuntimeError(f"Could not find YouTube handle {handle}")
+            cid = items[0]["id"]
+        modify("UPDATE channels SET channel_id=? WHERE id=?", (cid, channel["id"]))
+    # search.list uses the separate Search Queries quota (default 100 calls/day).
+    data = json_get("https://www.googleapis.com/youtube/v3/search", params={
+        "part": "snippet", "channelId": cid, "eventType": "live",
+        "type": "video", "maxResults": 5, "key": YT_KEY,
+    })
+    for item in data.get("items", []):
+        video_id = item.get("id", {}).get("videoId")
+        if video_id:
+            return {"id": video_id, "url": f"https://www.youtube.com/watch?v={video_id}",
+                    "title": item.get("snippet", {}).get("title", "YouTube live")}
+    return None
+
+
+def twitch_access_token():
+    if not (TWITCH_ID and TWITCH_SECRET):
+        raise RuntimeError("Add TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET to .env first")
+    if twitch_token["value"] and time.time() < twitch_token["expires"]:
+        return twitch_token["value"]
+    response = requests.post("https://id.twitch.tv/oauth2/token", params={
+        "client_id": TWITCH_ID, "client_secret": TWITCH_SECRET,
+        "grant_type": "client_credentials",
+    }, timeout=20)
+    response.raise_for_status()
+    result = response.json()
+    twitch_token["value"] = result["access_token"]
+    twitch_token["expires"] = time.time() + max(60, result.get("expires_in", 3600) - 300)
+    return twitch_token["value"]
+
+
+def twitch_live(channel: dict):
+    token = twitch_access_token()
+    data = json_get("https://api.twitch.tv/helix/streams",
+                    params={"user_login": channel["handle"]},
+                    headers={"Client-Id": TWITCH_ID, "Authorization": f"Bearer {token}"})
+    streams = data.get("data", [])
+    if not streams:
+        return None
+    s = streams[0]
+    return {"id": str(s["id"]), "url": f"https://www.twitch.tv/{channel['handle']}",
+            "title": s.get("title", "Twitch live")}
+
+
+def check_channel(channel: dict):
+    platform = channel["platform"]
+    return youtube_live(channel) if platform == "youtube" else twitch_live(channel)
+
+
+def safe_process_job(job_id: str, video: Path, creator: str):
+    modify("UPDATE jobs SET status='processing', recording=? WHERE id=?", (str(video), job_id))
+    def on_clip(item):
+        clip_id = uuid.uuid4().hex[:16]
+        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
+               (clip_id, job_id, item["path"], item["start"], item["length"], item["score"], utcnow()))
+        notification(f"✂️ MomentRaid: a Short is ready for {creator}. Open your local dashboard to view it.")
+    try:
+        make_highlights(video, CLIPS / job_id, creator, count=CLIP_COUNT,
+                        subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
+        modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
+        notification(f"✅ MomentRaid finished generating highlights for {creator}.")
+    except Exception as exc:
+        modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
+               (str(exc)[:1500], utcnow(), job_id))
+
+
+def merge_segments(parts: list[Path], target: Path):
+    if len(parts) == 1:
+        shutil.move(str(parts[0]), str(target))
+        return
+    listing = target.parent / "parts.txt"
+    # segment paths are generated by us; quoting here is still explicit.
+    listing.write_text("".join(f"file '{part.name}'\n" for part in parts), encoding="utf-8")
+    result = subprocess.run([
+        "ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+        "-i", str(listing), "-c", "copy", str(target),
+    ], capture_output=True, text=True, timeout=7200, cwd=target.parent)
+    listing.unlink(missing_ok=True)
+    if result.returncode or not target.exists() or target.stat().st_size < 1000:
+        target.unlink(missing_ok=True)
+        raise ProcessingError("Could not merge recorded parts. Individual segments are saved. "
+                              + result.stderr[-250:])
+    for part in parts:
+        part.unlink(missing_ok=True)
+
+
+def record_job(job_id: str, stream_url: str, creator: str):
+    if not shutil.which("ffmpeg"):
+        modify("UPDATE jobs SET status='failed', error='FFmpeg not found' WHERE id=?", (job_id,))
+        return
+    folder = CHUNKS / job_id
+    folder.mkdir(parents=True, exist_ok=True)
+    log_path = folder / "recorder.log"
+    proc_stream = None
+    proc_ffmpeg = None
+    try:
+        with log_path.open("wb") as log:
+            proc_stream = subprocess.Popen([
+                sys.executable, "-m", "streamlink", "--stdout", stream_url, "best",
+            ], stdout=subprocess.PIPE, stderr=log)
+            proc_ffmpeg = subprocess.Popen([
+                "ffmpeg", "-nostdin", "-hide_banner", "-v", "warning", "-i", "pipe:0",
+                "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "segment",
+                "-segment_time", "600", "-reset_timestamps", "1",
+                str(folder / "part_%04d.mkv"),
+            ], stdin=proc_stream.stdout, stderr=log)
+            proc_stream.stdout.close()
+            proc_ffmpeg.wait()
+            if proc_stream.poll() is None:
+                proc_stream.terminate()
+                proc_stream.wait(timeout=10)
+        parts = [p for p in sorted(folder.glob("part_*.mkv")) if p.stat().st_size > 1000]
+        if not parts:
+            tail = log_path.read_text(errors="ignore")[-750:]
+            raise ProcessingError("No playable recording produced. Platform access may be restricted. " + tail)
+        target = folder / "full_stream.mkv"
+        merge_segments(parts, target)
+        safe_process_job(job_id, target, creator)
+    except Exception as exc:
+        modify("UPDATE jobs SET status='failed', ended=?, error=? WHERE id=?",
+               (utcnow(), str(exc)[:1500], job_id))
+    finally:
+        for proc in (proc_ffmpeg, proc_stream):
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+
+
+def run_channel_check(channel: dict):
+    cadence = 20 * 60 if channel["platform"] == "youtube" else 120
+    modify("UPDATE channels SET next_check=?,last_checked=? WHERE id=?",
+           (time.time() + cadence, utcnow(), channel["id"]))
+    try:
+        live = check_channel(channel)
+        if live is None:
+            modify("UPDATE channels SET status='offline', error='' WHERE id=?", (channel["id"],))
+            return
+        modify("UPDATE channels SET status='live', error='' WHERE id=?", (channel["id"],))
+        if channel["last_live_id"] == live["id"]:
+            return
+        # Never re-record a live stream already seen (including if a prior attempt failed).
+        job_id = uuid.uuid4().hex[:16]
+        with connect() as db:
+            changed = db.execute("UPDATE channels SET last_live_id=? WHERE id=? AND last_live_id=?",
+                                 (live["id"], channel["id"], channel["last_live_id"])).rowcount
+            if not changed:
+                return
+            db.execute("""INSERT INTO jobs(id,channel_id,creator,platform,stream_id,stream_url,title,status,started)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (job_id, channel["id"], channel["handle"], channel["platform"],
+                 live["id"], live["url"], live["title"], "recording", utcnow()))
+        notification(f"🔴 MomentRaid detected {channel['handle']} live: {live['title']}\nRecording attempt started.")
+        threading.Thread(target=record_job, args=(job_id, live["url"], channel["handle"]),
+                         daemon=True, name=f"record-{job_id}").start()
+    except Exception as exc:
+        modify("UPDATE channels SET status='error', error=? WHERE id=?",
+               (str(exc)[:500], channel["id"]))
+
+
+def watcher():
+    while not stop_event.is_set():
+        channels = select("SELECT * FROM channels WHERE active=1 AND next_check <= ?", (time.time(),))
+        for channel in channels:
+            # Only one automatic poll checks a given channel at a time.
+            with check_lock:
+                run_channel_check(channel)
+        stop_event.wait(15)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    setup_db()
+    stop_event.clear()
+    worker = threading.Thread(target=watcher, daemon=True, name="channel-watcher")
+    worker.start()
+    yield
+    stop_event.set()
+    worker.join(timeout=3)
+
+
+app = FastAPI(title="MomentRaid Live", docs_url="/api/docs", lifespan=lifespan)
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return INDEX.read_text(encoding="utf-8")
+
+
+@app.get("/api/overview")
+def overview():
+    return {
+        "channels": select("SELECT * FROM channels ORDER BY rowid DESC"),
+        "jobs": select("SELECT * FROM jobs ORDER BY rowid DESC LIMIT 25"),
+        "clips": select("SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,clips.created,jobs.creator FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC LIMIT 50"),
+        "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
+                   "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
+                   "captions": ENABLE_CAPTIONS, "ffmpeg": bool(shutil.which("ffmpeg")),
+                   "interval_youtube_minutes": 20, "interval_twitch_seconds": 120},
+    }
+
+
+@app.post("/api/channels")
+def add_channel(platform: str = Form(...), creator: str = Form(...), rights: bool = Form(False)):
+    if not rights:
+        raise HTTPException(400, "Confirm you have permission to record and reuse this creator's content")
+    try:
+        handle = parse_creator(platform, creator)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if platform == "youtube" and not YT_KEY:
+        raise HTTPException(400, "YouTube monitoring needs YOUTUBE_API_KEY in .env")
+    if platform == "twitch" and not (TWITCH_ID and TWITCH_SECRET):
+        raise HTTPException(400, "Twitch monitoring needs TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET")
+    try:
+        modify("INSERT INTO channels(id,platform,handle,rights) VALUES(?,?,?,1)",
+               (uuid.uuid4().hex[:16], platform, handle))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "This creator is already being monitored") from None
+    return {"ok": True, "creator": handle}
+
+
+@app.post("/api/channels/{channel_id}/check")
+def check_now(channel_id: str):
+    rows = select("SELECT * FROM channels WHERE id=?", (channel_id,))
+    if not rows:
+        raise HTTPException(404, "Creator not found")
+    # Manual checks count toward API quota. Avoid rapid repeated requests.
+    if rows[0]["last_checked"]:
+        # minimum 60 sec between manually initiated checks
+        next_check = float(rows[0]["next_check"] or 0)
+        cadence = 20 * 60 if rows[0]["platform"] == "youtube" else 120
+        if time.time() < next_check - cadence + 60:
+            raise HTTPException(429, "Please allow at least 60 seconds between checks")
+    def do_check():
+        with check_lock:
+            run_channel_check(rows[0])
+    threading.Thread(target=do_check, daemon=True).start()
+    return {"ok": True, "message": "Checking in the background"}
+
+
+@app.post("/api/channels/{channel_id}/toggle")
+def toggle_channel(channel_id: str):
+    changed = modify("UPDATE channels SET active=1-active,next_check=0 WHERE id=?", (channel_id,))
+    if not changed:
+        raise HTTPException(404, "Creator not found")
+    return {"ok": True}
+
+
+@app.delete("/api/channels/{channel_id}")
+def delete_channel(channel_id: str):
+    # Existing recordings remain in your library.
+    changed = modify("DELETE FROM channels WHERE id=?", (channel_id,))
+    if not changed:
+        raise HTTPException(404, "Creator not found")
+    return {"ok": True}
+
+
+@app.post("/api/upload")
+def upload_video(file: UploadFile = File(...), rights: bool = Form(False)):
+    if not rights:
+        raise HTTPException(400, "Confirm this video is yours or licensed for editing")
+    name = (file.filename or "").lower()
+    if Path(name).suffix not in (".mp4", ".mov", ".mkv", ".webm"):
+        raise HTTPException(400, "Please upload MP4, MOV, MKV or WebM")
+    job_id = uuid.uuid4().hex[:16]
+    path = UPLOADS / f"{job_id}{Path(name).suffix}"
+    total = 0
+    try:
+        with path.open("wb") as output:
+            while chunk := file.file.read(1024 * 1024):
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "Maximum upload is 2 GB")
+                output.write(chunk)
+        if total < 1000:
+            raise HTTPException(400, "The uploaded file is empty or too small")
+        with connect() as db:
+            db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording)
+                VALUES(?,?,?,?,?,?,?)""",
+                (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued", utcnow(), str(path)))
+        threading.Thread(target=safe_process_job,
+                         args=(job_id, path, Path(name).stem[:30]), daemon=True).start()
+        return {"ok": True, "job_id": job_id}
+    except Exception:
+        if not select("SELECT id FROM jobs WHERE id=?", (job_id,)):
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        file.file.close()
+
+
+@app.get("/api/clips/{clip_id}/video")
+def clip_video(clip_id: str):
+    rows = select("SELECT path FROM clips WHERE id=?", (clip_id,))
+    if not rows:
+        raise HTTPException(404, "Clip not found")
+    path = Path(rows[0]["path"]).resolve()
+    if not path.is_relative_to(CLIPS.resolve()) or not path.is_file():
+        raise HTTPException(404, "Clip file is missing")
+    return FileResponse(path, media_type="video/mp4", filename=path.name,
+                        content_disposition_type="inline")
+
+
+@app.get("/api/clips/{clip_id}/download")
+def clip_download(clip_id: str):
+    rows = select("SELECT path FROM clips WHERE id=?", (clip_id,))
+    if not rows:
+        raise HTTPException(404, "Clip not found")
+    path = Path(rows[0]["path"]).resolve()
+    if not path.is_relative_to(CLIPS.resolve()) or not path.is_file():
+        raise HTTPException(404, "Clip file is missing")
+    return FileResponse(path, filename=path.name, media_type="video/mp4")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    # Do not expose publicly without proper authentication and HTTPS proxy.
+    uvicorn.run(app, host=os.getenv("MOMENTRAID_HOST", "127.0.0.1"),
+                port=int(os.getenv("PORT", "8000")))
