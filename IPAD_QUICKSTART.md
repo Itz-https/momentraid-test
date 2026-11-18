@@ -22,7 +22,7 @@ Goal: turn a short video that **you own or have permission to edit** into a vert
    ```
 
 4. Open the **Ports** tab and open port `8000` in Safari. Ensure its visibility is **Private**, not Public.
-5. In MomentRaid's dashboard, select **Instant Short maker** and upload a short gameplay video you own. Check the rights checkbox and tap process. The clip should appear in **Your clip library**.
+5. In MomentRaid's dashboard, select **Instant Short maker**, choose **Choose exact moment**, and upload a short gameplay video you own. Drag the start/end sliders, or use **Auto highlights** for automatic audio-based selection. Check the rights checkbox and tap process. The clip should appear in **Your clip library**.
 6. When finished, stop the server with `Ctrl+C` (using the Codespaces terminal) and stop the Codespace in GitHub to avoid unnecessary billing/usage.
 
 ## Important caveats
