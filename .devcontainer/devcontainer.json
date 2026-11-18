@@ -1,0 +1,15 @@
+{
+  "name": "MomentRaid (iPad test)",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.11-bookworm",
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": {
+      "label": "MomentRaid dashboard",
+      "onAutoForward": "notify"
+    }
+  },
+  "containerEnv": {
+    "MOMENTRAID_HOST": "0.0.0.0"
+  },
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y ffmpeg && pip install -r requirements.txt && pip install pytest httpx"
+}
