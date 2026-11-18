@@ -7,6 +7,7 @@ The server is loopback-only by default and intentionally has no public auth.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -26,7 +27,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
-from engine import ProcessingError, make_highlights
+from engine import ProcessingError, ffprobe_duration, make_highlights, render_short
 
 ROOT = Path(__file__).parent.resolve()
 load_dotenv(ROOT / ".env")
@@ -227,6 +228,24 @@ def safe_process_job(job_id: str, video: Path, creator: str):
                (str(exc)[:1500], utcnow(), job_id))
 
 
+
+def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float, end: float):
+    """Render the user's exact chosen interval, with no automated highlight scoring."""
+    modify("UPDATE jobs SET status='processing' WHERE id=?", (job_id,))
+    destination = CLIPS / job_id / "manual_short.mp4"
+    try:
+        render_short(video, destination, start, end - start, creator,
+                     "YOUR SELECTED MOMENT", subtitles=ENABLE_CAPTIONS)
+        clip_id = uuid.uuid4().hex[:16]
+        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
+               (clip_id, job_id, str(destination), start, end - start, 0, utcnow()))
+        modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
+        notification(f"✂️ MomentRaid: your custom Short is ready for {creator}.")
+    except Exception as exc:
+        modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
+               (str(exc)[:1500], utcnow(), job_id))
+
+
 def merge_segments(parts: list[Path], target: Path):
     if len(parts) == 1:
         shutil.move(str(parts[0]), str(target))
@@ -418,9 +437,15 @@ def delete_channel(channel_id: str):
 
 
 @app.post("/api/upload")
-def upload_video(file: UploadFile = File(...), rights: bool = Form(False)):
+def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
+                 mode: str = Form("auto"), start: float = Form(0), end: float = Form(0)):
     if not rights:
         raise HTTPException(400, "Confirm this video is yours or licensed for editing")
+    if mode not in ("auto", "manual"):
+        raise HTTPException(400, "Select automatic or manual clipping mode")
+    if mode == "manual" and (not math.isfinite(start) or not math.isfinite(end)
+                              or start < 0 or end - start < 3 or end - start > 90):
+        raise HTTPException(400, "Manual clips must be between 3 and 90 seconds with a valid start time")
     name = (file.filename or "").lower()
     if Path(name).suffix not in (".mp4", ".mov", ".mkv", ".webm"):
         raise HTTPException(400, "Please upload MP4, MOV, MKV or WebM")
@@ -436,12 +461,22 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False)):
                 output.write(chunk)
         if total < 1000:
             raise HTTPException(400, "The uploaded file is empty or too small")
+        if mode == "manual":
+            try:
+                duration = ffprobe_duration(path)
+            except (ProcessingError, OSError) as exc:
+                raise HTTPException(400, "Unable to read the uploaded video's duration") from exc
+            if end > duration + 0.15:
+                raise HTTPException(400, "End time exceeds the video duration")
         with connect() as db:
             db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording)
                 VALUES(?,?,?,?,?,?,?)""",
                 (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued", utcnow(), str(path)))
-        threading.Thread(target=safe_process_job,
-                         args=(job_id, path, Path(name).stem[:30]), daemon=True).start()
+        processor = safe_process_manual_job if mode == "manual" else safe_process_job
+        args = (job_id, path, Path(name).stem[:30])
+        if mode == "manual":
+            args += (start, end)
+        threading.Thread(target=processor, args=args, daemon=True).start()
         return {"ok": True, "job_id": job_id}
     except Exception:
         if not select("SELECT id FROM jobs WHERE id=?", (job_id,)):
