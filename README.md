@@ -4,6 +4,9 @@ Self-hosted web dashboard for **authorized** YouTube/Twitch livestream recording
 
 ## Features actually implemented
 
+**New in v1.1:** instant Short maker offers **Auto highlights** (audio-based selection) or **Choose exact moment**. The manual mode previews the uploaded video in Safari, with 3–90 second start/end sliders, and cuts the exact chosen range into a vertical MP4. It is not semantic AI.
+
+
 | Feature | Status |
 |---|---|
 | Web dashboard + library with MP4 preview/download | ✅ |
