@@ -63,3 +63,17 @@ def test_invalid_layout_rejected(tmp_path):
     with pytest.raises(ValueError):
         render_short(tmp_path / "missing.mp4", tmp_path / "not_created.mp4", 0, 4,
                      layout="notreal")
+
+def test_auto_crop_end_to_end(tmp_path):
+    from engine import render_short
+    src=tmp_path / "action.mp4"
+    subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-f","lavfi",
+       "-i","testsrc2=size=320x180:rate=15:duration=5","-c:v","libx264",
+       "-pix_fmt","yuv420p",str(src)],check=True,timeout=30)
+    dst=tmp_path / "auto.mp4"
+    render_short(src,dst,0,3,layout="auto",headline="AUTO CROP TEST")
+    assert dst.exists() and dst.stat().st_size > 10000
+    probe=subprocess.run(["ffprobe","-v","error","-select_streams","v:0",
+       "-show_entries","stream=width,height","-of","csv=p=0",str(dst)],
+       capture_output=True,text=True,check=True)
+    assert probe.stdout.strip()=="720,1280"
