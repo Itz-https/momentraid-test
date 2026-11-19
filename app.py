@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 from engine import ProcessingError, ffprobe_duration, make_highlights, render_short
 from montage import make_montage
+from ai_editor import make_ai_story_reel
 
 ROOT = Path(__file__).parent.resolve()
 load_dotenv(ROOT / ".env")
@@ -42,6 +43,7 @@ for folder in (CHUNKS, UPLOADS, CLIPS):
     folder.mkdir(parents=True, exist_ok=True)
 INDEX = ROOT / "index.html"
 YT_KEY = os.getenv("YOUTUBE_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 TWITCH_ID = os.getenv("TWITCH_CLIENT_ID", "")
 TWITCH_SECRET = os.getenv("TWITCH_CLIENT_SECRET", "")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -88,7 +90,7 @@ def setup_db():
             created TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
         # A restart interrupts in-progress work: show this rather than leaving a fake running state.
-        db.execute("UPDATE jobs SET status='interrupted', error='App stopped or restarted while this job was running' WHERE status IN ('recording','processing','queued')")
+        db.execute("UPDATE jobs SET status='interrupted', error='App stopped or restarted while this job was running' WHERE status IN ('recording','processing','queued','analyzing')")
 
 
 def select(sql, params=()):
@@ -255,6 +257,28 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
                (str(exc)[:1500], utcnow(), job_id))
 
 
+def safe_process_ai_job(job_id: str, video: Path, creator: str,
+                        layout: str = "auto", focus: float = 50,
+                        headline: str = "COMPLETE GAMING HIGHLIGHTS"):
+    """AI analyzes complete events; local FFmpeg cuts without trimming their payoff."""
+    modify("UPDATE jobs SET status='analyzing', recording=? WHERE id=?", (str(video), job_id))
+    def on_clip(item):
+        clip_id = uuid.uuid4().hex[:16]
+        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
+               (clip_id, job_id, item["path"], item["start"], item["length"],
+                item["score"], utcnow()))
+        notification(f"MomentRaid AI Story Reel is ready for {creator}.")
+    try:
+        make_ai_story_reel(video, CLIPS / job_id, creator, GEMINI_API_KEY,
+                           layout=layout, focus=focus, headline=headline,
+                           subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
+        modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
+    except Exception as exc:
+        modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
+               (str(exc).replace(GEMINI_API_KEY, "[redacted]")[:1500],
+                utcnow(), job_id))
+
+
 def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float, end: float,
                             layout: str = "blur", focus: float = 50,
                             headline: str = "YOUR SELECTED MOMENT"):
@@ -400,10 +424,10 @@ def overview():
     return {
         "channels": select("SELECT * FROM channels ORDER BY rowid DESC"),
         "jobs": select("SELECT * FROM jobs ORDER BY rowid DESC LIMIT 25"),
-        "clips": select("SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,clips.created,jobs.creator, CASE WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1 ELSE 0 END AS montage FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC LIMIT 50"),
+        "clips": select("SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,clips.created,jobs.creator, CASE WHEN clips.path LIKE '%ai_story_reel.mp4' THEN 2 WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1 ELSE 0 END AS montage FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC LIMIT 50"),
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
-                   "captions": ENABLE_CAPTIONS, "ffmpeg": bool(shutil.which("ffmpeg")),
+                   "captions": ENABLE_CAPTIONS, "gemini": bool(GEMINI_API_KEY), "ffmpeg": bool(shutil.which("ffmpeg")),
                    "interval_youtube_minutes": 20, "interval_twitch_seconds": 120},
     }
 
@@ -468,11 +492,16 @@ def delete_channel(channel_id: str):
 def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
                  mode: str = Form("auto"), start: float = Form(0), end: float = Form(0),
                  layout: str = Form("blur"), focus: float = Form(50),
-                 headline: str = Form("")):
+                 headline: str = Form(""), ai_consent: bool = Form(False)):
     if not rights:
         raise HTTPException(400, "Confirm this video is yours or licensed for editing")
-    if mode not in ("auto", "manual", "montage"):
+    if mode not in ("auto", "manual", "montage", "ai"):
         raise HTTPException(400, "Select automatic or manual clipping mode")
+    if mode == "ai":
+        if not ai_consent:
+            raise HTTPException(400, "AI mode requires consent to send video to Google Gemini")
+        if not GEMINI_API_KEY:
+            raise HTTPException(400, "Set GEMINI_API_KEY in your private Codespaces .env before using AI Story Editor")
     if layout not in ("blur", "focus", "auto"):
         raise HTTPException(400, "Choose a valid video layout")
     if not math.isfinite(focus) or not 0 <= focus <= 100:
@@ -514,6 +543,9 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
         if mode == "manual":
             processor = safe_process_manual_job
             args = (job_id, path, Path(name).stem[:30], start, end, layout, focus, headline)
+        elif mode == "ai":
+            processor = safe_process_ai_job
+            args = (job_id, path, Path(name).stem[:30], layout, focus, headline)
         elif mode == "montage":
             processor = safe_process_montage_job
             args = (job_id, path, Path(name).stem[:30], layout, focus, headline)
@@ -557,7 +589,7 @@ def upload_complete(session: str = Form(...), total: int = Form(...),
                     filename: str = Form(...), rights: bool = Form(False),
                     mode: str = Form("auto"), start: float = Form(0), end: float = Form(0),
                     layout: str = Form("auto"), focus: float = Form(50),
-                    headline: str = Form("")):
+                    headline: str = Form(""), ai_consent: bool = Form(False)):
     if not re.fullmatch(r"[0-9a-f]{32}", session) or total < 1 or total > 2048:
         raise HTTPException(400, "Invalid upload session")
     if not rights:
@@ -583,7 +615,8 @@ def upload_complete(session: str = Form(...), total: int = Form(...),
         with joined.open("rb") as src:
             assembled = UploadFile(filename=filename, file=src)
             return upload_video(file=assembled, rights=rights, mode=mode, start=start,
-                                end=end, layout=layout, focus=focus, headline=headline)
+                                end=end, layout=layout, focus=focus, headline=headline,
+                                ai_consent=ai_consent)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
