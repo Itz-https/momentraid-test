@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+from auto_focus import auto_focus
 
 
 class ProcessingError(RuntimeError):
@@ -160,10 +161,13 @@ def render_short(source: Path, destination: Path, start: float, length: float,
                  creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
                  subtitles: bool = False, layout: str = "blur", focus: float = 50) -> None:
     """Render a 720x1280 Short with the full scene or a controllable portrait crop."""
-    if layout not in ("blur", "focus"):
+    if layout not in ("blur", "focus", "auto"):
         raise ValueError("Unknown output layout")
     if not math.isfinite(focus) or not 0 <= focus <= 100:
         raise ValueError("Focus must be from 0 to 100")
+    if layout == "auto":
+        focus = auto_focus(source, start, length)
+        layout = "focus"
     destination.parent.mkdir(parents=True, exist_ok=True)
     overlay = destination.with_suffix(".png")
     create_overlay(overlay, creator, headline)
