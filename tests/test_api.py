@@ -63,3 +63,12 @@ def test_manual_rejects_times_outside_video(tmp_path):
         data={"rights": "true", "mode": "manual", "start": "2", "end": "14"}
         response=client.post("/api/upload", files={"file": ("manual.mp4", sample.read_bytes(), "video/mp4")}, data=data)
         assert response.status_code == 400
+
+
+def test_invalid_editor_options_rejected():
+    with TestClient(app) as client:
+        sample = b"x" * 1100
+        for options in ({"layout": "unknown"}, {"focus": "120"}, {"headline": "z" * 56}):
+            data = {"rights": "true", "mode": "auto", **options}
+            response = client.post("/api/upload", files={"file": ("test.mp4", sample, "video/mp4")}, data=data)
+            assert response.status_code == 400, response.text
