@@ -449,7 +449,7 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
         raise HTTPException(400, "Confirm this video is yours or licensed for editing")
     if mode not in ("auto", "manual"):
         raise HTTPException(400, "Select automatic or manual clipping mode")
-    if layout not in ("blur", "focus"):
+    if layout not in ("blur", "focus", "auto"):
         raise HTTPException(400, "Choose a valid video layout")
     if not math.isfinite(focus) or not 0 <= focus <= 100:
         raise HTTPException(400, "Focus position must be between 0 and 100")
