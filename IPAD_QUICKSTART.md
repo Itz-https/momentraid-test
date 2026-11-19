@@ -61,3 +61,24 @@ The current editor uses sound and movement to pick candidate highlights. It does
 6. After the job is **DONE**, play the **AI STORY REEL** in Clip Library and download **SELECTED MOMENTS** to inspect the AI's timestamps. If the AI cannot find a complete event, you will see a **FAILED** job rather than a fake automatic highlight.
 
 AI Story Editor analyzes videos up to 30 minutes in one pass for now, not full multi-hour streams. It may miss events or make wrong timestamp judgments, especially on blurry source footage. It does not require Claude Pro. AI analysis sends footage to Google; offline modes do not.
+
+### If Gemini says HTTP 503 / high demand
+
+This is **server overload**, not an invalid video or necessarily a bad key.
+The Google SDK already retries transient failures internally. MomentRaid now
+attempts a **single video-capable fallback model** (`gemini-3.5-flash-lite`)
+after `gemini-3.6-flash` returns persistent 503. The fallback can be less
+accurate. The same uploaded Google file reference is reused, and deleted on a
+best-effort basis when analysis ends.
+
+**No need to upload the video again:** When Processing Activity shows **FAILED**
+for an AI Story Editor job, tap **↻ Retry AI**. This retries the saved file in
+Codespaces after asking you to agree to send it to Google again. If both models
+are overloaded, wait and retry later; don't repeatedly hammer the API. Keep
+your Codespace running until processing completes. Old failed AI jobs are
+recognized by their Gemini error message too.
+
+Only `503` / `UNAVAILABLE` triggers the alternate model. Errors such as 400
+(invalid request), 401/403 (key or permission), and 429 (quota limits) are not
+blindly retried by this application. The fallback still relies on Google's
+availability and remaining model quota.
