@@ -242,3 +242,11 @@ A passing result validates finalized-chunk detection, lookbehind/lookahead, remu
 
 **Known limits:** The watcher polls; while streams are live, only **finalized** chunks are analyzed. Each stream has one video worker, and very slow AI/rendering can lag behind a long stream. A completed sequence can still be missed at context boundaries; the available lookbehind/lookahead reduces, but does not eliminate, that risk. On Codespaces shutdown, jobs do not resume automatically. Automatic creator monitoring already requires YouTube/Twitch API keys and permissions. This is not 24/7 production hosting.
 
+## v1.7.1 — Emergency stop and accidental-channel recovery
+
+Creator Watchlist now has visible **Pause / Resume** and **Remove** buttons. Pausing or removing a creator **also requests cancellation of any currently recording jobs** belonging to that creator and terminates that job's Streamlink/FFmpeg recorder processes. **Remove** deletes only the watchlist entry, not previously completed clips. Processing Activity displays **Stop recording** for active livestream jobs or **Cancel processing** for active upload jobs. Stopping a stream automatically pauses its creator so it is not started again by the next poll.
+
+Status changes to **STOPPING** while shutdown is in progress and **CANCELLED** when the worker exits. When a Gemini request or FFmpeg render is already underway, cancellation may take longer than the recorder termination; no additional clips from the canceled job are published after the stop is requested. Already completed clips remain in the library. Closing Safari alone does **not** stop server-side recording or processing. Removing an unauthorized channel does not retroactively grant permissions.
+
+Run `python -m pytest -q tests/test_stop_controls.py` after `git pull --ff-only` to verify cancellation API logic. This uses a temporary test database, synthetic fake recorder objects and no real livestreams. Real-world stop timing should still be verified with a stream you are authorized to capture.
+
