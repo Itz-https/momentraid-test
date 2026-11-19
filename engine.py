@@ -126,28 +126,66 @@ def create_overlay(destination: Path, creator: str, headline: str):
     d.rounded_rectangle((34, 40, 686, 122), radius=22, fill=(13, 14, 21, 219))
     d.rounded_rectangle((48, 60, 61, 103), radius=5, fill=(246, 108, 63, 255))
     d.text((80, 58), "MOMENTRAID / LIVE", font=_font(29), fill="white")
-    d.rounded_rectangle((34, 1100, 686, 1228), radius=25, fill=(9, 10, 17, 226))
-    d.text((57, 1117), headline.upper()[:29], font=_font(31), fill=(255, 244, 229, 255))
-    d.text((58, 1170), ("SOURCE: " + creator)[:52], font=_font(21), fill=(195, 204, 214, 255))
+    d.rounded_rectangle((34, 1040, 686, 1242), radius=25, fill=(9, 10, 17, 226))
+    # Wrap custom titles across two lines, truncating if the input won't fit.
+    title_font = _font(30)
+    words = headline.upper().split()
+    lines = []
+    current = ""
+    for word in words:
+        candidate = (current + " " + word).strip()
+        if title_font.getlength(candidate) <= 588:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+                current = word
+            else:
+                lines.append(word)
+                current = ""
+    if current:
+        lines.append(current)
+    if len(lines) > 2:
+        lines = lines[:2]
+        while title_font.getlength(lines[1] + "...") > 588 and lines[1]:
+            lines[1] = lines[1][:-1]
+        lines[1] += "..."
+    for i, line in enumerate(lines[:2]):
+        d.text((57, 1072 + i * 43), line, font=title_font, fill=(255, 244, 229, 255))
+    d.text((58, 1184), ("SOURCE: " + creator)[:50], font=_font(20), fill=(195, 204, 214, 255))
     im.save(destination)
 
 
 def render_short(source: Path, destination: Path, start: float, length: float,
                  creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
-                 subtitles: bool = False) -> None:
-    """Produce a 720x1280 H.264 MP4 with full-width gameplay over blurred fill."""
+                 subtitles: bool = False, layout: str = "blur", focus: float = 50) -> None:
+    """Render a 720x1280 Short with the full scene or a controllable portrait crop."""
+    if layout not in ("blur", "focus"):
+        raise ValueError("Unknown output layout")
+    if not math.isfinite(focus) or not 0 <= focus <= 100:
+        raise ValueError("Focus must be from 0 to 100")
     destination.parent.mkdir(parents=True, exist_ok=True)
     overlay = destination.with_suffix(".png")
     create_overlay(overlay, creator, headline)
-    # A blurred background plus the full horizontal gameplay frame protects HUD visibility.
-    filter_graph = (
-        "[0:v]split=2[bg0][fg0];"
-        "[bg0]scale=720:1280:force_original_aspect_ratio=increase,"
-        "crop=720:1280,boxblur=25:4[bg];"
-        "[fg0]scale=720:720:force_original_aspect_ratio=decrease,setsar=1[fg];"
-        "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
-        "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
-    )
+    if layout == "focus":
+        # A true 9:16 crop; focus=0 chooses left, 50 center, 100 right.
+        # No AI tracking here — the user chooses the horizontal framing.
+        offset = focus / 100.0
+        filter_graph = (
+            "[0:v]scale=720:1280:force_original_aspect_ratio=increase,"
+            f"crop=720:1280:x='(iw-ow)*{offset:.3f}':y='(ih-oh)/2',setsar=1[composed];"
+            "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
+        )
+    else:
+        # Blurred background retains HUD, facecam and the entire gameplay frame.
+        filter_graph = (
+            "[0:v]split=2[bg0][fg0];"
+            "[bg0]scale=720:1280:force_original_aspect_ratio=increase,"
+            "crop=720:1280,boxblur=25:4[bg];"
+            "[fg0]scale=720:720:force_original_aspect_ratio=decrease,setsar=1[fg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
+            "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
+        )
     cmd = [
         "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
         "-ss", str(start), "-i", str(source), "-loop", "1", "-i", str(overlay),
@@ -217,7 +255,8 @@ def add_local_subtitles(clip: Path) -> bool:
 
 
 def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5,
-                    subtitles: bool = False, on_clip=None) -> list[dict]:
+                    subtitles: bool = False, on_clip=None, layout: str = "blur",
+                    focus: float = 50, headline: str = "LIVE HIGHLIGHT") -> list[dict]:
     duration = ffprobe_duration(source)
     curve = energy_curve(source)
     picks = choose_highlights(curve, duration, count=count)
@@ -226,7 +265,8 @@ def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5
     results = []
     for n, (start, length, score) in enumerate(picks, 1):
         destination = output_dir / f"highlight_{n:02d}.mp4"
-        render_short(source, destination, start, length, creator, "LIVE HIGHLIGHT", subtitles)
+        render_short(source, destination, start, length, creator, headline,
+                     subtitles=subtitles, layout=layout, focus=focus)
         result = {"name": destination.name, "path": str(destination), "start": round(start, 1),
                   "length": round(length, 1), "score": round(score, 5)}
         results.append(result)
