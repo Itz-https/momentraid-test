@@ -82,3 +82,17 @@ Only `503` / `UNAVAILABLE` triggers the alternate model. Errors such as 400
 (invalid request), 401/403 (key or permission), and 429 (quota limits) are not
 blindly retried by this application. The fallback still relies on Google's
 availability and remaining model quota.
+
+## v1.7 — laptop first test for live chunk processing
+
+Today, stay focused on the original MomentRaid goal. We can test the *livestream recorder's incremental chunk logic* before connecting YouTube/Twitch.
+
+1. In Codespaces, stop `python app.py` with Ctrl+C and run `git pull`.
+2. Run `python -m pip install -r requirements.txt` (only if packages are missing), then `python -m pip install pytest httpx`.
+3. Run `python -m pytest -q tests/test_live_engine.py`.
+4. Expect six offline tests to pass, including detecting closed chunks while the simulated stream is still going and preserving context on both sides of a clip. If it fails, share only the error (not any API keys).
+5. Later, for a *real approved livestream*, you'll need Twitch developer Client ID + Secret or a YouTube Data API key in your private `.env`. Add the creator in MomentRaid's Watchlist. The **optional** live Gemini checkbox sends stream excerpts to Google only if you have permission and explicitly opt in. Do not use it on random streamers.
+6. Livestream recording needs Codespaces to stay running with port 8000 Private; it won't work when the Codespace is stopped.
+
+The first near-live Short takes **roughly six minutes or more**, plus editing/AI latency, because MomentRaid waits for a completed future segment. The per-stream Gemini budget defaults to eight windows, configured by `LIVE_AI_MAX_WINDOWS`; this may not cover an entire multi-hour stream. A real source/platform test and stress test remain before this is reliable.
+
