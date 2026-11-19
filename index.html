@@ -120,6 +120,40 @@
     if(!response.ok)throw new Error(result.detail || ('Server returned HTTP '+response.status+' (check Codespaces terminal)'));
     return result;
   }
+  function updateClipLibrary(clips){
+    const library=$('clips');
+    if(!clips.length){
+      if(!library.querySelector('.empty')){
+        library.innerHTML='<div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Upload your own gameplay to see the engine in action.</div>';
+      }
+      return;
+    }
+    // Reuse the SAME video DOM nodes across refreshes, even while new clips arrive.
+    library.querySelector('.empty')?.remove();
+    const existing=new Map([...library.querySelectorAll('.clip-card[data-clip-id]')]
+      .map(card=>[card.dataset.clipId,card]));
+    const wanted=new Set(clips.map(c=>String(c.id)));
+    for(const [id,card] of existing){
+      if(!wanted.has(id)){card.remove();existing.delete(id);}
+    }
+    // Add only missing cards. Never move an existing video: Safari may stop playback.
+    for(let i=clips.length-1;i>=0;i--){
+      const c=clips[i],id=String(c.id);
+      let card=existing.get(id);
+      if(!card){
+        card=document.createElement('article');
+        card.className='clip-card';
+        card.dataset.clipId=id;
+        card.innerHTML=`<video controls playsinline preload="metadata" src="/api/clips/${encodeURIComponent(id)}/video"></video><div class="clip-info"><b></b><p></p><a class="download" href="/api/clips/${encodeURIComponent(id)}/download">↓ DOWNLOAD MP4</a></div>`;
+        const next=clips[i+1] && existing.get(String(clips[i+1].id));
+        library.insertBefore(card,next||null);
+        existing.set(id,card);
+      }
+      // Updating text doesn't interrupt the player's buffer or playback.
+      card.querySelector('.clip-info b').textContent=`${c.creator} · HIGHLIGHT ${String(i+1).padStart(2,'0')}`;
+      card.querySelector('.clip-info p').textContent=`${Math.round(c.duration)}s · From ${Math.floor(c.start/60)}m ${Math.round(c.start%60)}s`;
+    }
+  }
   async function refresh(){
     try{
       const data=await (await fetch('/api/overview')).json();
@@ -139,8 +173,8 @@
         :'<div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Add a channel once you have the correct API keys.</div>';
       $('jobs').innerHTML=jobs.length?jobs.slice(0,9).map(j=>`<div class="job"><span style="font-size:19px">${j.status==='done'?'✓':j.status==='failed'?'!':j.status==='recording'?'●':'↻'}</span><strong>${safe(j.creator)}<span style="display:block;color:#8f8b99;font-size:10px;font-weight:400">${safe(j.title||'Uploaded video')}</span>${j.error?`<small title="${safe(j.error)}">${safe(j.error.slice(0,130))}</small>`:''}</strong><em class="${safe(j.status)}">${safe(j.status.toUpperCase())}</em></div>`).join('')
       :'<div class="empty"><b>Everything is quiet</b>Upload a video or connect a creator to start.</div>';
-      $('clips').innerHTML=clips.length?clips.map((c,i)=>`<article class="clip-card"><video controls playsinline preload="none" src="/api/clips/${c.id}/video"></video><div class="clip-info"><b>${safe(c.creator)} · HIGHLIGHT ${String(i+1).padStart(2,'0')}</b><p>${Math.round(c.duration)}s · From ${Math.floor(c.start/60)}m ${Math.round(c.start%60)}s</p><a class="download" href="/api/clips/${c.id}/download">↓ DOWNLOAD MP4</a></div></article>`).join('')
-      :'<div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Upload your own gameplay to see the engine in action.</div>';
+      // Never replace an existing <video> during polling: that resets playback on iPad Safari.
+      updateClipLibrary(clips);
     }catch(error){$('engine').textContent='OFFLINE';$('engine').style.color='#ff687b';}
   }
   async function act(id,action){
