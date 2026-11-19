@@ -74,3 +74,34 @@ def test_missing_key_does_not_upload(tmp_path):
     with pytest.raises(ProcessingError):
         analyze_with_gemini(src, 20, "", client=client)
     assert not client.files.uploaded
+
+def test_ai_reel_renders_complete_event_to_file(tmp_path, monkeypatch):
+    """Offline integration: fake the AI answer, render real MP4 cuts and stitch them."""
+    import subprocess
+    import ai_editor
+    source = tmp_path / "game.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y",
+        "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=15:duration=12",
+        "-f", "lavfi", "-i", "sine=frequency=650:sample_rate=8000:duration=12",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(source)
+    ], check=True, timeout=40)
+    monkeypatch.setattr(ai_editor, "ffprobe_duration", lambda video: 12.0)
+    def fake_analyzer(source, duration, api_key):
+        return choose_complete_events({"moments": [
+            {"start": 2.0, "climax": 8.0, "payoff_end": 9.0, "score": .9}
+        ]}, 12.0)
+    def tiny_render(source, destination, start, duration, *args, **kwargs):
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y",
+            "-ss", str(start), "-t", str(duration), "-i", str(source),
+            "-vf", "scale=216:384", "-c:v", "libx264", "-preset", "veryfast",
+            "-c:a", "aac", str(destination)], check=True, timeout=45)
+    monkeypatch.setattr(ai_editor, "render_short", tiny_render)
+    out = tmp_path / "output"
+    result = ai_editor.make_ai_story_reel(source, out, "TEST", "MOCK_KEY", analyzer=fake_analyzer)
+    assert len(result) == 1
+    assert (out / "ai_story_reel.mp4").stat().st_size > 10000
+    manifest = json.loads((out / "cut_list.json").read_text())
+    assert manifest["type"] == "ai_story_reel"
+    assert manifest["segments"][0]["start"] == 0
+    assert manifest["segments"][0]["payoff_end"] == 9
+    assert manifest["segments"][0]["start"] + manifest["segments"][0]["duration"] >= 9
