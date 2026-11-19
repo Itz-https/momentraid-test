@@ -133,12 +133,19 @@ def choose_complete_events(data: dict, duration: float, max_events: int = 4) -> 
 
 
 def _is_overloaded(exc: Exception) -> bool:
-    """503 means overloaded. Don't retry bad keys, invalid video, or billing errors."""
+    """Retry only temporary 503/504 failures, not bad credentials or quota errors.
+
+    Gemini may return 504 DEADLINE_EXCEEDED when video inference times out.
+    """
     code = getattr(exc, "code", None)
-    status = getattr(exc, "status", None)
-    details = str(exc)
-    return (str(code) == "503" or str(status).upper() == "UNAVAILABLE"
-            or ("503" in details and "UNAVAILABLE" in details.upper()))
+    status = str(getattr(exc, "status", "")).upper()
+    details = str(exc).upper()
+    if str(code) in ("503", "504"):
+        return True
+    if status in ("UNAVAILABLE", "DEADLINE_EXCEEDED"):
+        return True
+    return (("503" in details and "UNAVAILABLE" in details)
+            or ("504" in details and "DEADLINE_EXCEEDED" in details))
 
 
 def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
@@ -159,13 +166,13 @@ def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
             from google.genai import types
         except ImportError as exc:
             raise ProcessingError("Install Google AI SDK: python -m pip install -r requirements.txt") from exc
-        # Avoid long automatic SDK retries when Gemini is overloaded.
-        # Each network request gets a 90-second timeout; the editor handles
-        # a single 503 fallback itself, without retrying the same model.
+        # Avoid unbounded automatic retries.
+        # Let video analysis take a little longer; MomentRaid handles a bounded
+        # fallback on temporary 503 or 504 errors without reuploading the file.
         client = genai.Client(
             api_key=key,
             http_options=types.HttpOptions(
-                timeout=90_000,  # milliseconds
+                timeout=150_000,  # milliseconds; video inference can exceed 90 seconds
                 retry_options=types.HttpRetryOptions(attempts=1),
             ),
         )
@@ -183,7 +190,7 @@ def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
                 raise ProcessingError("Google video upload processing timed out")
             time.sleep(poll_seconds)
             remote = client.files.get(name=remote.name)
-        # Bounded SDK calls: try one alternate video model on a 503.
+        # Bounded SDK calls: try one alternate video model for 503/504.
         # Reuse the same uploaded file; never repeat the upload or retry bad keys.
         response = None
         model_used = MODEL
@@ -202,7 +209,8 @@ def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
                     retry_sleep(random.uniform(1.5, 3.5))
                     continue
                 raise ProcessingError(
-                    "Google Gemini models are both overloaded (503). "
+                    "Google Gemini could not complete video analysis with either model "
+                    "(temporary 503/504 outage or timeout). "
                     "Your original video is still saved; tap Retry AI later."
                 ) from exc
         raw = (response.text or "").strip()
