@@ -63,6 +63,82 @@ check_lock = threading.Lock()
 stop_event = threading.Event()
 twitch_token = {"value": "", "expires": 0}
 
+# In-process cancellation registry. Only processes launched for a specific
+# recorder job are terminated; never use broad process-name killing.
+control_lock = threading.RLock()
+cancel_events: dict[str, threading.Event] = {}
+recorder_processes: dict[str, list[subprocess.Popen]] = {}
+
+
+def cancel_event_for(job_id: str) -> threading.Event:
+    with control_lock:
+        return cancel_events.setdefault(job_id, threading.Event())
+
+
+def cancelled(job_id: str) -> bool:
+    return cancel_event_for(job_id).is_set()
+
+
+def check_not_cancelled(job_id: str) -> None:
+    if cancelled(job_id):
+        raise JobStopped("Stopped by user")
+
+
+class JobStopped(Exception):
+    pass
+
+
+def register_recorder_process(job_id: str, process: subprocess.Popen) -> None:
+    with control_lock:
+        recorder_processes.setdefault(job_id, []).append(process)
+        must_stop = cancel_event_for(job_id).is_set()
+    if must_stop and process.poll() is None:
+        try:
+            process.terminate()
+        except OSError:
+            pass
+
+
+def request_job_stop(job_id: str) -> None:
+    with control_lock:
+        cancel_event_for(job_id).set()
+        processes = list(recorder_processes.get(job_id, ()))
+    for process in processes:
+        if process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+
+
+def finish_stopped_job(job_id: str) -> None:
+    modify("UPDATE jobs SET status='cancelled', ended=?,error='Stopped by user' WHERE id=?",
+           (utcnow(), job_id))
+
+
+def save_clip_if_running(job_id: str, item: dict) -> bool:
+    if cancelled(job_id):
+        return False
+    clip_id = uuid.uuid4().hex[:16]
+    # Use the same SQLite writer transaction as job stopping; no clip is
+    # published after the stop status has been committed.
+    with connect() as db:
+        status = db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not status or status[0] in ("stopping", "cancelled"):
+            return False
+        db.execute("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
+                   (clip_id, job_id, item["path"], item["start"], item["length"], item["score"], utcnow()))
+    return True
+
+
+def stop_live_jobs_for_channel(channel_id: str) -> None:
+    jobs = select("SELECT id FROM jobs WHERE channel_id=? AND status IN ('queued','recording','processing','analyzing','scanning','stopping')",
+                  (channel_id,))
+    for job in jobs:
+        request_job_stop(job["id"])
+        modify("UPDATE jobs SET status='stopping' WHERE id=? AND status NOT IN ('done','failed','interrupted','cancelled')",
+               (job["id"],))
+
 
 def utcnow():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -99,7 +175,7 @@ def setup_db():
         if "ai_consent" not in columns:
             db.execute("ALTER TABLE channels ADD COLUMN ai_consent INTEGER NOT NULL DEFAULT 0")
         # A restart interrupts in-progress work: show this rather than leaving a fake running state.
-        db.execute("UPDATE jobs SET status='interrupted', error='App stopped or restarted while this job was running' WHERE status IN ('recording','processing','queued','analyzing','scanning')")
+        db.execute("UPDATE jobs SET status='interrupted', error='App stopped or restarted while this job was running' WHERE status IN ('recording','processing','queued','analyzing','scanning','stopping')")
 
 
 def select(sql, params=()):
@@ -228,85 +304,125 @@ def check_channel(channel: dict):
 
 def safe_process_job(job_id: str, video: Path, creator: str,
                      layout: str = "blur", focus: float = 50, headline: str = "LIVE HIGHLIGHT"):
-    modify("UPDATE jobs SET status='processing', recording=? WHERE id=?", (str(video), job_id))
+    if cancelled(job_id):
+        finish_stopped_job(job_id)
+        return
+    modify("UPDATE jobs SET status='processing', recording=? WHERE id=? AND status NOT IN ('stopping','cancelled')",
+           (str(video), job_id))
     def on_clip(item):
-        clip_id = uuid.uuid4().hex[:16]
-        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
-               (clip_id, job_id, item["path"], item["start"], item["length"], item["score"], utcnow()))
-        notification(f"✂️ MomentRaid: a Short is ready for {creator}. Open your local dashboard to view it.")
+        if save_clip_if_running(job_id, item):
+            notification(f"✂️ MomentRaid: a Short is ready for {creator}. Open your dashboard.")
     try:
+        check_not_cancelled(job_id)
         make_highlights(video, CLIPS / job_id, creator, count=CLIP_COUNT,
                         subtitles=ENABLE_CAPTIONS, on_clip=on_clip, layout=layout,
                         focus=focus, headline=headline)
-        modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
-        notification(f"✅ MomentRaid finished generating highlights for {creator}.")
+        check_not_cancelled(job_id)
+        modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
+               (utcnow(), job_id))
     except Exception as exc:
-        modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
-               (str(exc)[:1500], utcnow(), job_id))
-
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
+        else:
+            modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
+                   (str(exc)[:1500], utcnow(), job_id))
+    finally:
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
 
 
 def safe_process_montage_job(job_id: str, video: Path, creator: str,
                              layout: str = "auto", focus: float = 50,
                              headline: str = "BEST GAMING MOMENTS"):
-    """Generate one multi-cut highlight reel from promising audio+motion moments."""
-    modify("UPDATE jobs SET status='processing', recording=? WHERE id=?", (str(video), job_id))
+    if cancelled(job_id):
+        finish_stopped_job(job_id)
+        return
+    modify("UPDATE jobs SET status='processing', recording=? WHERE id=? AND status NOT IN ('stopping','cancelled')",
+           (str(video), job_id))
     def on_clip(item):
-        clip_id = uuid.uuid4().hex[:16]
-        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
-               (clip_id, job_id, item["path"], item["start"], item["length"],
-                item["score"], utcnow()))
-        notification(f"MomentRaid montage ready for {creator}: open the clip library.")
+        if save_clip_if_running(job_id, item):
+            notification(f"MomentRaid montage ready for {creator}.")
     try:
+        check_not_cancelled(job_id)
         make_montage(video, CLIPS / job_id, creator, layout=layout, focus=focus,
                      headline=headline, subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
-        modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
+        check_not_cancelled(job_id)
+        modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
+               (utcnow(), job_id))
     except Exception as exc:
-        modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
-               (str(exc)[:1500], utcnow(), job_id))
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
+        else:
+            modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
+                   (str(exc)[:1500], utcnow(), job_id))
+    finally:
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
 
 
 def safe_process_ai_job(job_id: str, video: Path, creator: str,
                         layout: str = "auto", focus: float = 50,
                         headline: str = "COMPLETE GAMING HIGHLIGHTS"):
-    """AI analyzes complete events; local FFmpeg cuts without trimming their payoff."""
-    modify("UPDATE jobs SET status='analyzing', recording=? WHERE id=?", (str(video), job_id))
+    if cancelled(job_id):
+        finish_stopped_job(job_id)
+        return
+    modify("UPDATE jobs SET status='analyzing', recording=? WHERE id=? AND status NOT IN ('stopping','cancelled')",
+           (str(video), job_id))
     def on_clip(item):
-        clip_id = uuid.uuid4().hex[:16]
-        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
-               (clip_id, job_id, item["path"], item["start"], item["length"],
-                item["score"], utcnow()))
-        notification(f"MomentRaid AI Story Reel is ready for {creator}.")
+        if save_clip_if_running(job_id, item):
+            notification(f"MomentRaid AI Story Reel is ready for {creator}.")
+    def on_progress(status):
+        if not cancelled(job_id):
+            modify("UPDATE jobs SET status=? WHERE id=? AND status NOT IN ('stopping','cancelled')",
+                   (status, job_id))
     try:
+        check_not_cancelled(job_id)
         make_ai_story_reel(video, CLIPS / job_id, creator, GEMINI_API_KEY,
                            layout=layout, focus=focus, headline=headline,
-                           subtitles=ENABLE_CAPTIONS, on_clip=on_clip,
-                           on_progress=lambda status: modify(
-                               "UPDATE jobs SET status=? WHERE id=?", (status, job_id)))
-        modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
+                           subtitles=ENABLE_CAPTIONS, on_clip=on_clip, on_progress=on_progress)
+        check_not_cancelled(job_id)
+        modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
+               (utcnow(), job_id))
     except Exception as exc:
-        modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
-               (str(exc).replace(GEMINI_API_KEY, "[redacted]")[:1500],
-                utcnow(), job_id))
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
+        else:
+            modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
+                   (str(exc).replace(GEMINI_API_KEY, "[redacted]")[:1500], utcnow(), job_id))
+    finally:
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
 
 
 def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float, end: float,
                             layout: str = "blur", focus: float = 50,
                             headline: str = "YOUR SELECTED MOMENT"):
-    """Render the user's exact chosen interval, with no automated highlight scoring."""
-    modify("UPDATE jobs SET status='processing' WHERE id=?", (job_id,))
+    if cancelled(job_id):
+        finish_stopped_job(job_id)
+        return
+    modify("UPDATE jobs SET status='processing' WHERE id=? AND status NOT IN ('stopping','cancelled')",
+           (job_id,))
     destination = CLIPS / job_id / "manual_short.mp4"
     try:
-        render_short(video, destination, start, end - start, creator,
-                     headline, subtitles=ENABLE_CAPTIONS, layout=layout, focus=focus)
-        clip_id = uuid.uuid4().hex[:16]
-        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
-               (clip_id, job_id, str(destination), start, end - start, 0, utcnow()))
-        modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
-        notification(f"✂️ MomentRaid: your custom Short is ready for {creator}.")
+        check_not_cancelled(job_id)
+        render_short(video, destination, start, end - start, creator, headline,
+                     subtitles=ENABLE_CAPTIONS, layout=layout, focus=focus)
+        check_not_cancelled(job_id)
+        if save_clip_if_running(job_id, {"path": str(destination), "start": start,
+                                         "length": end-start, "score": 0}):
+            notification(f"✂️ MomentRaid: your custom Short is ready for {creator}.")
+        check_not_cancelled(job_id)
+        modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
+               (utcnow(), job_id))
     except Exception as exc:
-        modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
-               (str(exc)[:1500], utcnow(), job_id))
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
+        else:
+            modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
+                   (str(exc)[:1500], utcnow(), job_id))
+    finally:
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
 
 
 def merge_segments(parts: list[Path], target: Path):
@@ -346,6 +462,7 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
     proc_stream = None
     proc_ffmpeg = None
     writer_done = threading.Event()
+    job_stop = cancel_event_for(job_id)
     worker = None
     live_clips = [0]
     log_lock = threading.Lock()
@@ -357,13 +474,12 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
                 handle.write(f"{utcnow()} {safe[:650]}\n")
 
     def add_live_clip(item):
-        clip_id = uuid.uuid4().hex[:16]
-        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
-               (clip_id, job_id, item["path"], item["start"], item["length"], item["score"], utcnow()))
-        live_clips[0] += 1
-        notification(f"✂️ MomentRaid: a live highlight is ready for {creator}.")
+        if save_clip_if_running(job_id, item):
+            live_clips[0] += 1
+            notification(f"✂️ MomentRaid: a live highlight is ready for {creator}.")
 
     def process_window(files, primary_count, index, stream_offset):
+        check_not_cancelled(job_id)
         if ai_allowed and index // 2 >= LIVE_AI_MAX_WINDOWS:
             if index // 2 == LIVE_AI_MAX_WINDOWS:
                 log_issue(f"Live Gemini cap of {LIVE_AI_MAX_WINDOWS} calls reached; capture continues; AI highlights paused.")
@@ -374,10 +490,13 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
                            subtitles=ENABLE_CAPTIONS, on_clip=add_live_clip)
 
     try:
+        check_not_cancelled(job_id)
         with log_path.open("wb") as log:
             proc_stream = subprocess.Popen([
                 sys.executable, "-m", "streamlink", "--stdout", stream_url, "best",
             ], stdout=subprocess.PIPE, stderr=log)
+            register_recorder_process(job_id, proc_stream)
+            check_not_cancelled(job_id)
             proc_ffmpeg = subprocess.Popen([
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "warning", "-i", "pipe:0",
                 "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "segment",
@@ -385,12 +504,15 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
                 str(folder / "part_%04d.mkv"),
             ], stdin=proc_stream.stdout, stderr=log)
             proc_stream.stdout.close()
+            register_recorder_process(job_id, proc_ffmpeg)
+            check_not_cancelled(job_id)
             worker = threading.Thread(target=watch_closed_segments,
                                       args=(folder, writer_done, process_window),
-                                      kwargs={"stop": stop_event, "on_error": log_issue},
+                                      kwargs={"stop": job_stop, "on_error": log_issue},
                                       daemon=True, name=f"live-highlights-{job_id}")
             worker.start()
             proc_ffmpeg.wait()
+            check_not_cancelled(job_id)
             if proc_stream.poll() is None:
                 proc_stream.terminate()
                 try:
@@ -402,12 +524,14 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
         writer_done.set()
         if worker is not None:
             worker.join()
+        check_not_cancelled(job_id)
         parts = [p for p in sorted(folder.glob("part_*.mkv")) if p.stat().st_size > 1000]
         if not parts:
             tail = log_path.read_text(errors="ignore")[-750:]
             raise ProcessingError("No playable recording produced. Platform access may be restricted. " + tail)
         target = folder / "full_stream.mkv"
         merge_segments(parts, target)
+        check_not_cancelled(job_id)
         if live_clips[0]:
             modify("UPDATE jobs SET status='done',ended=?,recording=? WHERE id=?",
                    (utcnow(), str(target), job_id))
@@ -420,14 +544,21 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
             # Maintain the original audio-based fallback if no live highlight was found.
             safe_process_job(job_id, target, creator)
     except Exception as exc:
-        log_issue(str(exc))
-        modify("UPDATE jobs SET status='failed', ended=?, error=? WHERE id=?",
-               (utcnow(), str(exc)[:1500], job_id))
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
+        else:
+            log_issue(str(exc))
+            modify("UPDATE jobs SET status='failed', ended=?, error=? WHERE id=?",
+                   (utcnow(), str(exc)[:1500], job_id))
     finally:
         writer_done.set()
         for proc in (proc_ffmpeg, proc_stream):
             if proc is not None and proc.poll() is None:
                 proc.terminate()
+        with control_lock:
+            recorder_processes.pop(job_id, None)
+        if cancelled(job_id):
+            finish_stopped_job(job_id)
 
 
 def run_channel_check(channel: dict):
@@ -439,13 +570,13 @@ def run_channel_check(channel: dict):
         if live is None:
             modify("UPDATE channels SET status='offline', error='' WHERE id=?", (channel["id"],))
             return
-        modify("UPDATE channels SET status='live', error='' WHERE id=?", (channel["id"],))
+        modify("UPDATE channels SET status='live', error='' WHERE id=? AND active=1", (channel["id"],))
         if channel["last_live_id"] == live["id"]:
             return
         # Never re-record a live stream already seen (including if a prior attempt failed).
         job_id = uuid.uuid4().hex[:16]
         with connect() as db:
-            changed = db.execute("UPDATE channels SET last_live_id=? WHERE id=? AND last_live_id=?",
+            changed = db.execute("UPDATE channels SET last_live_id=? WHERE id=? AND last_live_id=? AND active=1",
                                  (live["id"], channel["id"], channel["last_live_id"])).rowcount
             if not changed:
                 return
@@ -552,16 +683,39 @@ def toggle_channel(channel_id: str):
     changed = modify("UPDATE channels SET active=1-active,next_check=0 WHERE id=?", (channel_id,))
     if not changed:
         raise HTTPException(404, "Creator not found")
-    return {"ok": True}
+    rows = select("SELECT active FROM channels WHERE id=?", (channel_id,))
+    if rows and not rows[0]["active"]:
+        stop_live_jobs_for_channel(channel_id)
+    return {"ok": True, "active": bool(rows and rows[0]["active"])}
 
 
 @app.delete("/api/channels/{channel_id}")
 def delete_channel(channel_id: str):
-    # Existing recordings remain in your library.
+    # Pause first, then stop any active recording; leave finished clips alone.
+    modify("UPDATE channels SET active=0 WHERE id=?", (channel_id,))
+    stop_live_jobs_for_channel(channel_id)
     changed = modify("DELETE FROM channels WHERE id=?", (channel_id,))
     if not changed:
         raise HTTPException(404, "Creator not found")
     return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/stop")
+def stop_job(job_id: str):
+    jobs = select("SELECT id,channel_id,platform,status FROM jobs WHERE id=?", (job_id,))
+    if not jobs:
+        raise HTTPException(404, "Job not found")
+    job = jobs[0]
+    if job["status"] in ("done", "failed", "interrupted", "cancelled"):
+        raise HTTPException(409, "This job is already finished")
+    if job["channel_id"]:
+        # Stop monitoring as well: the watcher must not start a new recording.
+        modify("UPDATE channels SET active=0 WHERE id=?", (job["channel_id"],))
+    request_job_stop(job_id)
+    modify("UPDATE jobs SET status='stopping',error='Stop requested by user' WHERE id=? AND status NOT IN ('done','failed','cancelled')",
+           (job_id,))
+    return {"ok": True, "job_id": job_id, "status": "stopping",
+            "message": "Stop requested. Recording is being terminated; active renders/API calls may take longer to finish."}
 
 
 @app.post("/api/upload")
