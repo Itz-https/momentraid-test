@@ -28,6 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
 from engine import ProcessingError, ffprobe_duration, make_highlights, render_short
+from montage import make_montage
 
 ROOT = Path(__file__).parent.resolve()
 load_dotenv(ROOT / ".env")
@@ -48,6 +49,9 @@ TELEGRAM_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 CLIP_COUNT = min(max(int(os.getenv("CLIPS_PER_STREAM", "5")), 1), 12)
 ENABLE_CAPTIONS = os.getenv("ENABLE_CAPTIONS", "false").lower() in ("true", "1", "yes")
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024 * 2  # 2 GiB
+UPLOAD_PARTS = DATA / "upload_parts"
+UPLOAD_PARTS.mkdir(parents=True, exist_ok=True)
+CHUNK_SIZE_LIMIT = 1024 * 1024  # Smaller pieces avoid Codespaces proxy 413
 check_lock = threading.Lock()
 stop_event = threading.Event()
 twitch_token = {"value": "", "expires": 0}
@@ -229,6 +233,26 @@ def safe_process_job(job_id: str, video: Path, creator: str,
         modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
                (str(exc)[:1500], utcnow(), job_id))
 
+
+
+def safe_process_montage_job(job_id: str, video: Path, creator: str,
+                             layout: str = "auto", focus: float = 50,
+                             headline: str = "BEST GAMING MOMENTS"):
+    """Generate one multi-cut highlight reel from promising audio+motion moments."""
+    modify("UPDATE jobs SET status='processing', recording=? WHERE id=?", (str(video), job_id))
+    def on_clip(item):
+        clip_id = uuid.uuid4().hex[:16]
+        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
+               (clip_id, job_id, item["path"], item["start"], item["length"],
+                item["score"], utcnow()))
+        notification(f"MomentRaid montage ready for {creator}: open the clip library.")
+    try:
+        make_montage(video, CLIPS / job_id, creator, layout=layout, focus=focus,
+                     headline=headline, subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
+        modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
+    except Exception as exc:
+        modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
+               (str(exc)[:1500], utcnow(), job_id))
 
 
 def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float, end: float,
@@ -447,7 +471,7 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
                  headline: str = Form("")):
     if not rights:
         raise HTTPException(400, "Confirm this video is yours or licensed for editing")
-    if mode not in ("auto", "manual"):
+    if mode not in ("auto", "manual", "montage"):
         raise HTTPException(400, "Select automatic or manual clipping mode")
     if layout not in ("blur", "focus", "auto"):
         raise HTTPException(400, "Choose a valid video layout")
@@ -487,12 +511,15 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
             db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording)
                 VALUES(?,?,?,?,?,?,?)""",
                 (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued", utcnow(), str(path)))
-        processor = safe_process_manual_job if mode == "manual" else safe_process_job
-        args = (job_id, path, Path(name).stem[:30])
         if mode == "manual":
-            args += (start, end, layout, focus, headline)
+            processor = safe_process_manual_job
+            args = (job_id, path, Path(name).stem[:30], start, end, layout, focus, headline)
+        elif mode == "montage":
+            processor = safe_process_montage_job
+            args = (job_id, path, Path(name).stem[:30], layout, focus, headline)
         else:
-            args += (layout, focus, headline)
+            processor = safe_process_job
+            args = (job_id, path, Path(name).stem[:30], layout, focus, headline)
         threading.Thread(target=processor, args=args, daemon=True).start()
         return {"ok": True, "job_id": job_id}
     except Exception:
@@ -501,6 +528,79 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
         raise
     finally:
         file.file.close()
+
+
+# Upload in small pieces: Codespaces' browser proxy can reject a 20+ MB POST.
+# Keep the forwarded port PRIVATE; this development server has no user login.
+@app.post("/api/upload/chunk")
+def upload_chunk(session: str = Form(...), index: int = Form(...), total: int = Form(...),
+                 chunk: UploadFile = File(...)):
+    if not re.fullmatch(r"[0-9a-f]{32}", session) or total < 1 or total > 2048 or index < 0 or index >= total:
+        raise HTTPException(400, "Invalid upload session or chunk number")
+    body = chunk.file.read(CHUNK_SIZE_LIMIT + 1)
+    if not body or len(body) > CHUNK_SIZE_LIMIT:
+        raise HTTPException(413, "Each upload piece must be 1 MB or less")
+    folder = UPLOAD_PARTS / session
+    folder.mkdir(parents=True, exist_ok=True)
+    destination = folder / f"{index:04d}.part"
+    if destination.exists():
+        if destination.stat().st_size != len(body):
+            raise HTTPException(409, "Conflicting upload piece")
+        return {"ok": True, "index": index}
+    with destination.open("xb") as handle:
+        handle.write(body)
+    return {"ok": True, "index": index}
+
+
+@app.post("/api/upload/complete")
+def upload_complete(session: str = Form(...), total: int = Form(...),
+                    filename: str = Form(...), rights: bool = Form(False),
+                    mode: str = Form("auto"), start: float = Form(0), end: float = Form(0),
+                    layout: str = Form("auto"), focus: float = Form(50),
+                    headline: str = Form("")):
+    if not re.fullmatch(r"[0-9a-f]{32}", session) or total < 1 or total > 2048:
+        raise HTTPException(400, "Invalid upload session")
+    if not rights:
+        raise HTTPException(400, "Confirm you own the footage or have editing rights")
+    if Path(filename).name != filename or Path(filename.lower()).suffix not in (".mp4", ".mov", ".mkv", ".webm"):
+        raise HTTPException(400, "Invalid video filename")
+    folder = UPLOAD_PARTS / session
+    if not folder.is_dir():
+        raise HTTPException(400, "Upload session not found")
+    joined = folder / ("joined" + Path(filename.lower()).suffix)
+    try:
+        parts = [folder / f"{i:04d}.part" for i in range(total)]
+        if any(not p.is_file() for p in parts):
+            raise HTTPException(400, "Some upload pieces are missing")
+        count = 0
+        with joined.open("wb") as output:
+            for part in parts:
+                count += part.stat().st_size
+                if count > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "Maximum upload is 2 GB")
+                with part.open("rb") as input_stream:
+                    shutil.copyfileobj(input_stream, output)
+        with joined.open("rb") as src:
+            assembled = UploadFile(filename=filename, file=src)
+            return upload_video(file=assembled, rights=rights, mode=mode, start=start,
+                                end=end, layout=layout, focus=focus, headline=headline)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@app.get("/api/clips/{clip_id}/cuts")
+def download_cut_list(clip_id: str):
+    rows = select("SELECT path FROM clips WHERE id=?", (clip_id,))
+    if not rows:
+        raise HTTPException(404, "Clip not found")
+    path = Path(rows[0]["path"]).resolve()
+    if not path.is_relative_to(CLIPS.resolve()):
+        raise HTTPException(404, "Clip file missing")
+    manifest = path.parent / "cut_list.json"
+    if not manifest.is_file():
+        raise HTTPException(404, "No cut list for this clip")
+    return FileResponse(manifest, filename="momentraid-cut-list.json",
+                        media_type="application/json")
 
 
 @app.get("/api/clips/{clip_id}/video")
