@@ -77,6 +77,7 @@
         <div class="style-options">
           <label for="editLayout">VIDEO FRAME STYLE</label>
           <select name="layout" id="editLayout">
+            <option value="auto">Smart auto crop · chooses the action area</option>
             <option value="blur">Full gameplay · blurred background</option>
             <option value="focus">Fill screen · crop the sides</option>
           </select>
@@ -92,7 +93,7 @@
         <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I own this footage or have the necessary editing and reuse rights.</span></label>
         <button class="form-submit" type="submit">GENERATE VERTICAL SHORTS →</button>
       </form>
-      <p class="hint">Auto mode scores loud and changing audio—not what happens on screen. Manual mode lets you choose the exact moment yourself. Choose blurred gameplay or a full-screen crop before rendering.</p>
+      <p class="hint">Auto mode scores loud and changing audio—not what happens on screen. Manual mode lets you choose the exact moment yourself. Choose automatic motion-based framing, blurred gameplay or manual full-screen crop before rendering.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>↗ Processing activity</h2><span class="tiny">AUTOMATICALLY UPDATED</span></div>
@@ -104,7 +105,7 @@
     <div class="section-head"><div><h2>Your clip library</h2><p>Review the result. Download. Add your final creative touches before posting.</p></div><span class="pill">9:16 SHORTS</span></div>
     <div id="clips" class="clip-grid"><div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Your next viral moment starts with a recording.</div></div>
   </section>
-  <footer class="footer"><div>MOMENTRAID LIVE / V1.2 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
+  <footer class="footer"><div>MOMENTRAID LIVE / V1.3 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
 </div>
 <div class="notice" id="notice" role="status" aria-live="polite"></div>
 <script>
@@ -112,9 +113,11 @@
   function safe(x){return String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
   function notify(message){const box=$('notice');box.textContent=message;box.classList.add('show');setTimeout(()=>box.classList.remove('show'),5500)}
   async function send(url, method='POST', body){
-    const response=await fetch(url,{method,body});
+    let response;
+    try{response=await fetch(url,{method,body})}
+    catch(err){throw new Error('Cannot reach MomentRaid server. Check port 8000 is running and Private, then refresh. '+String(err.message||''))}
     let result={};try{result=await response.json()}catch{}
-    if(!response.ok)throw new Error(result.detail || 'Request failed');
+    if(!response.ok)throw new Error(result.detail || ('Server returned HTTP '+response.status+' (check Codespaces terminal)'));
     return result;
   }
   async function refresh(){
@@ -193,8 +196,10 @@
     const cropped=editLayout.value==='focus';
     $('focusControls').style.display=cropped?'block':'none';
     $('layoutHelp').textContent=cropped
-      ?'Fills the portrait frame, but some of the game image will be cropped.'
-      :'Best when you want viewers to see the complete game and HUD.';
+      ?'Fills the portrait frame using your selected left/right position.'
+      :editLayout.value==='auto'
+        ?'Automatically samples gameplay motion and detail to choose a stable crop; may miss important scenes.'
+        :'Best when you want viewers to see the complete game and HUD.';
     const v=Number(focusRange.value);
     $('focusLabel').textContent=v<=20?'Left':v>=80?'Right':v===50?'Center':`${v}% across`;
   }
@@ -209,7 +214,7 @@
       notify(manualActive()?'Your chosen moment is processing!':'Video uploaded. Auto highlights started!');
       refresh();
     }
-    catch(error){notify(error.message)}finally{b.disabled=false;b.textContent='GENERATE VERTICAL SHORTS →'}
+    catch(error){notify(error.message);console.error('MomentRaid upload failed',error)}finally{b.disabled=false;b.textContent='GENERATE VERTICAL SHORTS →'}
   });
   refresh();setInterval(refresh,12000);
 </script>
