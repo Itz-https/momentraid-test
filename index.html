@@ -60,7 +60,8 @@
       <div class="panel-head"><h2>✂ Instant Short maker</h2><span class="pill">WORKS WITHOUT API KEYS</span></div>
       <form id="upload" class="inline-form">
         <div class="clip-mode" role="group" aria-label="Clip selection mode">
-          <label><input type="radio" name="mode" value="auto" checked> ✨ Auto highlights</label>
+          <label><input type="radio" name="mode" value="montage" checked> 🎬 Auto highlight reel (multiple moments)</label>
+          <label><input type="radio" name="mode" value="auto"> ✨ Classic auto clip (single moments)</label>
           <label><input type="radio" name="mode" value="manual"> ✂ Choose exact moment</label>
         </div>
         <div class="file-zone"><span class="big">▣</span><b>Drop in your own gameplay or recording</b><span class="hint">MP4, MOV, MKV or WebM · max 2GB</span><input id="videoUpload" type="file" name="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm" required></div>
@@ -93,7 +94,7 @@
         <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I own this footage or have the necessary editing and reuse rights.</span></label>
         <button class="form-submit" type="submit">GENERATE VERTICAL SHORTS →</button>
       </form>
-      <p class="hint">Auto mode scores loud and changing audio—not what happens on screen. Manual mode lets you choose the exact moment yourself. Choose automatic motion-based framing, blurred gameplay or manual full-screen crop before rendering.</p>
+      <p class="hint">Auto Highlight Reel finds several candidate moments using sound and visible action, then makes ONE multi-cut Short. This is a useful first editing pass—not AI understanding of gameplay events. Manual and classic clip modes are still available.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>↗ Processing activity</h2><span class="tiny">AUTOMATICALLY UPDATED</span></div>
@@ -105,7 +106,7 @@
     <div class="section-head"><div><h2>Your clip library</h2><p>Review the result. Download. Add your final creative touches before posting.</p></div><span class="pill">9:16 SHORTS</span></div>
     <div id="clips" class="clip-grid"><div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Your next viral moment starts with a recording.</div></div>
   </section>
-  <footer class="footer"><div>MOMENTRAID LIVE / V1.3 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
+  <footer class="footer"><div>MOMENTRAID LIVE / V1.4 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
 </div>
 <div class="notice" id="notice" role="status" aria-live="polite"></div>
 <script>
@@ -144,14 +145,17 @@
         card=document.createElement('article');
         card.className='clip-card';
         card.dataset.clipId=id;
-        card.innerHTML=`<video controls playsinline preload="metadata" src="/api/clips/${encodeURIComponent(id)}/video"></video><div class="clip-info"><b></b><p></p><a class="download" href="/api/clips/${encodeURIComponent(id)}/download">↓ DOWNLOAD MP4</a></div>`;
+        card.innerHTML=`<video controls playsinline preload="metadata" src="/api/clips/${encodeURIComponent(id)}/video"></video><div class="clip-info"><b></b><p></p><a class="download" href="/api/clips/${encodeURIComponent(id)}/download">↓ DOWNLOAD MP4</a><a class="download cutlist" style="display:none;margin-top:7px" href="/api/clips/${encodeURIComponent(id)}/cuts">✂ DOWNLOAD SELECTED MOMENTS</a></div>`;
         const next=clips[i+1] && existing.get(String(clips[i+1].id));
         library.insertBefore(card,next||null);
         existing.set(id,card);
       }
       // Updating text doesn't interrupt the player's buffer or playback.
-      card.querySelector('.clip-info b').textContent=`${c.creator} · HIGHLIGHT ${String(i+1).padStart(2,'0')}`;
-      card.querySelector('.clip-info p').textContent=`${Math.round(c.duration)}s · From ${Math.floor(c.start/60)}m ${Math.round(c.start%60)}s`;
+      card.querySelector('.clip-info b').textContent=`${c.creator} · ${c.montage?'AUTO HIGHLIGHT REEL':'HIGHLIGHT '+String(i+1).padStart(2,'0')}`;
+      card.querySelector('.cutlist').style.display=c.montage?'block':'none';
+      card.querySelector('.clip-info p').textContent=c.montage
+        ?`${Math.round(c.duration)}s · Multiple selected moments combined`
+        :`${Math.round(c.duration)}s · From ${Math.floor(c.start/60)}m ${Math.round(c.start%60)}s`;
     }
   }
   async function refresh(){
@@ -240,12 +244,40 @@
   editLayout.addEventListener('change',updateLayout);
   focusRange.addEventListener('input',updateLayout);
   updateLayout();
+  // Chunking avoids the HTTP 413 error caused by large POSTs to Codespaces.
+  // Sends the original video in 1 MiB parts; server joins them before editing.
+  async function uploadInPieces(form,button){
+    const selected=$('videoUpload').files[0];
+    if(!selected)throw new Error('Choose a video first');
+    if(selected.size>2*1024*1024*1024)throw new Error('Video exceeds the 2GB limit');
+    const chunkSize=1024*1024;
+    const total=Math.ceil(selected.size/chunkSize);
+    if(total<1)throw new Error('Video file is empty');
+    const session=crypto.randomUUID().replace(/-/g,'');
+    for(let i=0;i<total;i++){
+      const piece=new FormData();
+      piece.set('session',session);
+      piece.set('index',String(i));
+      piece.set('total',String(total));
+      piece.set('chunk',selected.slice(i*chunkSize,Math.min(selected.size,(i+1)*chunkSize)),'clip.part');
+      await send('/api/upload/chunk','POST',piece);
+      button.textContent='UPLOADING '+Math.round((i+1)*100/total)+'%…';
+    }
+    button.textContent='STARTING VIDEO EDITOR…';
+    const options=new FormData(form);
+    options.delete('file');
+    options.set('session',session);
+    options.set('total',String(total));
+    options.set('filename',selected.name);
+    return send('/api/upload/complete','POST',options);
+  }
   $('upload').addEventListener('submit',async e=>{
-    e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;b.textContent='UPLOADING VIDEO…';
+    e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;b.textContent='STARTING UPLOAD…';
     try{
       if(manualActive()&&(!Number.isFinite(preview.duration)||preview.duration<3))throw new Error('Choose a valid video and wait for preview to load');
-      const r=await send('/api/upload','POST',new FormData(e.target));
-      notify(manualActive()?'Your chosen moment is processing!':'Video uploaded. Auto highlights started!');
+      await uploadInPieces(e.target,b);
+      const chosen=document.querySelector('input[name="mode"]:checked').value;
+      notify(chosen==='montage'?'Uploaded! Finding moments and building your highlight reel…':chosen==='manual'?'Your selected moment is processing!':'Video uploaded. Classic highlights started!');
       refresh();
     }
     catch(error){notify(error.message);console.error('MomentRaid upload failed',error)}finally{b.disabled=false;b.textContent='GENERATE VERTICAL SHORTS →'}
