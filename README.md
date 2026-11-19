@@ -188,7 +188,7 @@ This is **game-agnostic**, not coded to Valorant alone: the same instructions as
 
 The mode is optional; **Auto Highlight Reel (offline)** and manual editing still work without Gemini or Claude Pro.
 
-**Important limits:** First version allows up to 30 minutes and 2GB per AI analysis, not full multi-hour streams. Longer recordings will need overlapping chapters and timeline merging in a future build. Google offers limited free Gemini API usage depending on project/model quota; if the quota is exceeded, the job reports a failure instead of pretending it used AI. **Free-tier Google API input may be used to improve Google's products.** Obtain creator/footage rights before uploading it to Google, and do not use confidential recordings. Uploaded Gemini File API objects are deleted on a best-effort basis after analysis; Google controls underlying retention. Video AI calls have **not** yet been tested with the user's own API key.
+**Updated v1.6 limits:** Sources of 10 minutes or less go to Gemini directly. Longer sources (up to 8 hours when the file fits the existing 2 GiB upload limit) use local audio/keyframe activity scanning to choose up to three 130-second excerpts. Gemini sees only the stitched, lower-resolution excerpts. This first pass does not guarantee finding all important plays; progressive livestream processing and more complete coverage are still future work. Google offers limited free Gemini API usage depending on project/model quota; if the quota is exceeded, the job reports a failure instead of pretending it used AI. **Free-tier Google API input may be used to improve Google's products.** Obtain creator/footage rights before uploading it to Google, and do not use confidential recordings. Uploaded Gemini File API objects are deleted on a best-effort basis after analysis; Google controls underlying retention. Video AI calls have **not** yet been tested with the user's own API key.
 
 ### If Gemini says HTTP 503 / high demand
 
@@ -210,3 +210,13 @@ Only `503` / `UNAVAILABLE` triggers the alternate model. Errors such as 400
 (invalid request), 401/403 (key or permission), and 429 (quota limits) are not
 blindly retried by this application. The fallback still relies on Google's
 availability and remaining model quota.
+
+
+## v1.6 — candidate-first AI processing for longer recordings
+
+This is one focused backend efficiency milestone, **not** real-time stream clipping yet.
+For authorized uploads **over 10 minutes**, MomentRaid first performs a local audio-activity scan and low-resolution keyframe-motion scan. It chooses up to three ~130-second excerpts, spread across long timelines, compresses them into one ~480p/8fps preview, and sends only that preview to Gemini after the user selects AI mode and consents. After Gemini finds completed events, their timestamps are mapped back to the original full-resolution source for the final vertical MP4. Events that cross an excerpt boundary are rejected instead of being cut before their payoff. Jobs show **SCANNING → ANALYZING → PROCESSING**.
+
+**Limits:** Up to 8 hours of source time *if the existing 2GB upload cap allows it*. The current shortlist covers only up to ~6.5 minutes of candidate footage. It can therefore **miss many important events**, especially quiet action or a payoff that falls outside an excerpt. 480p preview quality can also make tiny HUD/kill-feed text difficult for AI to read. Processing large source recordings can still take significant CPU time, and Google 503/quotas can still fail. This is not yet an always-on, incremental livestream engine. Next milestone: analyze the stream in overlapping chunks and ensure every time period gets appropriate candidate coverage, with checkpoints and a measured cost budget.
+
+The new pipeline uses only the existing FFmpeg/NumPy tools and does not import the source code of the unrelated GitHub projects shown in the Instagram post. No new billing/service was added.
