@@ -38,3 +38,15 @@ Goal: turn a short video that **you own or have permission to edit** into a vert
 ## v1.2 editing quality test
 
 After running `git pull` and `python app.py`, upload your own video and choose **Fill screen · crop the sides**, set **Focus area** to Left/Center/Right, and add a custom headline. Compare the new clip with the default blurred-background version. These features do not require Claude, Whisper, or API keys. Using a high-resolution source video matters far more than choosing a larger output resolution.
+
+## v1.4 — Automatic multi-cut highlight reel
+
+1. Stop the running server with Ctrl+C in Terminal.
+2. Run `git pull`, then `python app.py`.
+3. Open **Ports → 8000 → Open in Browser**, keeping the port **Private**.
+4. Under **Instant Short maker**, choose **🎬 Auto highlight reel**, then **Smart auto crop** or the blurred-background option.
+5. Upload an authorized gameplay video. Safari uploads it in small pieces to avoid HTTP 413. Keep the tab open until the upload reaches 100%.
+6. Processing Activity will change to **DONE** or **FAILED**. For a longer video, rendering several cuts can take some time on a free Codespace.
+7. In **Clip library**, play the **AUTO HIGHLIGHT REEL** and download its MP4. You can also download **SELECTED MOMENTS** to see the timestamps used.
+
+The current editor uses sound and movement to pick candidate highlights. It does *not* understand the story of the game or guarantee all truly important events are included. Review the result before posting.
