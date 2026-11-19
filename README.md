@@ -189,3 +189,24 @@ This is **game-agnostic**, not coded to Valorant alone: the same instructions as
 The mode is optional; **Auto Highlight Reel (offline)** and manual editing still work without Gemini or Claude Pro.
 
 **Important limits:** First version allows up to 30 minutes and 2GB per AI analysis, not full multi-hour streams. Longer recordings will need overlapping chapters and timeline merging in a future build. Google offers limited free Gemini API usage depending on project/model quota; if the quota is exceeded, the job reports a failure instead of pretending it used AI. **Free-tier Google API input may be used to improve Google's products.** Obtain creator/footage rights before uploading it to Google, and do not use confidential recordings. Uploaded Gemini File API objects are deleted on a best-effort basis after analysis; Google controls underlying retention. Video AI calls have **not** yet been tested with the user's own API key.
+
+### If Gemini says HTTP 503 / high demand
+
+This is **server overload**, not an invalid video or necessarily a bad key.
+The Google SDK already retries transient failures internally. MomentRaid now
+attempts a **single video-capable fallback model** (`gemini-3.5-flash-lite`)
+after `gemini-3.6-flash` returns persistent 503. The fallback can be less
+accurate. The same uploaded Google file reference is reused, and deleted on a
+best-effort basis when analysis ends.
+
+**No need to upload the video again:** When Processing Activity shows **FAILED**
+for an AI Story Editor job, tap **↻ Retry AI**. This retries the saved file in
+Codespaces after asking you to agree to send it to Google again. If both models
+are overloaded, wait and retry later; don't repeatedly hammer the API. Keep
+your Codespace running until processing completes. Old failed AI jobs are
+recognized by their Gemini error message too.
+
+Only `503` / `UNAVAILABLE` triggers the alternate model. Errors such as 400
+(invalid request), 401/403 (key or permission), and 429 (quota limits) are not
+blindly retried by this application. The fallback still relies on Google's
+availability and remaining model quota.
