@@ -50,3 +50,14 @@ After running `git pull` and `python app.py`, upload your own video and choose *
 7. In **Clip library**, play the **AUTO HIGHLIGHT REEL** and download its MP4. You can also download **SELECTED MOMENTS** to see the timestamps used.
 
 The current editor uses sound and movement to pick candidate highlights. It does *not* understand the story of the game or guarantee all truly important events are included. Review the result before posting.
+
+## v1.5 — AI Story Editor: keeps full ace/chase sequences
+
+1. Get a **Gemini Developer API key** from https://aistudio.google.com/api-keys . The free tier has usage limits and Google may use free-tier input to improve its products.
+2. In Codespaces, create or open the **private local file** `.env` (copy from `.env.example` if it does not exist). Add `GEMINI_API_KEY=YOUR_KEY_HERE`. **Never paste this key into ChatGPT or commit `.env`**; `.env` is gitignored.
+3. Stop your running server with Ctrl+C. Run `git pull`, then `python -m pip install -r requirements.txt`, then `python app.py` separately.
+4. Refresh the Private port 8000 dashboard in Safari. Choose **🧠 AI Story Editor** under Instant Short Maker.
+5. Upload a video **you have rights to send to Google and reuse** (try a clear 1–5 minute MP4 first). Check the additional Google AI-upload consent checkbox.
+6. After the job is **DONE**, play the **AI STORY REEL** in Clip Library and download **SELECTED MOMENTS** to inspect the AI's timestamps. If the AI cannot find a complete event, you will see a **FAILED** job rather than a fake automatic highlight.
+
+AI Story Editor analyzes videos up to 30 minutes in one pass for now, not full multi-hour streams. It may miss events or make wrong timestamp judgments, especially on blurry source footage. It does not require Claude Pro. AI analysis sends footage to Google; offline modes do not.
