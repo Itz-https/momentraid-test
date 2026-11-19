@@ -20,8 +20,8 @@ Self-hosted web dashboard for **authorized** YouTube/Twitch livestream recording
 | Watch YouTube channel IDs or @handles for LIVE streams | ✅ Needs YouTube Data API key + quota |
 | Watch Twitch usernames for LIVE streams | ✅ Needs Twitch developer app keys |
 | Start recording detected lives via Streamlink + FFmpeg | ✅ Best-effort, platform support/permissions required |
-| Save the complete livestream locally | ✅ Full recording merged from 10-minute segments when the stream ends |
-| Automatically make clips when the livestream ends | ✅ After recording completes |
+| Save the complete livestream locally | ✅ Recording segments are ~2 minutes by default; the full stream is merged after the stream ends |
+| Automatically make clips during an approved livestream | 🧪 Incremental finalized-chunk worker added in v1.7; simulated tests pass, real platform test pending |
 | Optional Telegram ready notifications | ✅ Needs bot token and chat ID |
 | X/Twitter live support | ❌ Not included in MVP |
 | Auto-post to YouTube Shorts/Instagram Reels | ❌ Deliberately not enabled |
@@ -220,3 +220,25 @@ For authorized uploads **over 10 minutes**, MomentRaid first performs a local au
 **Limits:** Up to 8 hours of source time *if the existing 2GB upload cap allows it*. The current shortlist covers only up to ~6.5 minutes of candidate footage. It can therefore **miss many important events**, especially quiet action or a payoff that falls outside an excerpt. 480p preview quality can also make tiny HUD/kill-feed text difficult for AI to read. Processing large source recordings can still take significant CPU time, and Google 503/quotas can still fail. This is not yet an always-on, incremental livestream engine. Next milestone: analyze the stream in overlapping chunks and ensure every time period gets appropriate candidate coverage, with checkpoints and a measured cost budget.
 
 The new pipeline uses only the existing FFmpeg/NumPy tools and does not import the source code of the unrelated GitHub projects shown in the Instagram post. No new billing/service was added.
+
+## v1.7 — incremental livestream clipping (experimental)
+
+**Original MomentRaid goal:** detect and capture an approved live stream and make clips **before the stream ends**. The v1.7 recorder now splits an authorized Streamlink capture into about 2-minute MKV files and starts a separate highlight worker immediately. Closed segments can be processed while the next segment is still recording. The original full recording is still merged after the livestream ends.
+
+The worker uses **two primary segments**, **one earlier closed segment** for buildup and **one later closed segment** for payoff. Gemini highlights are restricted to climaxes occurring in the primary portion so a lookahead-only highlight is not duplicated when the next window arrives. Completed clips appear in the existing Clip Library during the live recording. The first clips generally cannot be produced until **at least ~6 minutes** have elapsed, plus AI and rendering time; actual segment boundaries depend on keyframes. This is *near-live*, not second-by-second.
+
+**Two permissions:** The existing checkbox confirms permission to record and reuse the creator's stream. The new *optional live Gemini editing* checkbox separately confirms permission to send excerpts to Google's servers. By default, the worker uses offline audio/movement estimation and does not call Google. Gemini live analysis only runs when it is explicitly selected **and** `GEMINI_API_KEY` is configured. Keep the Codespaces port Private.
+
+**Cost protection:** `LIVE_AI_MAX_WINDOWS=8` (default) caps Gemini analysis windows **per livestream** to prevent accidental unbounded paid/quota usage; recording continues after reaching the cap but automatic Gemini highlights pause. Set `LIVE_AI_MAX_WINDOWS=0` to disable Gemini live analysis entirely. `LIVE_SEGMENT_SECONDS=120` controls chunk time (30–600s supported). The current opt-in can use Google free-tier quota and may fail during a 503 outage; window errors go to `data/recordings/<job_id>/live_processing.log` rather than stopping the recorder. Real streams and platform-specific recording remain unverified.
+
+**Laptop/Codespaces smoke test (no platform credentials or external video uploads required):**
+```bash
+git pull
+python -m pip install -r requirements.txt
+python -m pip install pytest httpx
+python -m pytest -q tests/test_live_engine.py
+```
+A passing result validates finalized-chunk detection, lookbehind/lookahead, remuxing, and timestamp mapping with synthetic gameplay. It does **not** establish that Twitch or YouTube recording works with every channel. A real integration test requires an approved live creator, platform API credentials and a continuously running server.
+
+**Known limits:** The watcher polls; while streams are live, only **finalized** chunks are analyzed. Each stream has one video worker, and very slow AI/rendering can lag behind a long stream. A completed sequence can still be missed at context boundaries; the available lookbehind/lookahead reduces, but does not eliminate, that risk. On Codespaces shutdown, jobs do not resume automatically. Automatic creator monitoring already requires YouTube/Twitch API keys and permissions. This is not 24/7 production hosting.
+
