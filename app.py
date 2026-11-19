@@ -250,7 +250,9 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
         notification(f"MomentRaid montage ready for {creator}: open the clip library.")
     try:
         make_montage(video, CLIPS / job_id, creator, layout=layout, focus=focus,
-                     headline=headline, subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
+                     headline=headline, subtitles=ENABLE_CAPTIONS, on_clip=on_clip,
+                           on_progress=lambda status: modify(
+                               "UPDATE jobs SET status=? WHERE id=?", (status, job_id)))
         modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
     except Exception as exc:
         modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
@@ -638,8 +640,8 @@ def retry_ai_job(job_id: str, consent: bool = Form(False)):
                ("Gemini" in (job["error"] or "") or "AI Story" in (job["error"] or ""))))
     if job["platform"] != "upload" or not ai_job:
         raise HTTPException(400, "Only previous AI Story Editor uploads can be retried")
-    if job["status"] != "failed":
-        raise HTTPException(409, "This job is not failed; it may already be processing")
+    if job["status"] not in ("failed", "interrupted"):
+        raise HTTPException(409, "Only failed or interrupted AI jobs can be retried")
     video = Path(job["recording"] or "").resolve()
     if not video.is_relative_to(UPLOADS.resolve()) or not video.is_file():
         raise HTTPException(404, "Saved upload not found; please upload it again")
@@ -660,7 +662,7 @@ def retry_ai_job(job_id: str, consent: bool = Form(False)):
         headline = "BEST GAMING MOMENTS"
     # Compare-and-swap prevents two simultaneous retries from starting duplicate jobs.
     changed = modify(
-        "UPDATE jobs SET status='queued',error='',ended=NULL,started=? WHERE id=? AND status='failed'",
+        "UPDATE jobs SET status='queued',error='',ended=NULL,started=? WHERE id=? AND status IN ('failed','interrupted')",
         (utcnow(), job_id))
     if not changed:
         raise HTTPException(409, "Already retried")
