@@ -42,7 +42,7 @@
     <section class="panel" id="watch">
       <div class="panel-head"><h2>◎ Creator watchlist</h2><span class="pill">AUTO-MONITOR</span></div>
       <div id="channels"><div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Connect YouTube or Twitch with API keys, then add approved channels here.</div></div>
-      <p class="hint" style="margin-bottom:0">YouTube checks every 20 minutes to respect its API quota. Twitch checks roughly every 2 minutes. This app must stay running.</p>
+      <p class="hint" style="margin-bottom:0">YouTube checks every 20 minutes; Twitch about every 2 minutes. Recorded streams are now segmented and can generate clips before the stream ends. For full events, the worker waits for later segment context; the first Short may take 6+ minutes plus processing time. The app must stay running.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>+ Add a creator</h2><span class="tiny">PERMISSION REQUIRED</span></div>
@@ -52,6 +52,7 @@
           <div><label for="creator">CREATOR HANDLE OR URL</label><input name="creator" id="creator" placeholder="@creator or channel URL" required></div>
         </div>
         <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I have the creator's permission or other necessary rights to record and reuse the content, and platform terms allow this use.</span></label>
+        <label class="checkline"><input type="checkbox" name="ai_consent" value="true"><span><b>Optional live Gemini editing:</b> I have permission to send this creator's recorded stream excerpts to Google for AI analysis. Gemini uses API quota; free-tier submissions may be used by Google to improve its services. Leave unchecked for offline-only automatic clips.</span></label>
         <button class="form-submit" type="submit">START MONITORING CREATOR →</button>
         <p class="hint">Setup: add API keys to <b>.env</b>. X/Twitter monitoring is not included yet.</p>
       </form>
@@ -113,7 +114,7 @@
     <div class="section-head"><div><h2>Your clip library</h2><p>Review the result. Download. Add your final creative touches before posting.</p></div><span class="pill">9:16 SHORTS</span></div>
     <div id="clips" class="clip-grid"><div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Your next viral moment starts with a recording.</div></div>
   </section>
-  <footer class="footer"><div>MOMENTRAID LIVE / V1.6 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
+  <footer class="footer"><div>MOMENTRAID LIVE / V1.7 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
 </div>
 <div class="notice" id="notice" role="status" aria-live="polite"></div>
 <script>
@@ -179,7 +180,7 @@
       $('aiKeyStatus').textContent=geminiReady?'Gemini key detected · API call not yet tested':'Gemini not configured · add GEMINI_API_KEY to your private .env file and restart';
       $('features').textContent=[config.gemini?'Gemini key found':'Gemini key needed',config.youtube?'YouTube ready':'YouTube key needed',config.twitch?'Twitch ready':'Twitch keys needed'].join(' · ');
       $('channels').innerHTML=channels.length?channels.map(c=>`<div class="creator-card">
-        <div class="avatar">${c.platform==='youtube'?'▶':'♜'}</div><div class="meta"><strong>${safe(c.handle)}</strong><span>${safe(c.platform)} · last checked ${safe(c.last_checked||'never')}</span>${c.error?`<span style="color:#ff687b" title="${safe(c.error)}">${safe(c.error.slice(0,100))}</span>`:''}</div>
+        <div class="avatar">${c.platform==='youtube'?'▶':'♜'}</div><div class="meta"><strong>${safe(c.handle)}</strong><span>${safe(c.platform)} · ${c.ai_consent?'Live Gemini opt-in':'Offline live clips'} · checked ${safe(c.last_checked||'never')}</span>${c.error?`<span style="color:#ff687b" title="${safe(c.error)}">${safe(c.error.slice(0,100))}</span>`:''}</div>
         <div class="status ${safe(c.status)}">${c.active?safe(c.status):'paused'}</div><div class="rowbtn">
         <button class="ghost" onclick="act('${c.id}','check')" title="Check now">↻</button>
         <button class="ghost" onclick="act('${c.id}','toggle')" title="Pause/resume">${c.active?'Ⅱ':'▶'}</button>
