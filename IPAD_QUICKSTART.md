@@ -102,3 +102,9 @@ From the dashboard's **Creator Watchlist**, **Pause** stops future checks and si
 
 Before testing with a real livestream, run `git pull --ff-only` and `python -m pytest -q tests/test_stop_controls.py`. Do not add a random creator and confirm recording rights unless you actually have permission.
 
+## v1.7.2 — One-click live demo
+
+On the dashboard, under **Creator Watchlist**, tap **TRY LIVE CLIP DEMO (SAVED VIDEO)**. This simulates a live stream using your own previously uploaded video (minimum 40 seconds), not another creator's YouTube or Twitch stream. The job appears as **RECORDING** and eventually **DONE**; the output appears in **Clip Library**. The real live-chunk editor is used, offline, with no Gemini API request. Leave MomentRaid running while the demo renders. You can use **Stop recording** to request cancellation. The test can take time on a small Codespace.
+
+Before trying the button, run `git pull --ff-only` and restart `python app.py`; then refresh the website. This is a simulated output demo, not verification of capturing a live platform stream.
+
