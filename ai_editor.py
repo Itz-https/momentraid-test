@@ -235,7 +235,15 @@ def make_ai_story_reel(source: Path, output_dir: Path, creator: str, api_key: st
                        on_progress=None, analyzer=analyze_with_gemini) -> list[dict]:
     """Plan completed arcs using video AI, then locally render one coherent montage."""
     duration = ffprobe_duration(source)
-    picks = analyzer(source, duration, api_key)
+    if duration > 600:
+        # Long uploads: shortlist local audio/visual activity, upload only a
+        # compact excerpt reel to Gemini, then map completed events back to the
+        # ORIGINAL recording. Short uploads keep the proven direct path.
+        from smart_pipeline import analyze_long_video
+        picks = analyze_long_video(source, duration, api_key,
+                                   analyzer=analyzer, on_progress=on_progress)
+    else:
+        picks = analyzer(source, duration, api_key)
     # Expose when AI analysis finished and FFmpeg rendering begins.
     if on_progress is not None:
         on_progress("processing")
