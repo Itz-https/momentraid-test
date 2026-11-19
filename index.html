@@ -42,7 +42,9 @@
     <section class="panel" id="watch">
       <div class="panel-head"><h2>◎ Creator watchlist</h2><span class="pill">AUTO-MONITOR</span></div>
       <div id="channels"><div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Connect YouTube or Twitch with API keys, then add approved channels here.</div></div>
-      <p class="hint" style="margin-bottom:0">YouTube checks every 20 minutes; Twitch about every 2 minutes. Recorded streams are now segmented and can generate clips before the stream ends. For full events, the worker waits for later segment context; the first Short may take 6+ minutes plus processing time. The app must stay running.</p>
+      <button class="form-submit" type="button" id="liveDemoButton" onclick="startLiveDemo()">▶ TRY LIVE CLIP DEMO (SAVED VIDEO)</button>
+      <p class="hint">Simulates a livestream using a video you already uploaded with permission. Shows a real clip in Clip Library without capturing anyone else's stream or calling Gemini.</p>
+      <p class="hint" style="margin-bottom:0">YouTube checks every 20 minutes; Twitch about every 2 minutes. Real stream clips require enough closed chunks and may take 6+ minutes plus editing. The app must stay running.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>+ Add a creator</h2><span class="tiny">PERMISSION REQUIRED</span></div>
@@ -114,7 +116,7 @@
     <div class="section-head"><div><h2>Your clip library</h2><p>Review the result. Download. Add your final creative touches before posting.</p></div><span class="pill">9:16 SHORTS</span></div>
     <div id="clips" class="clip-grid"><div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Your next viral moment starts with a recording.</div></div>
   </section>
-  <footer class="footer"><div>MOMENTRAID LIVE / V1.7.1 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
+  <footer class="footer"><div>MOMENTRAID LIVE / V1.7.2 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
 </div>
 <div class="notice" id="notice" role="status" aria-live="polite"></div>
 <script>
@@ -200,6 +202,18 @@
       notify('Retry started! Gemini will analyze the saved upload again.');
       refresh();
     }catch(error){notify(error.message);console.error('Retry AI failed',error)}
+  }
+  async function startLiveDemo(){
+    const b=$('liveDemoButton');
+    if(!confirm('Replay an already-authorized saved upload through MomentRaid live clipping? This is a local simulation; no YouTube recording or Gemini call.'))return;
+    b.disabled=true;
+    try{
+      const result=await send('/api/demo/live');
+      notify(result.message || 'Live replay started. Follow Processing Activity.');
+      refresh();
+    }catch(error){
+      notify(error.message);
+    }finally{b.disabled=false;}
   }
   async function stopJob(id,platform){
     const message=platform==='upload'
