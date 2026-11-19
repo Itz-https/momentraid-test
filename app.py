@@ -400,7 +400,7 @@ def overview():
     return {
         "channels": select("SELECT * FROM channels ORDER BY rowid DESC"),
         "jobs": select("SELECT * FROM jobs ORDER BY rowid DESC LIMIT 25"),
-        "clips": select("SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,clips.created,jobs.creator FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC LIMIT 50"),
+        "clips": select("SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,clips.created,jobs.creator, CASE WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1 ELSE 0 END AS montage FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC LIMIT 50"),
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
                    "captions": ENABLE_CAPTIONS, "ffmpeg": bool(shutil.which("ffmpeg")),
