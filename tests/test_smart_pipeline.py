@@ -81,3 +81,12 @@ def test_ai_receives_only_preview_not_full_original(tmp_path, monkeypatch):
     assert seen == ['scanning','analyzing']
     assert events[0]['start']==13
     assert events[0]['payoff_end']==21
+
+
+def test_rare_short_peak_is_not_dropped_in_hours_of_quiet():
+    from smart_pipeline import candidate_scores
+    audio=[.002]*7200
+    audio[3600:3603]=[.9]*3
+    scores=candidate_scores(audio, [], 7200)
+    assert float(max(scores[3599:3605])) > .5
+    assert float(max(scores[:100])) < .01
