@@ -143,3 +143,25 @@ MIT licensed. This is a **working MVP**, not a production SaaS or a guaranteed Y
 ## iPad via GitHub Codespaces
 
 For the shortest first test on an iPad, see [IPAD_QUICKSTART.md](IPAD_QUICKSTART.md). The devcontainer installs FFmpeg and Python dependencies. Keep the forwarded web port **private** and test only with content you're authorized to edit.
+
+## Auto Highlight Reel (v1.4)
+
+The **🎬 Auto highlight reel** option is a proper multi-cut montage workflow, not a single 32-second crop.
+
+1. Upload a video from Safari. It is split into 1 MiB HTTP requests to avoid the Codespaces 413 upload problem.
+2. FFmpeg reads the audio peaks and samples visual motion/scene changes (one frame per second).
+3. MomentRaid ranks short windows and selects up to **5 distinct moments**, putting its strongest candidate first.
+4. It cuts each moment, adds your title/labels, makes 9:16 clips using the chosen framing, then joins them into **one MP4**.
+5. The clip library shows the finished montage and a **Download selected moments** JSON file with its cut timestamps.
+
+**Accuracy:** This is free, offline *heuristic* video analysis, **not a model that understands a joke, a police chase or the actual story of a game**. Motion, noise and flashy menus can still be falsely scored as highlights. Preview the result and review the cut list before publishing. To recognize semantic events, a future update needs a vision/language model, game-specific detectors, or human correction.
+
+**Performance:** Rendering multiple 720×1280 segments is CPU-intensive; each source segment is time-bounded and title overlays are not endlessly looped to avoid stuck exports. Codespaces still isn't a 24/7 video server.
+
+**Test:**
+```bash
+python -m pip install pytest httpx
+python -m pytest -q tests/test_montage.py
+```
+
+Keep the Codespaces port Private. Only upload footage you own or have sufficient rights to edit and publish.
