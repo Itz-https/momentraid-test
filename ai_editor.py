@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import subprocess
 import tempfile
 import time
@@ -16,6 +17,7 @@ from pathlib import Path
 from engine import ProcessingError, ffprobe_duration, render_short
 
 MODEL = "gemini-3.6-flash"
+FALLBACK_MODEL = "gemini-3.5-flash-lite"  # accepts video; lower-cost/quality fallback
 MAX_AI_DURATION = 30 * 60  # cap one API call, budget and reliability; long streams later
 MAX_AI_SIZE = 2 * 1024 * 1024 * 1024
 
@@ -40,8 +42,8 @@ Use the footage to locate events; do not invent what you cannot see/hear.
 If an event never concludes in the video, do not pretend it does. Prefer ONE
 complete good highlight over several incomplete random clips. Return up to
 FOUR distinct, non-duplicate events, ideally 12–65 seconds, but a
-complete major event can last up to 170 seconds if necessary; never shorten a
-complete play before its final payoff. Include only interesting events. Return fewer if needed. Times MUST be numeric
+complete major event can last up to 170 seconds if necessary; never drop the
+final payoff just to shorten the clip. Include only events interesting enough to show. Return fewer if needed. Times MUST be numeric
 SECONDS from the START of this video, between 0 and its duration; do not
 return MM:SS strings. Output JSON only, of this exact shape:
 {"moments":[{"start":15.0,"climax":34.0,"payoff_end":39.0,
@@ -116,6 +118,7 @@ def choose_complete_events(data: dict, duration: float, max_events: int = 4) -> 
                 continue
         merged.append(event)
     # Choose the strongest completed arcs, but keep the reel chronological.
+    # Prioritize complete events, never truncate at an arbitrary total-reel limit.
     chosen = []
     total = 0.0
     for event in sorted(merged, key=lambda v: -v["score"]):
@@ -129,8 +132,17 @@ def choose_complete_events(data: dict, duration: float, max_events: int = 4) -> 
     return sorted(chosen, key=lambda v: v["start"])
 
 
+def _is_overloaded(exc: Exception) -> bool:
+    """503 means overloaded. Don't retry bad keys, invalid video, or billing errors."""
+    code = getattr(exc, "code", None)
+    status = getattr(exc, "status", None)
+    details = str(exc)
+    return (str(code) == "503" or str(status).upper() == "UNAVAILABLE"
+            or ("503" in details and "UNAVAILABLE" in details.upper()))
+
+
 def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
-                        poll_seconds: float = 3.0) -> list[dict]:
+                        poll_seconds: float = 3.0, retry_sleep=time.sleep) -> list[dict]:
     """Upload to Gemini once, ask for coherent events, immediately delete file reference.
 
     client is injectable for offline tests. The key stays server-side.
@@ -161,16 +173,37 @@ def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
                 raise ProcessingError("Google video upload processing timed out")
             time.sleep(poll_seconds)
             remote = client.files.get(name=remote.name)
-        response = client.models.generate_content(
-            model=MODEL,
-            contents=[remote, PROMPT],
-            config={"response_mime_type": "application/json", "temperature": 0.2},
-        )
+        # Google SDK already retries transient failures with exponential backoff.
+        # After persistent 503, switch ONCE to a separate video-capable model.
+        # Reuse the same uploaded file; never repeat the upload or retry bad keys.
+        response = None
+        model_used = MODEL
+        for model_index, model_name in enumerate((MODEL, FALLBACK_MODEL)):
+            try:
+                response = client.models.generate_content(
+                    model=model_name, contents=[remote, PROMPT],
+                    config={"response_mime_type": "application/json"},
+                )
+                model_used = model_name
+                break
+            except Exception as exc:
+                if not _is_overloaded(exc):
+                    raise
+                if model_index == 0:
+                    retry_sleep(random.uniform(1.5, 3.5))
+                    continue
+                raise ProcessingError(
+                    "Google Gemini models are both overloaded (503). "
+                    "Your original video is still saved; tap Retry AI later."
+                ) from exc
         raw = (response.text or "").strip()
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0]
         try:
-            return choose_complete_events(json.loads(raw), duration)
+            events = choose_complete_events(json.loads(raw), duration)
+            for event in events:
+                event["ai_model"] = model_used
+            return events
         except (json.JSONDecodeError, TypeError) as exc:
             raise ProcessingError("Gemini returned an unreadable timeline; try again") from exc
     except ProcessingError:
@@ -214,7 +247,7 @@ def make_ai_story_reel(source: Path, output_dir: Path, creator: str, api_key: st
         if run.returncode or not output.exists() or output.stat().st_size < 1000:
             output.unlink(missing_ok=True)
             raise ProcessingError("Could not join AI story clips: " + run.stderr[-500:])
-    timeline = {"type": "ai_story_reel", "method": f"Gemini {MODEL} video understanding",
+    timeline = {"type": "ai_story_reel", "method": f"Gemini {picks[0].get('ai_model', MODEL)} video understanding",
                 "source_duration": round(duration, 2), "segments": picks,
                 "output_duration": round(sum(p["duration"] for p in picks), 2),
                 "review_required": True}
