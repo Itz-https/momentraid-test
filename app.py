@@ -537,9 +537,10 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
             if end > duration + 0.15:
                 raise HTTPException(400, "End time exceeds the video duration")
         with connect() as db:
-            db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording)
-                VALUES(?,?,?,?,?,?,?)""",
-                (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued", utcnow(), str(path)))
+            db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording,stream_id,stream_url)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued", utcnow(), str(path),
+                 mode, json.dumps({"layout": layout, "focus": focus, "headline": headline}) if mode == "ai" else ""))
         if mode == "manual":
             processor = safe_process_manual_job
             args = (job_id, path, Path(name).stem[:30], start, end, layout, focus, headline)
@@ -619,6 +620,54 @@ def upload_complete(session: str = Form(...), total: int = Form(...),
                                 ai_consent=ai_consent)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+@app.post("/api/jobs/{job_id}/retry-ai")
+def retry_ai_job(job_id: str, consent: bool = Form(False)):
+    """Retry an AI analysis using an already uploaded video, without reuploading."""
+    if not consent:
+        raise HTTPException(400, "Confirm you agree to send this video to Google Gemini again")
+    if not GEMINI_API_KEY:
+        raise HTTPException(400, "Configure GEMINI_API_KEY and restart the server first")
+    jobs = select("SELECT * FROM jobs WHERE id=?", (job_id,))
+    if not jobs:
+        raise HTTPException(404, "Processing job not found")
+    job = jobs[0]
+    ai_job = (job["stream_id"] == "ai" or
+              (not job["stream_id"] and
+               ("Gemini" in (job["error"] or "") or "AI Story" in (job["error"] or ""))))
+    if job["platform"] != "upload" or not ai_job:
+        raise HTTPException(400, "Only previous AI Story Editor uploads can be retried")
+    if job["status"] != "failed":
+        raise HTTPException(409, "This job is not failed; it may already be processing")
+    video = Path(job["recording"] or "").resolve()
+    if not video.is_relative_to(UPLOADS.resolve()) or not video.is_file():
+        raise HTTPException(404, "Saved upload not found; please upload it again")
+    options = {}
+    if job["stream_id"] == "ai" and job["stream_url"]:
+        try:
+            options = json.loads(job["stream_url"])
+        except (ValueError, TypeError):
+            options = {}
+    layout = options.get("layout", "auto")
+    focus = options.get("focus", 50)
+    headline = options.get("headline", "BEST GAMING MOMENTS")
+    if layout not in ("auto", "focus", "blur"):
+        layout = "auto"
+    if not isinstance(focus, (int, float)) or not math.isfinite(focus) or not 0 <= focus <= 100:
+        focus = 50
+    if not isinstance(headline, str) or len(headline) > 55:
+        headline = "BEST GAMING MOMENTS"
+    # Compare-and-swap prevents two simultaneous retries from starting duplicate jobs.
+    changed = modify(
+        "UPDATE jobs SET status='queued',error='',ended=NULL,started=? WHERE id=? AND status='failed'",
+        (utcnow(), job_id))
+    if not changed:
+        raise HTTPException(409, "Already retried")
+    threading.Thread(target=safe_process_ai_job,
+                     args=(job_id, video, job["creator"], layout, focus, headline),
+                     daemon=True, name=f"retry-ai-{job_id}").start()
+    return {"ok": True, "job_id": job_id, "message": "Retrying saved video with Gemini"}
 
 
 @app.get("/api/clips/{clip_id}/cuts")
