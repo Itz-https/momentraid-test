@@ -185,11 +185,20 @@
         <button class="ghost" onclick="act('${c.id}','toggle')" title="Pause/resume">${c.active?'Ⅱ':'▶'}</button>
         <button class="ghost" onclick="act('${c.id}','delete')" title="Remove">×</button></div></div>`).join('')
         :'<div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Add a channel once you have the correct API keys.</div>';
-      $('jobs').innerHTML=jobs.length?jobs.slice(0,9).map(j=>`<div class="job"><span style="font-size:19px">${j.status==='done'?'✓':j.status==='failed'?'!':j.status==='recording'?'●':'↻'}</span><strong>${safe(j.creator)}<span style="display:block;color:#8f8b99;font-size:10px;font-weight:400">${safe(j.title||'Uploaded video')}</span>${j.error?`<small title="${safe(j.error)}">${safe(j.error.slice(0,130))}</small>`:''}</strong><em class="${safe(j.status)}">${safe(j.status.toUpperCase())}</em></div>`).join('')
+      $('jobs').innerHTML=jobs.length?jobs.slice(0,9).map(j=>`<div class="job"><span style="font-size:19px">${j.status==='done'?'✓':j.status==='failed'?'!':j.status==='recording'?'●':'↻'}</span><strong>${safe(j.creator)}<span style="display:block;color:#8f8b99;font-size:10px;font-weight:400">${safe(j.title||'Uploaded video')}</span>${j.error?`<small title="${safe(j.error)}">${safe(j.error.slice(0,130))}</small>`:''}</strong>${j.status==='failed'&&j.platform==='upload'&&(j.stream_id==='ai'||(!j.stream_id&&/Gemini|AI Story/.test(j.error||'')))?`<button class="ghost" type="button" onclick="retryAI('${safe(j.id)}')" title="Retry using saved upload">↻ Retry AI</button>`:''}<em class="${safe(j.status)}">${safe(j.status.toUpperCase())}</em></div>`).join('')
       :'<div class="empty"><b>Everything is quiet</b>Upload a video or connect a creator to start.</div>';
       // Never replace an existing <video> during polling: that resets playback on iPad Safari.
       updateClipLibrary(clips);
     }catch(error){$('engine').textContent='OFFLINE';$('engine').style.color='#ff687b';}
+  }
+  async function retryAI(jobId){
+    if(!confirm('Retry AI Story Editor? Your saved video will be sent to Google Gemini again. No new upload is needed.'))return;
+    const options=new FormData();options.set('consent','true');
+    try{
+      await send('/api/jobs/'+encodeURIComponent(jobId)+'/retry-ai','POST',options);
+      notify('Retry started! Gemini will analyze the saved upload again.');
+      refresh();
+    }catch(error){notify(error.message);console.error('Retry AI failed',error)}
   }
   async function act(id,action){
     try{if(action==='delete'){if(!confirm('Remove this creator from watchlist? Your recording files remain saved.'))return;await send('/api/channels/'+id,'DELETE')}
