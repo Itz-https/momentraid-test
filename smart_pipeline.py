@@ -15,7 +15,6 @@ from pathlib import Path
 import numpy as np
 
 from engine import ProcessingError, energy_curve, ffprobe_duration
-from montage import score_timeline
 
 # One compact Gemini request instead of an API request for each long segment.
 SOURCE_LIMIT = 8 * 3600
@@ -61,6 +60,38 @@ def coarse_motion(source: Path, duration: float) -> list[float]:
         return []
 
 
+def _normalize_rare_peaks(samples: np.ndarray) -> np.ndarray:
+    """Preserve short exciting spikes even if <5% of a long recording.
+
+    The older p95 normalizer drops a 5-second ace in a two-hour video entirely.
+    """
+    samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
+    low = float(np.percentile(samples, 20))
+    high = float(np.percentile(samples, 99.5))
+    if high - low < 1e-5:
+        high = float(np.max(samples))
+    if high - low < 1e-5:
+        return np.zeros_like(samples)
+    return np.clip((samples-low)/(high-low), 0, 1)
+
+
+def candidate_scores(audio: list[float], motion: list[float], duration: float) -> np.ndarray:
+    """General audio/motion signals; no game-specific kill detection or OCR."""
+    n = max(1, math.ceil(duration))
+    a = np.zeros(n, dtype=np.float64)
+    m = np.zeros(n, dtype=np.float64)
+    a[:min(n, len(audio))] = audio[:n]
+    m[:min(n, len(motion))] = motion[:n]
+    loud = _normalize_rare_peaks(np.log1p(np.maximum(0,a)*70))
+    movement = _normalize_rare_peaks(np.maximum(0,m))
+    burst = _normalize_rare_peaks(np.maximum(0, np.diff(loud, prepend=loud[0])))
+    if loud.max() < .001:
+        return .8*movement + .2*_normalize_rare_peaks(np.abs(np.diff(movement,prepend=movement[0])))
+    if movement.max() < .001:
+        return .8*loud + .2*burst
+    return .45*loud + .4*movement + .15*burst
+
+
 def choose_candidate_windows(audio: list[float], motion: list[float],
                              duration: float, *, count: int = MAX_WINDOWS,
                              length: float = WINDOW_LENGTH) -> list[dict]:
@@ -73,7 +104,7 @@ def choose_candidate_windows(audio: list[float], motion: list[float],
         return []
     length = min(duration, max(20.0, float(length)))
     count = min(int(count), max(1, math.ceil(duration / (length * 1.1))))
-    scores = np.asarray(score_timeline(audio, motion, duration), dtype=float)
+    scores = candidate_scores(audio, motion, duration)
     if scores.size == 0:
         return [{"start": 0.0, "duration": round(length, 2), "rank": 0.0}]
     # Sustained action matters more than a single noisy second.
