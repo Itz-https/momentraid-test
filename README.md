@@ -250,3 +250,13 @@ Status changes to **STOPPING** while shutdown is in progress and **CANCELLED** w
 
 Run `python -m pytest -q tests/test_stop_controls.py` after `git pull --ff-only` to verify cancellation API logic. This uses a temporary test database, synthetic fake recorder objects and no real livestreams. Real-world stop timing should still be verified with a stream you are authorized to capture.
 
+## v1.7.2 — See a live Short without recording a public stream
+
+Press **TRY LIVE CLIP DEMO (SAVED VIDEO)** below Creator Watchlist. This one-click demo uses the most recent **completed, user-authorized upload of at least 40 seconds** already saved in `data/uploads`. It never accesses YouTube, Twitch, chat, or Gemini.
+
+The demo creates approximately 8-second low-resolution replay chunks, exposes them progressively to the **same live window observer and offline montage renderer** used by the actual recorder, and waits for a Short to be registered before finishing its simulated stream. You can watch the job show **RECORDING** in Processing Activity and then find the real rendered MP4 in **Clip Library**. It changes no creator monitoring settings, does not delete the original uploaded video, and uses no external stream footage.
+
+This is a *replay simulation*, not proof of successfully recording a real platform stream. It tests the incremental chunk-to-clip chain end-to-end. If you have no suitable upload, the button tells you to upload an authorized gameplay MP4 of at least 40 seconds first.
+
+Run `python -m pytest -q tests/test_demo_live.py` to test the demo startup and library integration. These tests use a fake clip renderer for speed; the existing live-engine tests cover FFmpeg remuxing and the real button uses the offline renderer.
+
