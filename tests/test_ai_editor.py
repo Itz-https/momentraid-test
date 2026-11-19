@@ -172,3 +172,76 @@ def test_both_overloaded_explains_retry_and_keeps_secret(tmp_path):
         analyze_with_gemini(source,20,'SHOULD_NOT_LEAK',client=SimpleNamespace(files=files,models=Models()),retry_sleep=lambda x:None)
     assert files.deleted
     assert 'SHOULD_NOT_LEAK' not in str(err.value)
+
+def test_504_deadline_exceeded_tries_backup_model_once_without_reupload(tmp_path):
+    """Regression: a video inference timeout must not skip the existing fallback."""
+    source = tmp_path / "game.mp4"
+    source.write_bytes(b"fake-video")
+    files = MockFiles()
+
+    class Models:
+        def __init__(self):
+            self.calls = []
+        def generate_content(self, **kw):
+            self.calls.append(kw["model"])
+            if kw["model"] == "gemini-3.6-flash":
+                raise FakeHTTPError(504, "DEADLINE_EXCEEDED: Deadline expired")
+            return SimpleNamespace(text=json.dumps({"moments": [
+                {"start": 2, "climax": 8, "payoff_end": 10, "score": .9}
+            ]}))
+
+    models = Models()
+    result = analyze_with_gemini(
+        source, 20, "FAKE_KEY", client=SimpleNamespace(files=files, models=models),
+        retry_sleep=lambda seconds: None,
+    )
+    assert models.calls == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    assert result[0]["ai_model"] == "gemini-3.5-flash-lite"
+    assert files.uploaded and files.deleted
+
+
+def test_two_504_timeouts_explain_failure_and_clean_uploaded_reference(tmp_path):
+    source = tmp_path / "game.mp4"
+    source.write_bytes(b"fake-video")
+    files = MockFiles()
+
+    class Models:
+        def __init__(self):
+            self.calls = []
+        def generate_content(self, **kw):
+            self.calls.append(kw["model"])
+            raise FakeHTTPError(504, "DEADLINE_EXCEEDED: secret=DO_NOT_LEAK")
+
+    models = Models()
+    with pytest.raises(ProcessingError, match="Retry AI later") as err:
+        analyze_with_gemini(
+            source, 20, "DO_NOT_LEAK",
+            client=SimpleNamespace(files=files, models=models),
+            retry_sleep=lambda seconds: None,
+        )
+    assert models.calls == ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    assert files.deleted
+    assert "DO_NOT_LEAK" not in str(err.value)
+
+
+def test_429_quota_failure_does_not_switch_models(tmp_path):
+    source = tmp_path / "game.mp4"
+    source.write_bytes(b"fake-video")
+    files = MockFiles()
+
+    class Models:
+        def __init__(self):
+            self.calls = []
+        def generate_content(self, **kw):
+            self.calls.append(kw["model"])
+            raise FakeHTTPError(429, "RESOURCE_EXHAUSTED")
+
+    models = Models()
+    with pytest.raises(ProcessingError, match="429"):
+        analyze_with_gemini(
+            source, 20, "FAKE_KEY",
+            client=SimpleNamespace(files=files, models=models),
+            retry_sleep=lambda seconds: None,
+        )
+    assert models.calls == ["gemini-3.6-flash"]
+    assert files.deleted
