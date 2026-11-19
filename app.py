@@ -637,6 +637,41 @@ def overview():
     }
 
 
+@app.post("/api/demo/live")
+def demo_live_from_saved_upload():
+    """Demo real incremental live-chunk processing with an owned prior upload.
+
+    No external stream, platform request, or Gemini call is made.
+    """
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise HTTPException(503, "FFmpeg is required for the live demo")
+    source = None
+    name = ""
+    for job in select("SELECT recording,title FROM jobs WHERE platform='upload' AND status='done' ORDER BY rowid DESC LIMIT 35"):
+        candidate = Path(job["recording"] or "").resolve()
+        if not candidate.is_relative_to(UPLOADS.resolve()) or not candidate.is_file():
+            continue
+        try:
+            if ffprobe_duration(candidate) >= 40:
+                source = candidate
+                name = (job["title"] or candidate.name)[:70]
+                break
+        except (ProcessingError, OSError, ValueError):
+            continue
+    if source is None:
+        raise HTTPException(400, "First upload an authorized gameplay video of at least 40 seconds in Instant Short Maker.")
+    job_id = uuid.uuid4().hex[:16]
+    with connect() as db:
+        db.execute("""INSERT INTO jobs(id,creator,platform,stream_id,title,status,started,recording)
+                      VALUES(?,?,'demo','local-replay',?,'recording',?,?)""",
+                   (job_id, "LOCAL DEMO", f"Simulated live: {name}", utcnow(), str(source)))
+    from demo_live import run_demo
+    threading.Thread(target=run_demo,
+                     args=(sys.modules[__name__], job_id, source, "LOCAL DEMO"),
+                     daemon=True, name=f"demo-live-{job_id}").start()
+    return {"ok": True, "job_id": job_id, "message": "Simulated live recording started. Watch Processing Activity and Clip Library."}
+
+
 @app.post("/api/channels")
 def add_channel(platform: str = Form(...), creator: str = Form(...),
                 rights: bool = Form(False), ai_consent: bool = Form(False)):
