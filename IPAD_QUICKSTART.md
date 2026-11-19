@@ -34,3 +34,7 @@ Goal: turn a short video that **you own or have permission to edit** into a vert
 - Automatic YouTube/Twitch stream detection has not been verified against actual creator streams yet.
 - YouTube and other platform rules may restrict automated stream downloading even if the creator consents. Prefer recordings supplied directly by participating creators.
 - Codespaces usage and storage can incur charges beyond your allowance. Review https://github.com/settings/billing before using it for long sessions.
+
+## v1.2 editing quality test
+
+After running `git pull` and `python app.py`, upload your own video and choose **Fill screen · crop the sides**, set **Focus area** to Left/Center/Right, and add a custom headline. Compare the new clip with the default blurred-background version. These features do not require Claude, Whisper, or API keys. Using a high-resolution source video matters far more than choosing a larger output resolution.
