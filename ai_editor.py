@@ -156,13 +156,23 @@ def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
     if client is None:
         try:
             from google import genai
+            from google.genai import types
         except ImportError as exc:
             raise ProcessingError("Install Google AI SDK: python -m pip install -r requirements.txt") from exc
-        client = genai.Client(api_key=key)
+        # Avoid long automatic SDK retries when Gemini is overloaded.
+        # Each network request gets a 90-second timeout; the editor handles
+        # a single 503 fallback itself, without retrying the same model.
+        client = genai.Client(
+            api_key=key,
+            http_options=types.HttpOptions(
+                timeout=90_000,  # milliseconds
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
     remote = None
     try:
         remote = client.files.upload(file=str(source))
-        deadline = time.monotonic() + 240
+        deadline = time.monotonic() + 150
         while True:
             state = getattr(getattr(remote, "state", None), "name", None)
             if state == "ACTIVE":
@@ -173,8 +183,7 @@ def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
                 raise ProcessingError("Google video upload processing timed out")
             time.sleep(poll_seconds)
             remote = client.files.get(name=remote.name)
-        # Google SDK already retries transient failures with exponential backoff.
-        # After persistent 503, switch ONCE to a separate video-capable model.
+        # Bounded SDK calls: try one alternate video model on a 503.
         # Reuse the same uploaded file; never repeat the upload or retry bad keys.
         response = None
         model_used = MODEL
@@ -223,10 +232,13 @@ def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
 def make_ai_story_reel(source: Path, output_dir: Path, creator: str, api_key: str,
                        *, headline: str = "BEST GAMING MOMENTS", layout: str = "auto",
                        focus: float = 50, subtitles: bool = False, on_clip=None,
-                       analyzer=analyze_with_gemini) -> list[dict]:
+                       on_progress=None, analyzer=analyze_with_gemini) -> list[dict]:
     """Plan completed arcs using video AI, then locally render one coherent montage."""
     duration = ffprobe_duration(source)
     picks = analyzer(source, duration, api_key)
+    # Expose when AI analysis finished and FFmpeg rendering begins.
+    if on_progress is not None:
+        on_progress("processing")
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / "ai_story_reel.mp4"
     with tempfile.TemporaryDirectory(prefix="momentraid-ai-") as scratch:
