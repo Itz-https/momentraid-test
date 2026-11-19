@@ -123,8 +123,9 @@ def save_clip_if_running(job_id: str, item: dict) -> bool:
     # Use the same SQLite writer transaction as job stopping; no clip is
     # published after the stop status has been committed.
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         status = db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if not status or status[0] in ("stopping", "cancelled"):
+        if cancelled(job_id) or not status or status[0] in ("stopping", "cancelled"):
             return False
         db.execute("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
                    (clip_id, job_id, item["path"], item["start"], item["length"], item["score"], utcnow()))
