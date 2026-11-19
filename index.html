@@ -114,7 +114,7 @@
     <div class="section-head"><div><h2>Your clip library</h2><p>Review the result. Download. Add your final creative touches before posting.</p></div><span class="pill">9:16 SHORTS</span></div>
     <div id="clips" class="clip-grid"><div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Your next viral moment starts with a recording.</div></div>
   </section>
-  <footer class="footer"><div>MOMENTRAID LIVE / V1.7 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
+  <footer class="footer"><div>MOMENTRAID LIVE / V1.7.1 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
 </div>
 <div class="notice" id="notice" role="status" aria-live="polite"></div>
 <script>
@@ -183,10 +183,10 @@
         <div class="avatar">${c.platform==='youtube'?'▶':'♜'}</div><div class="meta"><strong>${safe(c.handle)}</strong><span>${safe(c.platform)} · ${c.ai_consent?'Live Gemini opt-in':'Offline live clips'} · checked ${safe(c.last_checked||'never')}</span>${c.error?`<span style="color:#ff687b" title="${safe(c.error)}">${safe(c.error.slice(0,100))}</span>`:''}</div>
         <div class="status ${safe(c.status)}">${c.active?safe(c.status):'paused'}</div><div class="rowbtn">
         <button class="ghost" onclick="act('${c.id}','check')" title="Check now">↻</button>
-        <button class="ghost" onclick="act('${c.id}','toggle')" title="Pause/resume">${c.active?'Ⅱ':'▶'}</button>
-        <button class="ghost" onclick="act('${c.id}','delete')" title="Remove">×</button></div></div>`).join('')
+        <button class="ghost" onclick="act('${c.id}','toggle')" title="Pause/resume (pausing also stops active recording)">${c.active?'Pause':'Resume'}</button>
+        <button class="ghost" onclick="act('${c.id}','delete')" title="Remove and stop recording">Remove</button></div></div>`).join('')
         :'<div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Add a channel once you have the correct API keys.</div>';
-      $('jobs').innerHTML=jobs.length?jobs.slice(0,9).map(j=>`<div class="job"><span style="font-size:19px">${j.status==='done'?'✓':j.status==='failed'?'!':j.status==='recording'?'●':'↻'}</span><strong>${safe(j.creator)}<span style="display:block;color:#8f8b99;font-size:10px;font-weight:400">${safe(j.title||'Uploaded video')}</span>${j.error?`<small title="${safe(j.error)}">${safe(j.error.slice(0,130))}</small>`:''}</strong>${['failed','interrupted'].includes(j.status)&&j.platform==='upload'&&(j.stream_id==='ai'||(!j.stream_id&&/Gemini|AI Story/.test(j.error||'')))?`<button class="ghost" type="button" onclick="retryAI('${safe(j.id)}')" title="Retry using saved upload">↻ Retry AI</button>`:''}<em class="${safe(j.status)}">${safe(j.status.toUpperCase())}</em></div>`).join('')
+      $('jobs').innerHTML=jobs.length?jobs.slice(0,9).map(j=>`<div class="job"><span style="font-size:19px">${j.status==='done'?'✓':j.status==='failed'?'!':j.status==='recording'?'●':'↻'}</span><strong>${safe(j.creator)}<span style="display:block;color:#8f8b99;font-size:10px;font-weight:400">${safe(j.title||'Uploaded video')}</span>${j.error?`<small title="${safe(j.error)}">${safe(j.error.slice(0,130))}</small>`:''}</strong>${['queued','recording','analyzing','scanning','processing'].includes(j.status)?`<button class="ghost" type="button" onclick="stopJob('${safe(j.id)}','${safe(j.platform)}')" title="Stop this job">${j.platform==='upload'?'Cancel processing':'Stop recording'}</button>`:''}${['failed','interrupted'].includes(j.status)&&j.platform==='upload'&&(j.stream_id==='ai'||(!j.stream_id&&/Gemini|AI Story/.test(j.error||'')))?`<button class="ghost" type="button" onclick="retryAI('${safe(j.id)}')" title="Retry using saved upload">↻ Retry AI</button>`:''}<em class="${safe(j.status)}">${safe(j.status.toUpperCase())}</em></div>`).join('')
       :'<div class="empty"><b>Everything is quiet</b>Upload a video or connect a creator to start.</div>';
       // Never replace an existing <video> during polling: that resets playback on iPad Safari.
       updateClipLibrary(clips);
@@ -201,10 +201,31 @@
       refresh();
     }catch(error){notify(error.message);console.error('Retry AI failed',error)}
   }
+  async function stopJob(id,platform){
+    const message=platform==='upload'
+      ?'Cancel this video job? An active FFmpeg render or Gemini request may take extra time to stop. Finished clips stay saved.'
+      :'Stop recording and clipping this stream? The creator will also be PAUSED in the watchlist; previously finished clips stay saved.';
+    if(!confirm(message))return;
+    try{
+      const result=await send('/api/jobs/'+encodeURIComponent(id)+'/stop');
+      notify(result.message||'Stop requested');
+      refresh();
+    }catch(error){notify(error.message)}
+  }
   async function act(id,action){
-    try{if(action==='delete'){if(!confirm('Remove this creator from watchlist? Your recording files remain saved.'))return;await send('/api/channels/'+id,'DELETE')}
-    else await send('/api/channels/'+id+'/'+action);notify(action==='check'?'Live-status check started':action==='toggle'?'Watchlist updated':'Creator removed');refresh();}
-    catch(error){notify(error.message)}
+    try{
+      if(action==='delete'){
+        if(!confirm('Remove this creator and stop any active recording? Finished clips will remain saved.'))return;
+        await send('/api/channels/'+id,'DELETE');
+      }else if(action==='toggle'){
+        if(!confirm('Pause or resume monitoring? Pausing will also stop the current recording.'))return;
+        await send('/api/channels/'+id+'/toggle');
+      }else{
+        await send('/api/channels/'+id+'/'+action);
+      }
+      notify(action==='check'?'Live-status check requested':action==='toggle'?'Monitoring updated':'Creator removed; recording stop requested');
+      refresh();
+    }catch(error){notify(error.message)}
   }
   $('addCreator').addEventListener('submit',async e=>{
     e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;
