@@ -75,20 +75,20 @@ def test_missing_key_does_not_upload(tmp_path):
         analyze_with_gemini(src, 20, "", client=client)
     assert not client.files.uploaded
 
+
 def test_ai_reel_renders_complete_event_to_file(tmp_path, monkeypatch):
-    """Offline integration: fake the AI answer, render real MP4 cuts and stitch them."""
     import subprocess
     import ai_editor
-    source = tmp_path / "game.mp4"
+    src = tmp_path / "game.mp4"
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y",
         "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=15:duration=12",
         "-f", "lavfi", "-i", "sine=frequency=650:sample_rate=8000:duration=12",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(source)
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(src)
     ], check=True, timeout=40)
     monkeypatch.setattr(ai_editor, "ffprobe_duration", lambda video: 12.0)
     def fake_analyzer(source, duration, api_key):
         return choose_complete_events({"moments": [
-            {"start": 2.0, "climax": 8.0, "payoff_end": 9.0, "score": .9}
+           {"start": 2.0, "climax": 8.0, "payoff_end": 9.0, "score": .9}
         ]}, 12.0)
     def tiny_render(source, destination, start, duration, *args, **kwargs):
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y",
@@ -96,11 +96,11 @@ def test_ai_reel_renders_complete_event_to_file(tmp_path, monkeypatch):
             "-vf", "scale=216:384", "-c:v", "libx264", "-preset", "veryfast",
             "-c:a", "aac", str(destination)], check=True, timeout=45)
     monkeypatch.setattr(ai_editor, "render_short", tiny_render)
-    out = tmp_path / "output"
-    result = ai_editor.make_ai_story_reel(source, out, "TEST", "MOCK_KEY", analyzer=fake_analyzer)
+    out_dir = tmp_path / "output"
+    result = ai_editor.make_ai_story_reel(src, out_dir, "TEST", "MOCK_KEY", analyzer=fake_analyzer)
     assert len(result) == 1
-    assert (out / "ai_story_reel.mp4").stat().st_size > 10000
-    manifest = json.loads((out / "cut_list.json").read_text())
+    assert (out_dir / "ai_story_reel.mp4").stat().st_size > 10000
+    manifest = json.loads((out_dir / "cut_list.json").read_text())
     assert manifest["type"] == "ai_story_reel"
     assert manifest["segments"][0]["start"] == 0
     assert manifest["segments"][0]["payoff_end"] == 9
@@ -116,3 +116,59 @@ def test_long_complete_ace_kept_whole_and_short_budget():
     assert len(chosen) == 1
     assert chosen[0]["start"] + chosen[0]["duration"] >= 147
     assert sum(x["duration"] for x in chosen) <= 179
+
+class FakeHTTPError(Exception):
+    def __init__(self, code, message):
+        self.code = code
+        super().__init__(f"{code} {message}")
+
+
+class ModelWithTransientOverload:
+    def __init__(self):
+        self.calls = []
+    def generate_content(self, **kw):
+        self.calls.append(kw['model'])
+        if kw['model'] == 'gemini-3.6-flash':
+            raise FakeHTTPError(503, 'UNAVAILABLE: high demand')
+        return SimpleNamespace(text=json.dumps({'moments': [
+            {'start': 2, 'climax': 8, 'payoff_end': 10, 'reason': 'Completed event'}
+        ]}))
+
+
+def test_503_falls_back_without_reupload(tmp_path):
+    source=tmp_path/'game.mp4'
+    source.write_bytes(b'fake-video')
+    files = MockFiles()
+    models = ModelWithTransientOverload()
+    client = SimpleNamespace(files=files, models=models)
+    result = analyze_with_gemini(source, 20, 'NOT_REAL', client=client, retry_sleep=lambda x: None)
+    assert models.calls == ['gemini-3.6-flash', 'gemini-3.5-flash-lite']
+    assert result[0]['ai_model']=='gemini-3.5-flash-lite'
+    assert files.uploaded and files.deleted
+
+
+def test_400_does_not_retry_and_always_deletes(tmp_path):
+    source=tmp_path/'game.mp4';source.write_bytes(b'fake-video')
+    files = MockFiles()
+    class Models:
+        def __init__(self):self.calls=[]
+        def generate_content(self,**kw):
+            self.calls.append(kw['model'])
+            raise FakeHTTPError(400,'invalid video')
+    models=Models()
+    with pytest.raises(ProcessingError,match='400'):
+        analyze_with_gemini(source,20,'NOT_REAL',client=SimpleNamespace(files=files,models=models),retry_sleep=lambda x:None)
+    assert models.calls == ['gemini-3.6-flash']
+    assert files.deleted
+
+
+def test_both_overloaded_explains_retry_and_keeps_secret(tmp_path):
+    source=tmp_path/'game.mp4';source.write_bytes(b'fake-video')
+    files=MockFiles()
+    class Models:
+        def generate_content(self,**kw):
+            raise FakeHTTPError(503,'UNAVAILABLE: key=SHOULD_NOT_LEAK')
+    with pytest.raises(ProcessingError,match='Retry AI later') as err:
+        analyze_with_gemini(source,20,'SHOULD_NOT_LEAK',client=SimpleNamespace(files=files,models=Models()),retry_sleep=lambda x:None)
+    assert files.deleted
+    assert 'SHOULD_NOT_LEAK' not in str(err.value)
