@@ -2,7 +2,8 @@
 
 This module does not capture streams itself. The recorder writes segment files;
 a segment is safe to read only after the NEXT file starts (or recording ends).
-Primary 2-segment windows include one extra closed segment for payoff context.
+Primary 2-segment windows include one completed segment before and after
+for buildup/payoff context; AI clips are selected only from the primary span.
 AI uploads are opt-in; offline mode does not send footage to Google.
 """
 from __future__ import annotations
@@ -44,7 +45,8 @@ def watch_closed_segments(folder: Path, writer_done: threading.Event,
                           *, stop: threading.Event | None = None, interval: float = 2.0,
                           on_error: Callable[[str], None] | None = None,
                           primary_size: int = PRIMARY_SEGMENTS,
-                          lookahead: int = LOOKAHEAD_SEGMENTS) -> dict:
+                          lookahead: int = LOOKAHEAD_SEGMENTS,
+                          lookbehind: int = 1) -> dict:
     """Dispatch windows while the writer is still running.
 
     on_window(window_files, n_primary_files, first_segment_index, source_offset_s)
@@ -78,10 +80,11 @@ def watch_closed_segments(folder: Path, writer_done: threading.Event,
         # Even at the end, include subsequent closed segments for payoff context.
         if finished:
             end = min(len(closed), cursor + n_primary + lookahead)
-        window = closed[cursor:end]
+        window_begin = max(0, cursor - lookbehind)
+        window = closed[window_begin:end]
         offset = 0.0
         try:
-            for part in closed[:cursor]:
+            for part in closed[:window_begin]:
                 key = str(part)
                 if key not in duration_cache:
                     duration_cache[key] = ffprobe_duration(part)
@@ -127,20 +130,26 @@ def render_live_window(files: list[Path], primary_count: int, start_index: int,
     """
     if not files or not 1 <= primary_count <= len(files):
         raise ValueError("Invalid closed-window segment count")
+    first_segment_number = int(files[0].stem.split("_")[-1])
+    prior_count = start_index - first_segment_number
+    if not 0 <= prior_count <= 1 or prior_count + primary_count > len(files):
+        raise ValueError("Invalid primary span relative to context files")
+    before_primary = sum(ffprobe_duration(p) for p in files[:prior_count])
+    primary_end = before_primary + sum(
+        ffprobe_duration(p) for p in files[prior_count:prior_count + primary_count])
     output_dir = output_root / f"live_{start_index:04d}"
     with tempfile.TemporaryDirectory(prefix="momentraid-live-") as temp_dir:
         temp = Path(temp_dir)
         source = temp / "window.mp4"
         # Offline mode should not analyze future (lookahead-only) footage,
         # which would otherwise reappear in the next window.
-        selected_files = files if ai_key else files[:primary_count]
+        selected_files = files if ai_key else files[prior_count:prior_count + primary_count]
         _concat(selected_files, source)
         if ai_key:
             from ai_editor import analyze_with_gemini, make_ai_story_reel
-            primary_end = sum(ffprobe_duration(p) for p in files[:primary_count])
             def select_primary(video: Path, duration: float, key: str):
                 candidates = analyze_with_gemini(video, duration, key)
-                return [c for c in candidates if c["climax"] < primary_end - 0.01]
+                return [c for c in candidates if before_primary <= c["climax"] < primary_end - 0.01]
             try:
                 results = make_ai_story_reel(source, output_dir, creator, ai_key,
                                              headline="LIVE GAMEPLAY HIGHLIGHTS", layout="auto",
@@ -163,12 +172,16 @@ def render_live_window(files: list[Path], primary_count: int, start_index: int,
             timeline["stream_offset_seconds"] = round(source_offset, 2)
             timeline["stream_window_start_segment"] = start_index
             timeline["stream_primary_segments"] = primary_count
+            timeline["stream_lookbehind_seconds"] = round(before_primary, 2)
+            effective_offset = source_offset if ai_key else source_offset + before_primary
             for shot in timeline.get("segments", []):
-                shot["stream_start"] = round(source_offset + shot["start"], 2)
+                shot["stream_start"] = round(effective_offset + shot["start"], 2)
                 if "climax" in shot:
-                    shot["stream_climax"] = round(source_offset + shot["climax"], 2)
+                    shot["stream_climax"] = round(effective_offset + shot["climax"], 2)
             manifest.write_text(json.dumps(timeline, indent=2), encoding="utf-8")
         for result in results:
             if on_clip:
-                on_clip({**result, "start": round(source_offset + result["start"], 2)})
+                # Offline mode omits the lookbehind and thus has a later time origin.
+                offset = source_offset if ai_key else source_offset + before_primary
+                on_clip({**result, "start": round(offset + result["start"], 2)})
         return True
