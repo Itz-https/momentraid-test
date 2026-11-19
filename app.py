@@ -250,9 +250,7 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
         notification(f"MomentRaid montage ready for {creator}: open the clip library.")
     try:
         make_montage(video, CLIPS / job_id, creator, layout=layout, focus=focus,
-                     headline=headline, subtitles=ENABLE_CAPTIONS, on_clip=on_clip,
-                           on_progress=lambda status: modify(
-                               "UPDATE jobs SET status=? WHERE id=?", (status, job_id)))
+                     headline=headline, subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
         modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
     except Exception as exc:
         modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
@@ -273,7 +271,9 @@ def safe_process_ai_job(job_id: str, video: Path, creator: str,
     try:
         make_ai_story_reel(video, CLIPS / job_id, creator, GEMINI_API_KEY,
                            layout=layout, focus=focus, headline=headline,
-                           subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
+                           subtitles=ENABLE_CAPTIONS, on_clip=on_clip,
+                           on_progress=lambda status: modify(
+                               "UPDATE jobs SET status=? WHERE id=?", (status, job_id)))
         modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
     except Exception as exc:
         modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
