@@ -4,6 +4,9 @@ Self-hosted web dashboard for **authorized** YouTube/Twitch livestream recording
 
 ## Features actually implemented
 
+**v1.2 editing controls:** Choose full-gameplay blurred framing or full-screen vertical crop with adjustable left-to-right focus; add an optional custom two-line headline. These controls work in both upload modes. Full-screen crop is manual framing, not AI scene tracking. Auto-recorded streams keep the original blur layout by default.
+
+
 **New in v1.1:** instant Short maker offers **Auto highlights** (audio-based selection) or **Choose exact moment**. The manual mode previews the uploaded video in Safari, with 3–90 second start/end sliders, and cuts the exact chosen range into a vertical MP4. It is not semantic AI.
 
 
