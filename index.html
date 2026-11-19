@@ -44,19 +44,19 @@
       <div id="channels"><div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Connect YouTube or Twitch with API keys, then add approved channels here.</div></div>
       <button class="form-submit" type="button" id="liveDemoButton" onclick="startLiveDemo()">▶ TRY LIVE CLIP DEMO (SAVED VIDEO)</button>
       <p class="hint">Simulates a livestream using a video you already uploaded with permission. Shows a real clip in Clip Library without capturing anyone else's stream or calling Gemini.</p>
-      <p class="hint" style="margin-bottom:0">YouTube checks every 20 minutes; Twitch about every 2 minutes. Real stream clips require enough closed chunks and may take 6+ minutes plus editing. The app must stay running.</p>
+      <p class="hint" id="liveTiming" style="margin-bottom:0">Keep MomentRaid running to detect streams and save clips while they are live.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>+ Add a creator</h2><span class="tiny">PERMISSION REQUIRED</span></div>
       <form id="addCreator" class="inline-form">
         <div class="split">
           <div><label for="platform">PLATFORM</label><select name="platform" id="platform"><option value="youtube">YouTube</option><option value="twitch">Twitch</option></select></div>
-          <div><label for="creator">CREATOR HANDLE OR URL</label><input name="creator" id="creator" placeholder="@creator or channel URL" required></div>
+          <div><label for="creator">CREATOR HANDLE OR URL</label><input name="creator" id="creator" placeholder="@creator, channel URL, or YouTube live link" required></div>
         </div>
         <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I have the creator's permission or other necessary rights to record and reuse the content, and platform terms allow this use.</span></label>
         <label class="checkline"><input type="checkbox" name="ai_consent" value="true"><span><b>Optional live Gemini editing:</b> I have permission to send this creator's recorded stream excerpts to Google for AI analysis. Gemini uses API quota; free-tier submissions may be used by Google to improve its services. Leave unchecked for offline-only automatic clips.</span></label>
         <button class="form-submit" type="submit">START MONITORING CREATOR →</button>
-        <p class="hint">Setup: add API keys to <b>.env</b>. X/Twitter monitoring is not included yet.</p>
+        <p class="hint">Add the selected platform’s API keys to <b>.env</b> and restart MomentRaid.</p>
       </form>
     </section>
     <section class="panel" id="create">
@@ -179,12 +179,13 @@
       $('engine').textContent=config.ffmpeg?'READY':'MISSING FFMPEG';
       $('engine').style.color=config.ffmpeg?'#71e1b2':'#ff687b';
       geminiReady=!!config.gemini;
+      $('liveTiming').textContent = `YouTube checks every ${config.interval_youtube_minutes} min. Twitch checks about every ${config.interval_twitch_seconds / 60} min. Offline clip editing can start after the first completed ${config.live_segment_seconds}-second recording segment. Keep MomentRaid running.`;
       $('aiKeyStatus').textContent=geminiReady?'Gemini key detected · API call not yet tested':'Gemini not configured · add GEMINI_API_KEY to your private .env file and restart';
       $('features').textContent=[config.gemini?'Gemini key found':'Gemini key needed',config.youtube?'YouTube ready':'YouTube key needed',config.twitch?'Twitch ready':'Twitch keys needed'].join(' · ');
       $('channels').innerHTML=channels.length?channels.map(c=>`<div class="creator-card">
         <div class="avatar">${c.platform==='youtube'?'▶':'♜'}</div><div class="meta"><strong>${safe(c.handle)}</strong><span>${safe(c.platform)} · ${c.ai_consent?'Live Gemini opt-in':'Offline live clips'} · checked ${safe(c.last_checked||'never')}</span>${c.error?`<span style="color:#ff687b" title="${safe(c.error)}">${safe(c.error.slice(0,100))}</span>`:''}</div>
         <div class="status ${safe(c.status)}">${c.active?safe(c.status):'paused'}</div><div class="rowbtn">
-        <button class="ghost" onclick="act('${c.id}','check')" title="Check now">↻</button>
+        <button class="ghost" onclick="act('${c.id}','check')" title="Check live status now" aria-label="Check live status now" ${c.active?'':'disabled'}>↻</button>
         <button class="ghost" onclick="act('${c.id}','toggle')" title="Pause/resume (pausing also stops active recording)">${c.active?'Pause':'Resume'}</button>
         <button class="ghost" onclick="act('${c.id}','delete')" title="Remove and stop recording">Remove</button></div></div>`).join('')
         :'<div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Add a channel once you have the correct API keys.</div>';

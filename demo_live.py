@@ -72,7 +72,9 @@ def run_demo(app, job_id: str, source: Path, creator: str) -> None:
             observer = threading.Thread(
                 target=watch_closed_segments,
                 args=(published, finished, on_window),
-                kwargs={"stop": stopper, "interval": 0.2, "on_error": errors.append},
+                kwargs={"stop": stopper, "interval": 0.2,
+                        "on_error": errors.append, "primary_size": 1,
+                        "lookahead": 0, "lookbehind": 0},
                 daemon=True,
                 name=f"demo-live-observer-{job_id}",
             )
@@ -80,9 +82,8 @@ def run_demo(app, job_id: str, source: Path, creator: str) -> None:
             for i, part in enumerate(parts):
                 app.check_not_cancelled(job_id)
                 shutil.copyfile(part, published / part.name)
-                # At four files, the worker has 3 *closed* chunks and one
-                # active chunk, enough to render a Short before replay ends.
-                if i == 3:
+                # The second file closes the first segment so editing can begin.
+                if i == 1:
                     first_clip.wait(timeout=75)
                 if stopper.wait(0.5):
                     app.check_not_cancelled(job_id)

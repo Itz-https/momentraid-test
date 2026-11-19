@@ -1,0 +1,94 @@
+"""Channel parsing and platform authentication without network calls."""
+from types import SimpleNamespace
+
+import pytest
+import requests
+from fastapi.testclient import TestClient
+
+import app as service
+
+
+@pytest.mark.parametrize(("platform", "creator", "expected"), [
+    ("youtube", "youtube.com/@SomeCreator/live", "@SomeCreator"),
+    ("youtube", "https://www.youtube.com/@%E7%8C%AB%E3%81%AE%E5%AE%B6", "@猫の家"),
+    ("youtube", "https://youtu.be/abcdefghijk?t=3", "https://www.youtube.com/watch?v=abcdefghijk"),
+    ("youtube", "https://youtube.com/live/abcdefghijk", "https://www.youtube.com/watch?v=abcdefghijk"),
+    ("twitch", "twitch.tv/SomeCreator", "somecreator"),
+])
+def test_parse_supported_creator_links(platform, creator, expected):
+    assert service.parse_creator(platform, creator) == expected
+
+
+@pytest.mark.parametrize(("platform", "creator"), [
+    ("youtube", "https://youtube.com.invalid/@somecreator"),
+    ("youtube", "https://youtube.com/watch?v=not-an-id"),
+    ("twitch", "https://www.twitch.tv/videos/123456789"),
+    ("twitch", "https://twitch.tv.attacker.invalid/somecreator"),
+])
+def test_parse_rejects_other_platform_paths(platform, creator):
+    with pytest.raises(ValueError):
+        service.parse_creator(platform, creator)
+
+
+def test_add_youtube_video_watches_its_creator(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "DB_PATH", tmp_path / "channels.sqlite3")
+    monkeypatch.setattr(service, "YT_KEY", "test-key")
+    service.setup_db()
+    channel_id = "UC" + "x" * 22
+
+    def mock_get(url, *, params, headers=None):
+        assert url == "https://www.googleapis.com/youtube/v3/videos"
+        assert params["part"] == "snippet"
+        assert params["id"] == "abcdefghijk"
+        return {"items": [{"snippet": {"channelId": channel_id}}]}
+
+    monkeypatch.setattr(service, "json_get", mock_get)
+    client = TestClient(service.app)
+    result = client.post("/api/channels", data={
+        "platform": "youtube", "creator": "https://youtu.be/abcdefghijk", "rights": "true",
+    })
+    assert result.status_code == 200, result.text
+    saved = service.select("SELECT handle, rights FROM channels")
+    assert saved == [{"handle": channel_id, "rights": 1}]
+
+
+def test_twitch_retries_once_with_fresh_token(monkeypatch):
+    monkeypatch.setattr(service, "TWITCH_ID", "test-app")
+    monkeypatch.setattr(service, "TWITCH_SECRET", "test-secret")
+    monkeypatch.setattr(service, "twitch_token", {"value": "expired-remotely", "expires": float("inf")})
+    token_requests = []
+    stream_tokens = []
+
+    def token_response(url, *, data, timeout):
+        assert url == "https://id.twitch.tv/oauth2/token"
+        assert data["client_secret"] == "test-secret"
+        token_requests.append(data["grant_type"])
+        return SimpleNamespace(status_code=200, json=lambda: {"access_token": "fresh", "expires_in": 3600})
+
+    def stream_response(url, *, params, headers, timeout):
+        assert url == "https://api.twitch.tv/helix/streams"
+        assert params == {"user_login": "somecreator"}
+        stream_tokens.append(headers["Authorization"])
+        if headers["Authorization"] == "Bearer expired-remotely":
+            return SimpleNamespace(status_code=401, json=lambda: {"message": "Invalid OAuth token"})
+        return SimpleNamespace(status_code=200, json=lambda: {"data": [{"id": "1234", "title": "Test live"}]})
+
+    monkeypatch.setattr(service.requests, "post", token_response)
+    monkeypatch.setattr(service.requests, "get", stream_response)
+    result = service.twitch_live({"handle": "somecreator"})
+    assert result == {"id": "1234", "title": "Test live", "url": "https://www.twitch.tv/somecreator"}
+    assert stream_tokens == ["Bearer expired-remotely", "Bearer fresh"]
+    assert token_requests == ["client_credentials"]
+
+
+def test_platform_connection_error_does_not_expose_credentials(monkeypatch):
+    secret = "fake-credential-in-request-url"
+
+    def network_error(*args, **kwargs):
+        raise requests.ConnectionError(f"Request failed at https://example.invalid/?key={secret}")
+
+    monkeypatch.setattr(service.requests, "get", network_error)
+    with pytest.raises(RuntimeError) as error:
+        service.json_get("https://www.googleapis.com/youtube/v3/search", params={"key": secret})
+    assert secret not in str(error.value)
+    assert "https://" not in str(error.value)

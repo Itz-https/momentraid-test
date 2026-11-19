@@ -94,7 +94,8 @@ def score_timeline(audio: list[float], motion: list[float], duration: float) -> 
     loud = _normalize(np.log1p(a * 70))
     movement = _normalize(v)
     # Visual scene-change spikes matter, but aren't sufficient evidence on their own.
-    jumps = _normalize(np.maximum(0, v - np.convolve(v, np.ones(5) / 5, mode="same")))
+    average = np.convolve(np.pad(v, (2, 2)), np.ones(5) / 5, mode="valid")
+    jumps = _normalize(np.maximum(0, v - average))
     if np.max(loud) < 0.01:
         combined = 0.77 * movement + 0.23 * jumps
     elif np.max(movement) < 0.01:
@@ -102,7 +103,7 @@ def score_timeline(audio: list[float], motion: list[float], duration: float) -> 
     else:
         combined = 0.43 * loud + 0.45 * movement + 0.12 * jumps
     # Neighboring seconds provide context, avoiding a cut on an isolated loud frame.
-    combined = np.convolve(combined, np.array([.15, .7, .15]), mode="same")
+    combined = np.convolve(np.pad(combined, (1, 1)), np.array([.15, .7, .15]), mode="valid")
     return combined.clip(0, 1).tolist()
 
 

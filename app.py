@@ -16,11 +16,12 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
 from dotenv import load_dotenv
@@ -30,7 +31,8 @@ from fastapi.responses import FileResponse, HTMLResponse
 from engine import ProcessingError, ffprobe_duration, make_highlights, render_short
 from montage import make_montage
 from ai_editor import make_ai_story_reel
-from live_engine import (watch_closed_segments, render_live_window, DEFAULT_SEGMENT_SECONDS)
+from live_engine import (closed_segments, watch_closed_segments, render_live_window,
+                         DEFAULT_SEGMENT_SECONDS)
 
 ROOT = Path(__file__).parent.resolve()
 load_dotenv(ROOT / ".env")
@@ -60,6 +62,11 @@ UPLOAD_PARTS = DATA / "upload_parts"
 UPLOAD_PARTS.mkdir(parents=True, exist_ok=True)
 CHUNK_SIZE_LIMIT = 1024 * 1024  # Smaller pieces avoid Codespaces proxy 413
 check_lock = threading.Lock()
+checking_channels: set[str] = set()
+YOUTUBE_CHECK_SECONDS = 20 * 60
+TWITCH_CHECK_SECONDS = 120
+MANUAL_CHECK_SECONDS = 60
+MAX_RECORDING_ATTEMPTS = 2
 stop_event = threading.Event()
 twitch_token = {"value": "", "expires": 0}
 
@@ -68,6 +75,7 @@ twitch_token = {"value": "", "expires": 0}
 control_lock = threading.RLock()
 cancel_events: dict[str, threading.Event] = {}
 recorder_processes: dict[str, list[subprocess.Popen]] = {}
+capture_threads: dict[str, threading.Thread] = {}
 
 
 def cancel_event_for(job_id: str) -> threading.Event:
@@ -171,6 +179,7 @@ def setup_db():
             start REAL DEFAULT 0, duration REAL DEFAULT 0, score REAL DEFAULT 0,
             created TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS jobs_platform_stream ON jobs(platform,stream_id)")
         # Upgrade older Codespaces databases without deleting existing creators.
         columns = {column[1] for column in db.execute("PRAGMA table_info(channels)")}
         if "ai_consent" not in columns:
@@ -200,43 +209,105 @@ def notification(message: str):
 
 
 def parse_creator(platform: str, raw: str):
+    if platform not in ("youtube", "twitch"):
+        raise ValueError("Choose YouTube or Twitch")
     raw = raw.strip()
     if not raw:
         raise ValueError("Paste a creator handle or channel URL")
-    path = raw
-    if raw.startswith(("https://", "http://")):
-        parts = urlsplit(raw)
-        domain = (parts.hostname or "").lower()
-        if platform == "youtube" and domain not in ("youtube.com", "www.youtube.com", "m.youtube.com"):
-            raise ValueError("Enter a youtube.com channel URL")
-        if platform == "twitch" and domain not in ("twitch.tv", "www.twitch.tv"):
-            raise ValueError("Enter a twitch.tv channel URL")
-        path = parts.path
+    youtube_hosts = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
+    twitch_hosts = {"twitch.tv", "www.twitch.tv", "m.twitch.tv"}
+    path = raw.strip("/").split("/")
+    domain = ""
+    query = {}
+    first_component = raw.split("/", 1)[0].lower()
+    if "://" in raw or raw.startswith("//") or first_component in youtube_hosts | twitch_hosts:
+        candidate = raw if "://" in raw else f"https://{raw.removeprefix('//')}"
+        parts = urlsplit(candidate)
+        domain = parts.hostname or ""
+        known_hosts = youtube_hosts if platform == "youtube" else twitch_hosts
+        if parts.scheme not in ("http", "https") or parts.username is not None or domain not in known_hosts:
+            raise ValueError(f"Enter a {'YouTube' if platform == 'youtube' else 'Twitch'} URL")
+        path = [unquote(segment) for segment in parts.path.strip("/").split("/")]
+        query = parse_qs(parts.query)
     if platform == "youtube":
-        path = path.strip("/")
-        if path.startswith("@"):
-            path = path.split("/")[0]
-        if path.startswith("channel/"):
-            path = path[8:].split("/")[0]
-        if re.fullmatch(r"UC[A-Za-z0-9_-]{22}", path):
-            return path
-        if re.fullmatch(r"@[A-Za-z0-9._-]{3,30}", path):
-            return path
-        raise ValueError("Use @creator or youtube.com/channel/UC... (not a video URL)")
-    if platform == "twitch":
-        handle = path.strip("/").split("/")[0].lower()
-        if re.fullmatch(r"[a-z0-9_]{3,25}", handle):
-            return handle
-        raise ValueError("Use a valid Twitch username or channel URL")
-    raise ValueError("Only YouTube and Twitch monitoring are supported in v1")
+        video_id = ""
+        if domain == "youtu.be" and len(path) == 1:
+            video_id = path[0]
+        elif domain and path == ["watch"]:
+            video_id = query.get("v", [""])[0]
+        elif domain and len(path) == 2 and path[0] in ("live", "shorts"):
+            video_id = path[1]
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+            return f"https://www.youtube.com/watch?v={video_id}"
+        if domain != "youtu.be":
+            handle = path[1] if len(path) >= 2 and path[0] == "channel" else path[0]
+            if re.fullmatch(r"UC[A-Za-z0-9_-]{22}", handle):
+                return handle
+            if handle.startswith("@"):
+                name = unicodedata.normalize("NFC", handle[1:])
+                if 1 <= len(name) <= 30 and any(char.isalnum() for char in name) and all(
+                    char.isalnum() or char in "._-·" or unicodedata.category(char).startswith("M")
+                    for char in name
+                ):
+                    return f"@{name}"
+            if len(path) >= 2 and path[0] == "user" and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", path[1]):
+                return f"user/{path[1].lower()}"
+        raise ValueError("Use a YouTube @handle, channel ID, channel URL, or video/live URL")
+
+    handle = path[0].removeprefix("@").lower()
+    reserved = {"directory", "downloads", "drops", "inventory", "search", "settings", "subscriptions",
+                "turbo", "videos", "clips", "login", "signup"}
+    channel_tab = len(path) == 2 and path[1] in {"about", "videos", "clips", "schedule", "collections"}
+    if re.fullmatch(r"[a-z0-9_]{3,25}", handle) and handle not in reserved and (len(path) == 1 or channel_tab):
+        return handle
+    raise ValueError("Use a Twitch username or channel URL")
+
+
+class PlatformAPIError(RuntimeError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def platform_json(response: requests.Response) -> dict:
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if response.status_code != 200:
+        message = f"Platform API returned HTTP {response.status_code}."
+        error = payload.get("error") if isinstance(payload, dict) else None
+        reasons = error.get("errors", []) if isinstance(error, dict) else []
+        if isinstance(reasons, list) and any(isinstance(item, dict) and item.get("reason") in
+                ("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded") for item in reasons):
+            message = "YouTube API quota was exceeded. Check quotas in Google Cloud Console."
+        elif response.status_code in (401, 403):
+            message += " Check the platform credentials and API access."
+        raise PlatformAPIError(response.status_code, message)
+    if not isinstance(payload, dict):
+        raise RuntimeError("The platform API returned an invalid response.")
+    return payload
 
 
 def json_get(url, *, params, headers=None):
-    response = requests.get(url, params=params, headers=headers, timeout=20)
-    if response.status_code != 200:
-        details = response.text[:220]
-        raise RuntimeError(f"Platform API {response.status_code}: {details}")
-    return response.json()
+    try:
+        response = requests.get(url, params=params, headers=headers, timeout=20)
+    except requests.RequestException:
+        # Requests exceptions can include the full URL and embedded API key.
+        raise RuntimeError("Could not contact the platform API. Check your network connection.") from None
+    return platform_json(response)
+
+
+def youtube_channel_for_video(url: str) -> str:
+    video_id = parse_qs(urlsplit(url).query)["v"][0]
+    response = json_get("https://www.googleapis.com/youtube/v3/videos", params={
+        "part": "snippet", "id": video_id, "key": YT_KEY,
+    })
+    items = response.get("items", [])
+    creator = items[0].get("snippet", {}).get("channelId", "") if items else ""
+    if not isinstance(creator, str) or not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", creator):
+        raise RuntimeError("Could not find a public YouTube creator for this video. Try the channel's @handle.")
+    return creator
 
 
 def youtube_live(channel: dict):
@@ -248,12 +319,13 @@ def youtube_live(channel: dict):
         if handle.startswith("UC"):
             cid = handle
         else:
+            key = "forUsername" if handle.startswith("user/") else "forHandle"
             response = json_get("https://www.googleapis.com/youtube/v3/channels", params={
-                "part": "id", "forHandle": handle, "key": YT_KEY,
+                "part": "id", key: handle.removeprefix("user/"), "key": YT_KEY,
             })
             items = response.get("items", [])
             if not items:
-                raise RuntimeError(f"Could not find YouTube handle {handle}")
+                raise RuntimeError(f"Could not find YouTube creator {handle}")
             cid = items[0]["id"]
         modify("UPDATE channels SET channel_id=? WHERE id=?", (cid, channel["id"]))
     # search.list uses the separate Search Queries quota (default 100 calls/day).
@@ -272,24 +344,39 @@ def youtube_live(channel: dict):
 def twitch_access_token():
     if not (TWITCH_ID and TWITCH_SECRET):
         raise RuntimeError("Add TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET to .env first")
-    if twitch_token["value"] and time.time() < twitch_token["expires"]:
+    if twitch_token["value"] and time.monotonic() < twitch_token["expires"]:
         return twitch_token["value"]
-    response = requests.post("https://id.twitch.tv/oauth2/token", params={
-        "client_id": TWITCH_ID, "client_secret": TWITCH_SECRET,
-        "grant_type": "client_credentials",
-    }, timeout=20)
-    response.raise_for_status()
-    result = response.json()
-    twitch_token["value"] = result["access_token"]
-    twitch_token["expires"] = time.time() + max(60, result.get("expires_in", 3600) - 300)
+    try:
+        response = requests.post("https://id.twitch.tv/oauth2/token", data={
+            "client_id": TWITCH_ID, "client_secret": TWITCH_SECRET,
+            "grant_type": "client_credentials",
+        }, timeout=20)
+    except requests.RequestException:
+        raise RuntimeError("Could not contact Twitch to authenticate. Check your network connection.") from None
+    result = platform_json(response)
+    token = result.get("access_token")
+    remaining = result.get("expires_in")
+    if not isinstance(token, str) or not token or not isinstance(remaining, int) or remaining <= 0:
+        raise RuntimeError("Twitch returned an invalid access token.")
+    twitch_token["value"] = token
+    twitch_token["expires"] = time.monotonic() + remaining - min(300, remaining / 2)
     return twitch_token["value"]
 
 
 def twitch_live(channel: dict):
+    def fetch_stream(token: str):
+        return json_get("https://api.twitch.tv/helix/streams",
+                        params={"user_login": channel["handle"]},
+                        headers={"Client-Id": TWITCH_ID, "Authorization": f"Bearer {token}"})
+
     token = twitch_access_token()
-    data = json_get("https://api.twitch.tv/helix/streams",
-                    params={"user_login": channel["handle"]},
-                    headers={"Client-Id": TWITCH_ID, "Authorization": f"Bearer {token}"})
+    try:
+        data = fetch_stream(token)
+    except PlatformAPIError as exc:
+        if exc.status != 401:
+            raise
+        twitch_token["value"] = ""
+        data = fetch_stream(twitch_access_token())
     streams = data.get("data", [])
     if not streams:
         return None
@@ -431,175 +518,300 @@ def merge_segments(parts: list[Path], target: Path):
         shutil.move(str(parts[0]), str(target))
         return
     listing = target.parent / "parts.txt"
+    pending = target.with_name(f".{target.stem}.partial{target.suffix}")
     # segment paths are generated by us; quoting here is still explicit.
     listing.write_text("".join(f"file '{part.name}'\n" for part in parts), encoding="utf-8")
-    result = subprocess.run([
-        "ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0",
-        "-i", str(listing), "-c", "copy", str(target),
-    ], capture_output=True, text=True, timeout=7200, cwd=target.parent)
-    listing.unlink(missing_ok=True)
-    if result.returncode or not target.exists() or target.stat().st_size < 1000:
-        target.unlink(missing_ok=True)
-        raise ProcessingError("Could not merge recorded parts. Individual segments are saved. "
-                              + result.stderr[-250:])
+    try:
+        result = subprocess.run([
+            "ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "concat",
+            "-i", str(listing), "-c", "copy", str(pending),
+        ], capture_output=True, text=True, timeout=7200)
+        if result.returncode or not pending.exists() or pending.stat().st_size < 1000:
+            raise ProcessingError("Could not merge recorded parts. Individual segments are saved. "
+                                  + result.stderr[-250:])
+        pending.replace(target)
+    finally:
+        listing.unlink(missing_ok=True)
+        pending.unlink(missing_ok=True)
     for part in parts:
         part.unlink(missing_ok=True)
 
 
+def terminate_capture(process: subprocess.Popen) -> None:
+    if process.poll() is None:
+        try:
+            process.terminate()
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        except ProcessLookupError:
+            pass
+
+
 def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = False):
-    """Capture authorized live footage while analyzing finalized 2-minute chunks.
+    """Capture authorized live footage while analyzing finalized segments.
 
     The stream recorder and live highlight worker are independent: network
     delays, AI overload and slow renders must never block stream capture.
     Live AI requires explicit per-creator consent and has a per-stream cap.
     """
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        modify("UPDATE jobs SET status='failed', error='FFmpeg/ffprobe not found' WHERE id=?", (job_id,))
+        modify("UPDATE jobs SET status='failed', ended=?, error='FFmpeg/ffprobe not found' WHERE id=?",
+               (utcnow(), job_id))
         return
     folder = CHUNKS / job_id
-    folder.mkdir(parents=True, exist_ok=True)
     log_path = folder / "recorder.log"
     live_log = folder / "live_processing.log"
     proc_stream = None
     proc_ffmpeg = None
     writer_done = threading.Event()
     job_stop = cancel_event_for(job_id)
-    worker = None
     live_clips = [0]
     log_lock = threading.Lock()
+    ai_key = GEMINI_API_KEY if ai_allowed and LIVE_AI_MAX_WINDOWS else ""
+    ai_windows = 0
+
+    def check_capture_active():
+        check_not_cancelled(job_id)
+        if stop_event.is_set():
+            raise ProcessingError("App stopped while recording or processing")
 
     def log_issue(message):
         safe = str(message).replace(GEMINI_API_KEY, "[redacted]") if GEMINI_API_KEY else str(message)
         with log_lock:
-            with live_log.open("a", encoding="utf-8") as handle:
-                handle.write(f"{utcnow()} {safe[:650]}\n")
+            line = f"{utcnow()} {safe[:650]}"
+            try:
+                with live_log.open("a", encoding="utf-8") as handle:
+                    handle.write(line + "\n")
+            except OSError:
+                print(line, file=sys.stderr)
 
     def add_live_clip(item):
-        if save_clip_if_running(job_id, item):
+        if not stop_event.is_set() and save_clip_if_running(job_id, item):
             live_clips[0] += 1
             notification(f"✂️ MomentRaid: a live highlight is ready for {creator}.")
 
     def process_window(files, primary_count, index, stream_offset):
-        check_not_cancelled(job_id)
-        if ai_allowed and index // 2 >= LIVE_AI_MAX_WINDOWS:
-            if index // 2 == LIVE_AI_MAX_WINDOWS:
-                log_issue(f"Live Gemini cap of {LIVE_AI_MAX_WINDOWS} calls reached; capture continues; AI highlights paused.")
-            return
+        nonlocal ai_windows
+        check_capture_active()
+        window_key = ""
+        if ai_key and ai_windows < LIVE_AI_MAX_WINDOWS:
+            ai_windows += 1
+            window_key = ai_key
+            if ai_windows == LIVE_AI_MAX_WINDOWS:
+                log_issue(f"Live Gemini cap of {LIVE_AI_MAX_WINDOWS} windows reached; subsequent highlights use local analysis.")
         render_live_window(files, primary_count, index, stream_offset,
-                           CLIPS / job_id, creator,
-                           ai_key=GEMINI_API_KEY if ai_allowed else "",
+                           CLIPS / job_id, creator, ai_key=window_key,
                            subtitles=ENABLE_CAPTIONS, on_clip=add_live_clip)
 
+    with control_lock:
+        capture_threads[job_id] = threading.current_thread()
     try:
-        check_not_cancelled(job_id)
+        check_capture_active()
+        folder.mkdir(parents=True, exist_ok=True)
         with log_path.open("wb") as log:
             proc_stream = subprocess.Popen([
                 sys.executable, "-m", "streamlink", "--stdout", stream_url, "best",
             ], stdout=subprocess.PIPE, stderr=log)
             register_recorder_process(job_id, proc_stream)
-            check_not_cancelled(job_id)
-            proc_ffmpeg = subprocess.Popen([
-                "ffmpeg", "-nostdin", "-hide_banner", "-v", "warning", "-i", "pipe:0",
-                "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "segment",
-                "-segment_time", str(LIVE_SEGMENT_SECONDS), "-reset_timestamps", "1",
-                str(folder / "part_%04d.mkv"),
-            ], stdin=proc_stream.stdout, stderr=log)
-            proc_stream.stdout.close()
+            with proc_stream.stdout:
+                check_capture_active()
+                proc_ffmpeg = subprocess.Popen([
+                    "ffmpeg", "-nostdin", "-hide_banner", "-v", "warning", "-i", "pipe:0",
+                    "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "segment",
+                    "-segment_time", str(LIVE_SEGMENT_SECONDS), "-reset_timestamps", "1",
+                    str(folder / "part_%04d.mkv"),
+                ], stdin=proc_stream.stdout, stderr=log)
             register_recorder_process(job_id, proc_ffmpeg)
-            check_not_cancelled(job_id)
+            check_capture_active()
+            schedule = {} if ai_key else {"primary_size": 1, "lookahead": 0, "lookbehind": 0}
             worker = threading.Thread(target=watch_closed_segments,
                                       args=(folder, writer_done, process_window),
-                                      kwargs={"stop": job_stop, "on_error": log_issue},
+                                      kwargs={"stop": job_stop, "shutdown": stop_event,
+                                              "on_error": log_issue, **schedule},
                                       daemon=True, name=f"live-highlights-{job_id}")
             worker.start()
-            proc_ffmpeg.wait()
-            check_not_cancelled(job_id)
-            if proc_stream.poll() is None:
-                proc_stream.terminate()
+            while proc_ffmpeg.poll() is None:
+                check_capture_active()
                 try:
-                    proc_stream.wait(timeout=10)
+                    proc_ffmpeg.wait(timeout=1)
                 except subprocess.TimeoutExpired:
-                    proc_stream.kill()
-                    proc_stream.wait()
+                    continue
+            check_capture_active()
+            try:
+                stream_status = proc_stream.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                terminate_capture(proc_stream)
+                stream_status = proc_stream.returncode
         # The last segment becomes safe to read only after the recorder ends.
+        modify("UPDATE jobs SET status='processing' WHERE id=? AND status='recording'", (job_id,))
         writer_done.set()
-        if worker is not None:
-            worker.join()
-        check_not_cancelled(job_id)
-        parts = [p for p in sorted(folder.glob("part_*.mkv")) if p.stat().st_size > 1000]
+        while worker.is_alive():
+            worker.join(timeout=1)
+            check_capture_active()
+        check_capture_active()
+        parts = closed_segments(folder, finished=True)
         if not parts:
-            tail = log_path.read_text(errors="ignore")[-750:]
+            with log_path.open("rb") as log:
+                log.seek(max(0, log_path.stat().st_size - 750))
+                tail = log.read().decode(errors="replace")
             raise ProcessingError("No playable recording produced. Platform access may be restricted. " + tail)
+        issue = ""
+        if proc_ffmpeg.returncode or stream_status:
+            issue = "Capture ended with an error. Available footage was saved. See recorder.log for details."
         target = folder / "full_stream.mkv"
         merge_segments(parts, target)
-        check_not_cancelled(job_id)
+        check_capture_active()
         if live_clips[0]:
-            modify("UPDATE jobs SET status='done',ended=?,recording=? WHERE id=?",
-                   (utcnow(), str(target), job_id))
+            modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=? AND status='processing'",
+                   (utcnow(), str(target), issue, job_id))
             notification(f"✅ {creator}'s livestream ended; {live_clips[0]} live Shorts available.")
-        elif ai_allowed:
+        elif ai_key:
             # Do not pretend an offline guess was AI-verified.
-            modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=?",
-                   (utcnow(), str(target), "No completed AI highlights. See data/recordings/<job>/live_processing.log", job_id))
+            detail = "No highlights produced. See live_processing.log for details."
+            modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=? AND status='processing'",
+                   (utcnow(), str(target), f"{issue} {detail}".strip(), job_id))
         else:
             # Maintain the original audio-based fallback if no live highlight was found.
+            if issue:
+                modify("UPDATE jobs SET error=? WHERE id=?", (issue, job_id))
             safe_process_job(job_id, target, creator)
     except Exception as exc:
         if cancelled(job_id):
             finish_stopped_job(job_id)
+        elif stop_event.is_set():
+            modify("UPDATE jobs SET status='interrupted', ended=?, error=? WHERE id=?",
+                   (utcnow(), "App stopped while recording or processing", job_id))
         else:
             log_issue(str(exc))
             modify("UPDATE jobs SET status='failed', ended=?, error=? WHERE id=?",
                    (utcnow(), str(exc)[:1500], job_id))
     finally:
-        writer_done.set()
         for proc in (proc_ffmpeg, proc_stream):
-            if proc is not None and proc.poll() is None:
-                proc.terminate()
+            if proc is not None:
+                terminate_capture(proc)
+        writer_done.set()
         with control_lock:
             recorder_processes.pop(job_id, None)
+            capture_threads.pop(job_id, None)
         if cancelled(job_id):
             finish_stopped_job(job_id)
 
 
-def run_channel_check(channel: dict):
-    cadence = 20 * 60 if channel["platform"] == "youtube" else 120
-    modify("UPDATE channels SET next_check=?,last_checked=? WHERE id=?",
-           (time.time() + cadence, utcnow(), channel["id"]))
+def claim_channel_check(channel_id: str, *, manual: bool) -> dict | None:
+    """Reserve a fresh check before contacting the provider or starting a worker."""
+    with check_lock, connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM channels WHERE id=?", (channel_id,)).fetchone()
+        if row is None:
+            if manual:
+                raise HTTPException(404, "Creator not found")
+            return None
+        if not row["active"] or not row["rights"]:
+            if manual:
+                raise HTTPException(409, "Resume monitoring this creator before checking")
+            return None
+        if channel_id in checking_channels:
+            if manual:
+                raise HTTPException(429, "A live status check is already running")
+            return None
+        cadence = YOUTUBE_CHECK_SECONDS if row["platform"] == "youtube" else TWITCH_CHECK_SECONDS
+        now = time.time()
+        earliest = row["next_check"] - cadence + MANUAL_CHECK_SECONDS if manual else row["next_check"]
+        if now < earliest:
+            if manual:
+                retry_after = max(1, math.ceil(earliest - now))
+                raise HTTPException(429, f"Try another check in {retry_after} seconds",
+                                    headers={"Retry-After": str(retry_after)})
+            return None
+        next_check = now + cadence
+        db.execute("UPDATE channels SET next_check=?,last_checked=? WHERE id=?",
+                   (next_check, utcnow(), channel_id))
+        db.commit()
+        checking_channels.add(channel_id)
+        return {**dict(row), "next_check": next_check}
+
+
+def record_detected_stream(channel: dict, live: dict) -> tuple[str, bool] | None:
+    channel_id = channel["id"]
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        changed = db.execute("""UPDATE channels SET status='live',error='',last_live_id=?
+                                WHERE id=? AND next_check=? AND active=1 AND rights=1""",
+                             (live["id"], channel_id, channel["next_check"])).rowcount
+        if not changed:
+            return None
+        previous = db.execute("""SELECT jobs.status, EXISTS(
+                                     SELECT 1 FROM clips WHERE clips.job_id=jobs.id
+                                 ) AS has_clips
+                                 FROM jobs WHERE platform=? AND stream_id=?
+                                 ORDER BY jobs.rowid DESC LIMIT ?""",
+                              (channel["platform"], live["id"], MAX_RECORDING_ATTEMPTS)).fetchall()
+        if previous and (
+            len(previous) >= MAX_RECORDING_ATTEMPTS
+            or previous[0]["status"] not in ("failed", "interrupted")
+            or previous[0]["has_clips"]
+        ):
+            return None
+        job_id = uuid.uuid4().hex[:16]
+        db.execute("""INSERT INTO jobs(id,channel_id,creator,platform,stream_id,stream_url,title,status,started)
+                      VALUES(?,?,?,?,?,?,?,?,?)""",
+                   (job_id, channel_id, channel["handle"], channel["platform"],
+                    live["id"], live["url"], live["title"], "recording", utcnow()))
+        # A retry can recover the capture without repeating paid live AI analysis.
+        return job_id, bool(channel.get("ai_consent") and not previous)
+
+
+def perform_channel_check(channel: dict) -> None:
+    channel_id = channel["id"]
+    reservation = (channel_id, channel["next_check"])
     try:
         live = check_channel(channel)
+        if stop_event.is_set():
+            return
         if live is None:
-            modify("UPDATE channels SET status='offline', error='' WHERE id=?", (channel["id"],))
+            modify("""UPDATE channels SET status='offline',error=''
+                      WHERE id=? AND next_check=? AND active=1""", reservation)
             return
-        modify("UPDATE channels SET status='live', error='' WHERE id=? AND active=1", (channel["id"],))
-        if channel["last_live_id"] == live["id"]:
+        recording = record_detected_stream(channel, live)
+        if recording is None:
             return
-        # Never re-record a live stream already seen (including if a prior attempt failed).
-        job_id = uuid.uuid4().hex[:16]
-        with connect() as db:
-            changed = db.execute("UPDATE channels SET last_live_id=? WHERE id=? AND last_live_id=? AND active=1",
-                                 (live["id"], channel["id"], channel["last_live_id"])).rowcount
-            if not changed:
-                return
-            db.execute("""INSERT INTO jobs(id,channel_id,creator,platform,stream_id,stream_url,title,status,started)
-                VALUES(?,?,?,?,?,?,?,?,?)""",
-                (job_id, channel["id"], channel["handle"], channel["platform"],
-                 live["id"], live["url"], live["title"], "recording", utcnow()))
+        job_id, use_ai = recording
+        try:
+            threading.Thread(
+                target=record_job,
+                args=(job_id, live["url"], channel["handle"], use_ai),
+                daemon=True, name=f"record-{job_id}",
+            ).start()
+        except RuntimeError:
+            modify("UPDATE jobs SET status='failed',ended=?,error=? WHERE id=?",
+                   (utcnow(), "Could not start the recording worker", job_id))
+            raise
         notification(f"🔴 MomentRaid detected {channel['handle']} live: {live['title']}\nRecording attempt started.")
-        threading.Thread(target=record_job, args=(job_id, live["url"], channel["handle"], bool(channel.get("ai_consent"))),
-                         daemon=True, name=f"record-{job_id}").start()
     except Exception as exc:
-        modify("UPDATE channels SET status='error', error=? WHERE id=?",
-               (str(exc)[:500], channel["id"]))
+        modify("""UPDATE channels SET status='error',error=?
+                  WHERE id=? AND next_check=? AND active=1""",
+               (str(exc)[:500], *reservation))
+    finally:
+        with check_lock:
+            checking_channels.discard(channel_id)
+
+
+def run_channel_check(channel_id: str, *, manual: bool = False) -> None:
+    channel = claim_channel_check(channel_id, manual=manual)
+    if channel is not None:
+        perform_channel_check(channel)
 
 
 def watcher():
     while not stop_event.is_set():
-        channels = select("SELECT * FROM channels WHERE active=1 AND next_check <= ?", (time.time(),))
-        for channel in channels:
-            # Only one automatic poll checks a given channel at a time.
-            with check_lock:
-                run_channel_check(channel)
+        due = select("SELECT id FROM channels WHERE active=1 AND rights=1 AND next_check<=? ORDER BY next_check",
+                     (time.time(),))
+        for channel in due:
+            if stop_event.is_set():
+                break
+            run_channel_check(channel["id"])
         stop_event.wait(15)
 
 
@@ -609,9 +821,15 @@ async def lifespan(_app):
     stop_event.clear()
     worker = threading.Thread(target=watcher, daemon=True, name="channel-watcher")
     worker.start()
-    yield
-    stop_event.set()
-    worker.join(timeout=3)
+    try:
+        yield
+    finally:
+        stop_event.set()
+        with control_lock:
+            recorders = list(capture_threads.values())
+        deadline = time.monotonic() + 8
+        for thread in [*recorders, worker]:
+            thread.join(timeout=max(0, deadline - time.monotonic()))
 
 
 app = FastAPI(title="MomentRaid Live", docs_url="/api/docs", lifespan=lifespan)
@@ -631,7 +849,8 @@ def overview():
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
                    "captions": ENABLE_CAPTIONS, "gemini": bool(GEMINI_API_KEY), "ffmpeg": bool(shutil.which("ffmpeg")),
-                   "interval_youtube_minutes": 20, "interval_twitch_seconds": 120,
+                   "interval_youtube_minutes": YOUTUBE_CHECK_SECONDS // 60,
+                   "interval_twitch_seconds": TWITCH_CHECK_SECONDS,
                    "live_segment_seconds": LIVE_SEGMENT_SECONDS,
                    "live_ai_max_windows": LIVE_AI_MAX_WINDOWS},
     }
@@ -687,6 +906,11 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
         raise HTTPException(400, "YouTube monitoring needs YOUTUBE_API_KEY in .env")
     if platform == "twitch" and not (TWITCH_ID and TWITCH_SECRET):
         raise HTTPException(400, "Twitch monitoring needs TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET")
+    if platform == "youtube" and handle.startswith("https://"):
+        try:
+            handle = youtube_channel_for_video(handle)
+        except RuntimeError as exc:
+            raise HTTPException(400, str(exc)) from exc
     try:
         modify("INSERT INTO channels(id,platform,handle,rights,ai_consent) VALUES(?,?,?,1,?)",
                (uuid.uuid4().hex[:16], platform, handle, int(ai_consent)))
@@ -697,20 +921,14 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
 
 @app.post("/api/channels/{channel_id}/check")
 def check_now(channel_id: str):
-    rows = select("SELECT * FROM channels WHERE id=?", (channel_id,))
-    if not rows:
-        raise HTTPException(404, "Creator not found")
-    # Manual checks count toward API quota. Avoid rapid repeated requests.
-    if rows[0]["last_checked"]:
-        # minimum 60 sec between manually initiated checks
-        next_check = float(rows[0]["next_check"] or 0)
-        cadence = 20 * 60 if rows[0]["platform"] == "youtube" else 120
-        if time.time() < next_check - cadence + 60:
-            raise HTTPException(429, "Please allow at least 60 seconds between checks")
-    def do_check():
+    channel = claim_channel_check(channel_id, manual=True)
+    try:
+        threading.Thread(target=perform_channel_check, args=(channel,), daemon=True,
+                         name=f"check-{channel_id}").start()
+    except RuntimeError as exc:
         with check_lock:
-            run_channel_check(rows[0])
-    threading.Thread(target=do_check, daemon=True).start()
+            checking_channels.discard(channel_id)
+        raise HTTPException(503, "Could not start a status check. Try again later.") from exc
     return {"ok": True, "message": "Checking in the background"}
 
 
