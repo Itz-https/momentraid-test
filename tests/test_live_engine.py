@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-from live_engine import watch_closed_segments, _files, render_live_window, _concat
+from live_engine import watch_closed_segments, closed_segments, render_live_window, _concat
 from engine import ffprobe_duration
 
 
@@ -22,7 +22,7 @@ def generate_segment(folder, i, seconds=3):
 def test_only_closed_segments_are_scheduled(tmp_path):
     recordings=tmp_path/'recordings'
     for i in range(3):generate_segment(recordings,i)
-    assert len(_files(recordings,False)) == 2
+    assert len(closed_segments(recordings,False)) == 2
     complete=threading.Event();seen=[]
     thread=threading.Thread(target=watch_closed_segments,args=(recordings,complete,
         lambda files,count,start,offset:seen.append((len(files),count,start,offset))),
@@ -52,11 +52,47 @@ def test_final_short_stream_can_finish_without_lookahead(tmp_path):
 
 
 def test_remux_can_join_two_chunks_into_playable_video(tmp_path):
-    recordings=tmp_path/'parts'
+    recordings=tmp_path/"streamer's recording"
     parts=[generate_segment(recordings,i) for i in range(2)]
     target=tmp_path/'window.mp4'
     _concat(parts,target)
     assert target.exists() and 5.5<ffprobe_duration(target)<7.0
+
+
+def test_offline_processing_starts_when_next_segment_opens(tmp_path):
+    part = generate_segment(tmp_path, 0)
+    (tmp_path / "part_0001.mkv").touch()
+    finished = threading.Event()
+    published = threading.Event()
+    seen = []
+
+    def on_window(files, count, start, offset):
+        assert not finished.is_set()
+        seen.append((files, count, start, offset))
+        published.set()
+
+    worker = threading.Thread(
+        target=watch_closed_segments, args=(tmp_path, finished, on_window),
+        kwargs={"interval": 0.01, "primary_size": 1, "lookahead": 0, "lookbehind": 0},
+        daemon=True,
+    )
+    worker.start()
+    try:
+        assert published.wait(timeout=3), "The first closed segment was not dispatched during capture"
+    finally:
+        finished.set()
+        worker.join(timeout=3)
+    assert not worker.is_alive()
+    assert seen == [([part], 1, 0, 0.0)]
+
+
+def test_short_final_segment_has_one_motion_score_per_second():
+    from montage import score_timeline
+
+    motion = [0.1, 0.8, 0.2]
+    scores = score_timeline([0.1, 0.2, 0.1], motion, 3)
+    assert len(scores) == 3
+    assert scores[1] > scores[0]
 
 
 def test_offline_live_window_emits_clip_and_stream_times(tmp_path, monkeypatch):

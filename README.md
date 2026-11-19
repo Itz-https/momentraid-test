@@ -2,6 +2,8 @@
 
 Self-hosted web dashboard for **authorized** YouTube/Twitch livestream recording and **real** vertical MP4 clip creation.
 
+To monitor a creator, configure the platform API keys, add their channel link or handle under **Add a creator**, and keep MomentRaid running. During a supported broadcast, the app records and adds vertical clips to **Clip Library** as recording segments finish. Download the clips you want to review and post yourself.
+
 ## Features actually implemented
 
 **v1.2 editing controls:** Choose full-gameplay blurred framing or full-screen vertical crop with adjustable left-to-right focus; add an optional custom two-line headline. These controls work in both upload modes. Full-screen crop is manual framing, not AI scene tracking. Auto-recorded streams keep the original blur layout by default.
@@ -20,8 +22,8 @@ Self-hosted web dashboard for **authorized** YouTube/Twitch livestream recording
 | Watch YouTube channel IDs or @handles for LIVE streams | ✅ Needs YouTube Data API key + quota |
 | Watch Twitch usernames for LIVE streams | ✅ Needs Twitch developer app keys |
 | Start recording detected lives via Streamlink + FFmpeg | ✅ Best-effort, platform support/permissions required |
-| Save the complete livestream locally | ✅ Recording segments are ~2 minutes by default; the full stream is merged after the stream ends |
-| Automatically make clips during an approved livestream | 🧪 Incremental finalized-chunk worker added in v1.7; simulated tests pass, real platform test pending |
+| Save captured footage locally | ✅ Records from the time detection and capture succeed. Segments are merged after recording ends. |
+| Automatically make clips during an approved livestream | ✅ Offline editing starts from the first completed segment. Tested with a local live feed. |
 | Optional Telegram ready notifications | ✅ Needs bot token and chat ID |
 | X/Twitter live support | ❌ Not included in MVP |
 | Auto-post to YouTube Shorts/Instagram Reels | ❌ Deliberately not enabled |
@@ -72,7 +74,7 @@ Make a copy of `.env.example` named `.env`, edit the values, and restart the app
 1. Create a project in [Google Cloud Console](https://console.cloud.google.com/).
 2. Enable **YouTube Data API v3** and create an API key. Restrict and protect your key appropriately.
 3. Add `YOUTUBE_API_KEY=...` to `.env`.
-4. Add a YouTube channel by `@handle`, `https://www.youtube.com/@handle` or `UC...` channel ID.
+4. Add a YouTube channel by `@handle`, channel URL, or `UC...` channel ID. You can also paste a supported YouTube video or livestream link. MomentRaid resolves that link to its creator and monitors the channel for future broadcasts.
 
 The app uses the official `channels.list(forHandle=...)` and `search.list(eventType=live)` methods. As of November 2026, YouTube documents a *default quota of 100 search.list calls per day*, separate from general daily units. The app polls **once per 20 minutes per channel**, so a single channel uses up to ~72 searches per day; **two continuously monitored YouTube channels can exceed the default search quota**. Manual checks also consume calls. Live detection can be up to 20 minutes late and can miss short streams. Actual recording is best-effort and depends on platform availability and rights; no guarantee for every YouTube live.
 
@@ -101,18 +103,18 @@ Set `ENABLE_CAPTIONS=true` in `.env`, restart, and try an upload. The first use 
 ## 4. How it works, in plain English
 
 - **Watcher** checks authorized creator accounts through YouTube or Twitch APIs.
-- **Streamlink** reads a supported livestream; **FFmpeg** writes 10-minute video chunks.
-- After the stream ends, FFmpeg merges those chunks into `data/recordings/<job>/full_stream.mkv`.
+- **Streamlink** reads a supported livestream. **FFmpeg** writes roughly two-minute video chunks.
+- The offline worker can start editing from the first closed chunk while capture continues. After recording ends, FFmpeg merges the captured footage into `data/recordings/<job>/full_stream.mkv`.
 - The **highlight estimator** listens for louder, more dynamic stretches. This is a basic algorithm and may miss jokes, plot reveals, visual-only events, or exciting moments without loud audio.
 - **Editor** makes short 720×1280, H.264 portrait MP4s. It keeps horizontal gameplay visible against a blurred background, overlays a headline, and can optionally transcribe captions.
 - Files live in `data/`; **Clip library** serves generated clips for review and download.
 
-Uploads generate clips in a background thread. Livestreams only produce clips **after the recording ends** (not midstream yet). Videos are *not* automatically posted to social platforms.
+Uploads and livestreams generate clips in background threads. Download finished clips from the library for manual posting.
 
 ### Recommended roadmap
 
 1. **V1 (this repo)**: reliable upload→Shorts pipeline, plus permission-based auto-watch and capture.
-2. **V2**: process live segments before stream ends, built-in chat spikes/markers and game-event highlights.
+2. **V2**: built-in chat spikes, creator markers and game-event highlights.
 3. **V3**: opt-in multimodal AI scoring, speech/visual cues, speaker/face tracking, better framing, animated word-level captions.
 4. **V4**: review/editor with timelines and quality presets, multi-channel scale, secure accounts, object storage, approved publish integrations.
 
@@ -188,7 +190,7 @@ This is **game-agnostic**, not coded to Valorant alone: the same instructions as
 
 The mode is optional; **Auto Highlight Reel (offline)** and manual editing still work without Gemini or Claude Pro.
 
-**Updated v1.6 limits:** Sources of 10 minutes or less go to Gemini directly. Longer sources (up to 8 hours when the file fits the existing 2 GiB upload limit) use local audio/keyframe activity scanning to choose up to three 130-second excerpts. Gemini sees only the stitched, lower-resolution excerpts. This first pass does not guarantee finding all important plays; progressive livestream processing and more complete coverage are still future work. Google offers limited free Gemini API usage depending on project/model quota; if the quota is exceeded, the job reports a failure instead of pretending it used AI. **Free-tier Google API input may be used to improve Google's products.** Obtain creator/footage rights before uploading it to Google, and do not use confidential recordings. Uploaded Gemini File API objects are deleted on a best-effort basis after analysis; Google controls underlying retention. Video AI calls have **not** yet been tested with the user's own API key.
+**Updated v1.6 limits:** Sources of 10 minutes or less go to Gemini directly. Longer sources (up to 8 hours when the file fits the existing 2 GiB upload limit) use local audio/keyframe activity scanning to choose up to three 130-second excerpts. Gemini sees only the stitched, lower-resolution excerpts. This first pass does not guarantee finding all important plays; more complete coverage for long uploads is still future work. Google offers limited free Gemini API usage depending on project/model quota; if the quota is exceeded, the job reports a failure instead of pretending it used AI. **Free-tier Google API input may be used to improve Google's products.** Obtain creator/footage rights before uploading it to Google, and do not use confidential recordings. Uploaded Gemini File API objects are deleted on a best-effort basis after analysis; Google controls underlying retention. Video AI calls have **not** yet been tested with the user's own API key.
 
 ### If Gemini says HTTP 503 / high demand
 
@@ -217,30 +219,29 @@ availability and remaining model quota.
 This is one focused backend efficiency milestone, **not** real-time stream clipping yet.
 For authorized uploads **over 10 minutes**, MomentRaid first performs a local audio-activity scan and low-resolution keyframe-motion scan. It chooses up to three ~130-second excerpts, spread across long timelines, compresses them into one ~480p/8fps preview, and sends only that preview to Gemini after the user selects AI mode and consents. After Gemini finds completed events, their timestamps are mapped back to the original full-resolution source for the final vertical MP4. Events that cross an excerpt boundary are rejected instead of being cut before their payoff. Jobs show **SCANNING → ANALYZING → PROCESSING**.
 
-**Limits:** Up to 8 hours of source time *if the existing 2GB upload cap allows it*. The current shortlist covers only up to ~6.5 minutes of candidate footage. It can therefore **miss many important events**, especially quiet action or a payoff that falls outside an excerpt. 480p preview quality can also make tiny HUD/kill-feed text difficult for AI to read. Processing large source recordings can still take significant CPU time, and Google 503/quotas can still fail. This is not yet an always-on, incremental livestream engine. Next milestone: analyze the stream in overlapping chunks and ensure every time period gets appropriate candidate coverage, with checkpoints and a measured cost budget.
+**Limits:** Up to 8 hours of source time *if the existing 2GB upload cap allows it*. The current shortlist covers only up to ~6.5 minutes of candidate footage. It can therefore **miss many important events**, especially quiet action or a payoff that falls outside an excerpt. 480p preview quality can also make tiny HUD/kill-feed text difficult for AI to read. Processing large source recordings can still take significant CPU time, and Google 503/quotas can still fail. The separate live editor analyzes finalized recording segments.
 
 The new pipeline uses only the existing FFmpeg/NumPy tools and does not import the source code of the unrelated GitHub projects shown in the Instagram post. No new billing/service was added.
 
-## v1.7 — incremental livestream clipping (experimental)
+## Live capture and clipping
 
-**Original MomentRaid goal:** detect and capture an approved live stream and make clips **before the stream ends**. The v1.7 recorder now splits an authorized Streamlink capture into about 2-minute MKV files and starts a separate highlight worker immediately. Closed segments can be processed while the next segment is still recording. The original full recording is still merged after the livestream ends.
+The offline worker starts editing after the **first finalized segment**. At the default 120-second segment setting, allow roughly two minutes **from the start of recording**, plus time to render. Keyframes determine the actual split, and detection itself may take longer. Each finished MP4 appears in **Clip Library** while the recorder keeps running.
 
-The worker uses **two primary segments**, **one earlier closed segment** for buildup and **one later closed segment** for payoff. Gemini highlights are restricted to climaxes occurring in the primary portion so a lookahead-only highlight is not duplicated when the next window arrives. Completed clips appear in the existing Clip Library during the live recording. The first clips generally cannot be produced until **at least ~6 minutes** have elapsed, plus AI and rendering time; actual segment boundaries depend on keyframes. This is *near-live*, not second-by-second.
+Optional Gemini editing uses two primary segments with earlier and later context. This lets it look for the complete event and can delay the first result to around six minutes after capture begins, plus analysis and rendering. Gemini only receives footage if the creator is opted in and `GEMINI_API_KEY` is configured. The separate permission checkbox covers sending excerpts to Google.
 
-**Two permissions:** The existing checkbox confirms permission to record and reuse the creator's stream. The new *optional live Gemini editing* checkbox separately confirms permission to send excerpts to Google's servers. By default, the worker uses offline audio/movement estimation and does not call Google. Gemini live analysis only runs when it is explicitly selected **and** `GEMINI_API_KEY` is configured. Keep the Codespaces port Private.
+`LIVE_AI_MAX_WINDOWS` defaults to eight Gemini windows per broadcast. The recorder switches to offline editing when the configured limit is reached. Set the limit to zero to use offline editing from the beginning. Set `LIVE_SEGMENT_SECONDS` to adjust the target chunk duration (30–600 seconds). Logs are in `data/recordings/<job_id>/`.
 
-**Cost protection:** `LIVE_AI_MAX_WINDOWS=8` (default) caps Gemini analysis windows **per livestream** to prevent accidental unbounded paid/quota usage; recording continues after reaching the cap but automatic Gemini highlights pause. Set `LIVE_AI_MAX_WINDOWS=0` to disable Gemini live analysis entirely. `LIVE_SEGMENT_SECONDS=120` controls chunk time (30–600s supported). The current opt-in can use Google free-tier quota and may fail during a 503 outage; window errors go to `data/recordings/<job_id>/live_processing.log` rather than stopping the recorder. Real streams and platform-specific recording remain unverified.
+If capture fails or is interrupted before any clip is saved, MomentRaid can try once more on a later check if the same broadcast is still live. The retry uses offline editing. A paused or removed creator will not start a new capture, and duplicate aliases do not start duplicate recordings.
 
-**Laptop/Codespaces smoke test (no platform credentials or external video uploads required):**
+To verify locally without platform credentials:
+
 ```bash
-git pull
 python -m pip install -r requirements.txt
 python -m pip install pytest httpx
-python -m pytest -q tests/test_live_engine.py
+python -m pytest -q
 ```
-A passing result validates finalized-chunk detection, lookbehind/lookahead, remuxing, and timestamp mapping with synthetic gameplay. It does **not** establish that Twitch or YouTube recording works with every channel. A real integration test requires an approved live creator, platform API credentials and a continuously running server.
 
-**Known limits:** The watcher polls; while streams are live, only **finalized** chunks are analyzed. Each stream has one video worker, and very slow AI/rendering can lag behind a long stream. A completed sequence can still be missed at context boundaries; the available lookbehind/lookahead reduces, but does not eliminate, that risk. On Codespaces shutdown, jobs do not resume automatically. Automatic creator monitoring already requires YouTube/Twitch API keys and permissions. This is not 24/7 production hosting.
+Tests use synthetic footage and mocked platform responses. A real platform check needs your own platform keys, an authorized live broadcast, and a running MomentRaid host. Only finalized segments can be edited. Slow AI or rendering can delay clip delivery, and recordings started after detection do not include the earlier part of the broadcast.
 
 ## v1.7.1 — Emergency stop and accidental-channel recovery
 

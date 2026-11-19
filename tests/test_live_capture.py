@@ -1,0 +1,110 @@
+"""Exercise real live recording and MP4 export without contacting providers."""
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+import app as service
+
+
+def wait_for(check, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.05)
+    return None
+
+
+def test_twitch_detection_publishes_vertical_clip_before_capture_ends(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "DB_PATH", tmp_path / "live.sqlite3")
+    monkeypatch.setattr(service, "CHUNKS", tmp_path / "recordings")
+    monkeypatch.setattr(service, "CLIPS", tmp_path / "clips")
+    monkeypatch.setattr(service, "LIVE_SEGMENT_SECONDS", 4)
+    monkeypatch.setattr(service, "ENABLE_CAPTIONS", False)
+    monkeypatch.setattr(service, "stop_event", threading.Event())
+    monkeypatch.setattr(service, "notification", lambda message: None)
+    monkeypatch.setattr(service, "twitch_live", lambda channel: {
+        "id": "broadcast1", "url": "https://www.twitch.tv/test_creator", "title": "Test stream",
+    })
+    service.setup_db()
+    service.modify(
+        "INSERT INTO channels(id, platform, handle, rights) VALUES (?, 'twitch', 'test_creator', 1)",
+        ("test-channel",),
+    )
+
+    # Generate a real transport stream with regular keyframes. The substitute
+    # for Streamlink supplies about seven seconds, enough to close one
+    # segment, then waits for the test to see a clip.
+    source = tmp_path / "synthetic.ts"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12:duration=12",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=12",
+        "-c:v", "libx264", "-g", "12", "-sc_threshold", "0", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-shortest", "-f", "mpegts", "-muxrate", "600k", str(source),
+    ], check=True, timeout=20)
+    release = tmp_path / "close-stream"
+    producer = """
+from pathlib import Path
+import sys
+import time
+
+source, release = map(Path, sys.argv[1:])
+data = source.read_bytes()
+boundary = int(len(data) * 0.60) // 188 * 188
+sys.stdout.buffer.write(data[:boundary])
+sys.stdout.buffer.flush()
+while not release.exists():
+    time.sleep(0.05)
+sys.stdout.buffer.write(data[boundary:])
+"""
+    popen = subprocess.Popen
+    connections = []
+
+    def local_streamlink(command, *args, **kwargs):
+        if len(command) >= 3 and list(command[1:3]) == ["-m", "streamlink"]:
+            assert "https://www.twitch.tv/test_creator" in command
+            process = popen([sys.executable, "-u", "-c", producer, str(source), str(release)],
+                            *args, **kwargs)
+            connections.append(process)
+            return process
+        return popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(service.subprocess, "Popen", local_streamlink)
+    service.run_channel_check("test-channel")
+    jobs = service.select("SELECT id, status FROM jobs")
+    assert len(jobs) == 1 and jobs[0]["status"] == "recording"
+    job_id = jobs[0]["id"]
+    try:
+        clips = wait_for(lambda: service.select("SELECT * FROM clips WHERE job_id=?", (job_id,)))
+        assert clips, "No clip was published while the synthetic livestream was still open"
+        assert connections and connections[0].poll() is None
+        assert service.select("SELECT status FROM jobs WHERE id=?", (job_id,))[0]["status"] == "recording"
+        client = TestClient(service.app)
+        response = client.get(f"/api/clips/{clips[0]['id']}/download")
+        assert response.status_code == 200, response.text
+        output = tmp_path / "download.mp4"
+        output.write_bytes(response.content)
+        dimensions = subprocess.run([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "json", str(output),
+        ], check=True, capture_output=True, timeout=10)
+        assert json.loads(dimensions.stdout)["streams"] == [{"width": 720, "height": 1280}]
+    finally:
+        release.touch()
+        finished = wait_for(lambda: service.select(
+            "SELECT status, recording, error FROM jobs "
+            "WHERE id=? AND status IN ('done','failed','interrupted','cancelled')",
+            (job_id,),
+        ), timeout=45)
+        if not finished:
+            service.request_job_stop(job_id)
+
+    assert finished and finished[0]["status"] == "done", finished
+    assert Path(finished[0]["recording"]).is_file()
