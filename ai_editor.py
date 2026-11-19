@@ -39,8 +39,9 @@ completion of a challenge, jump scares, wins, and plot payoffs.
 Use the footage to locate events; do not invent what you cannot see/hear.
 If an event never concludes in the video, do not pretend it does. Prefer ONE
 complete good highlight over several incomplete random clips. Return up to
-FOUR distinct, non-duplicate events, each ideally 12–65 seconds and only if
-interesting enough to show. Return fewer if needed. Times MUST be numeric
+FOUR distinct, non-duplicate events, ideally 12–65 seconds, but a
+complete major event can last up to 170 seconds if necessary; never shorten a
+complete play before its final payoff. Include only interesting events. Return fewer if needed. Times MUST be numeric
 SECONDS from the START of this video, between 0 and its duration; do not
 return MM:SS strings. Output JSON only, of this exact shape:
 {"moments":[{"start":15.0,"climax":34.0,"payoff_end":39.0,
@@ -89,7 +90,7 @@ def choose_complete_events(data: dict, duration: float, max_events: int = 4) -> 
         start = max(0.0, beginning - 4.0)
         end = min(duration, payoff + 7.0)
         # Never chop a full event merely to satisfy an arbitrary clip duration.
-        if end - start < 5.0 or end - start > 100.0:
+        if end - start < 5.0 or end - start > 175.0:
             continue
         reason = str(raw.get("reason", "Completed highlight"))[:220]
         events.append({"start": round(start, 2), "duration": round(end - start, 2),
@@ -106,7 +107,7 @@ def choose_complete_events(data: dict, duration: float, max_events: int = 4) -> 
             old_end = old["start"] + old["duration"]
             event_end = event["start"] + event["duration"]
             union_end = max(old_end, event_end)
-            if event["start"] <= old_end + 2.0 and union_end - old["start"] <= 100:
+            if event["start"] <= old_end + 2.0 and union_end - old["start"] <= 175:
                 old["duration"] = round(union_end - old["start"], 2)
                 old["score"] = max(old["score"], event["score"])
                 old["climax"] = max(old["climax"], event["climax"])
@@ -115,8 +116,17 @@ def choose_complete_events(data: dict, duration: float, max_events: int = 4) -> 
                 continue
         merged.append(event)
     # Choose the strongest completed arcs, but keep the reel chronological.
-    chosen = sorted(sorted(merged, key=lambda v: -v["score"])[:max_events], key=lambda v: v["start"])
-    return chosen
+    chosen = []
+    total = 0.0
+    for event in sorted(merged, key=lambda v: -v["score"]):
+        if total + event["duration"] <= 179.0:
+            chosen.append(event)
+            total += event["duration"]
+        if len(chosen) == max_events:
+            break
+    if not chosen:
+        raise ProcessingError("No complete highlight fits in a 3-minute Short")
+    return sorted(chosen, key=lambda v: v["start"])
 
 
 def analyze_with_gemini(source: Path, duration: float, key: str, *, client=None,
