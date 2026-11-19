@@ -36,3 +36,30 @@ def test_video_render(tmp_path):
     clip = Path(results[0]["path"])
     assert clip.exists() and clip.stat().st_size > 10_000
     assert ffprobe_duration(clip) > 1
+
+
+def test_fill_screen_crop_and_custom_title(tmp_path):
+    sample = tmp_path / "owned.mp4"
+    result = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi",
+       "-i", "testsrc2=size=320x180:rate=15:duration=4", "-f", "lavfi",
+       "-i", "sine=frequency=440:sample_rate=8000:duration=4", "-c:v", "libx264",
+       "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(sample)],
+       capture_output=True, check=True, timeout=30)
+    from engine import render_short
+    output = tmp_path / "portrait.mp4"
+    render_short(sample, output, 0, 3, creator="MY GAME", headline="WOW AMAZING CHASE",
+                 layout="focus", focus=75)
+    assert output.exists() and output.stat().st_size > 10000
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height", "-of", "csv=p=0", str(output)],
+        capture_output=True, text=True, check=True)
+    assert probe.stdout.strip() == "720,1280"
+    assert 2.8 < ffprobe_duration(output) < 3.2
+
+
+def test_invalid_layout_rejected(tmp_path):
+    from engine import render_short
+    import pytest
+    with pytest.raises(ValueError):
+        render_short(tmp_path / "missing.mp4", tmp_path / "not_created.mp4", 0, 4,
+                     layout="notreal")
