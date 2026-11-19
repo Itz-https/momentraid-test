@@ -192,7 +192,7 @@ def render_short(source: Path, destination: Path, start: float, length: float,
         )
     cmd = [
         "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-        "-ss", str(start), "-i", str(source), "-loop", "1", "-i", str(overlay),
+        "-ss", str(start), "-t", str(length), "-i", str(source), "-i", str(overlay),
         "-filter_complex", filter_graph, "-map", "[out]", "-map", "0:a?",
         "-t", str(length), "-r", "30", "-c:v", "libx264", "-preset", "veryfast",
         "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
