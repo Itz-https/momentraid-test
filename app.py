@@ -211,7 +211,8 @@ def check_channel(channel: dict):
     return youtube_live(channel) if platform == "youtube" else twitch_live(channel)
 
 
-def safe_process_job(job_id: str, video: Path, creator: str):
+def safe_process_job(job_id: str, video: Path, creator: str,
+                     layout: str = "blur", focus: float = 50, headline: str = "LIVE HIGHLIGHT"):
     modify("UPDATE jobs SET status='processing', recording=? WHERE id=?", (str(video), job_id))
     def on_clip(item):
         clip_id = uuid.uuid4().hex[:16]
@@ -220,7 +221,8 @@ def safe_process_job(job_id: str, video: Path, creator: str):
         notification(f"✂️ MomentRaid: a Short is ready for {creator}. Open your local dashboard to view it.")
     try:
         make_highlights(video, CLIPS / job_id, creator, count=CLIP_COUNT,
-                        subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
+                        subtitles=ENABLE_CAPTIONS, on_clip=on_clip, layout=layout,
+                        focus=focus, headline=headline)
         modify("UPDATE jobs SET status='done', ended=? WHERE id=?", (utcnow(), job_id))
         notification(f"✅ MomentRaid finished generating highlights for {creator}.")
     except Exception as exc:
@@ -229,13 +231,15 @@ def safe_process_job(job_id: str, video: Path, creator: str):
 
 
 
-def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float, end: float):
+def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float, end: float,
+                            layout: str = "blur", focus: float = 50,
+                            headline: str = "YOUR SELECTED MOMENT"):
     """Render the user's exact chosen interval, with no automated highlight scoring."""
     modify("UPDATE jobs SET status='processing' WHERE id=?", (job_id,))
     destination = CLIPS / job_id / "manual_short.mp4"
     try:
         render_short(video, destination, start, end - start, creator,
-                     "YOUR SELECTED MOMENT", subtitles=ENABLE_CAPTIONS)
+                     headline, subtitles=ENABLE_CAPTIONS, layout=layout, focus=focus)
         clip_id = uuid.uuid4().hex[:16]
         modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
                (clip_id, job_id, str(destination), start, end - start, 0, utcnow()))
@@ -438,11 +442,22 @@ def delete_channel(channel_id: str):
 
 @app.post("/api/upload")
 def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
-                 mode: str = Form("auto"), start: float = Form(0), end: float = Form(0)):
+                 mode: str = Form("auto"), start: float = Form(0), end: float = Form(0),
+                 layout: str = Form("blur"), focus: float = Form(50),
+                 headline: str = Form("")):
     if not rights:
         raise HTTPException(400, "Confirm this video is yours or licensed for editing")
     if mode not in ("auto", "manual"):
         raise HTTPException(400, "Select automatic or manual clipping mode")
+    if layout not in ("blur", "focus"):
+        raise HTTPException(400, "Choose a valid video layout")
+    if not math.isfinite(focus) or not 0 <= focus <= 100:
+        raise HTTPException(400, "Focus position must be between 0 and 100")
+    headline = headline.strip()
+    if len(headline) > 55 or any(ord(ch) < 32 for ch in headline):
+        raise HTTPException(400, "Headline must be 55 characters or less, without control characters")
+    if not headline:
+        headline = "YOUR SELECTED MOMENT" if mode == "manual" else "LIVE HIGHLIGHT"
     if mode == "manual" and (not math.isfinite(start) or not math.isfinite(end)
                               or start < 0 or end - start < 3 or end - start > 90):
         raise HTTPException(400, "Manual clips must be between 3 and 90 seconds with a valid start time")
@@ -475,7 +490,9 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
         processor = safe_process_manual_job if mode == "manual" else safe_process_job
         args = (job_id, path, Path(name).stem[:30])
         if mode == "manual":
-            args += (start, end)
+            args += (start, end, layout, focus, headline)
+        else:
+            args += (layout, focus, headline)
         threading.Thread(target=processor, args=args, daemon=True).start()
         return {"ok": True, "job_id": job_id}
     except Exception:
