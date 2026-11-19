@@ -60,9 +60,16 @@
       <div class="panel-head"><h2>✂ Instant Short maker</h2><span class="pill">WORKS WITHOUT API KEYS</span></div>
       <form id="upload" class="inline-form">
         <div class="clip-mode" role="group" aria-label="Clip selection mode">
-          <label><input type="radio" name="mode" value="montage" checked> 🎬 Auto highlight reel (multiple moments)</label>
+          <label><input type="radio" name="mode" value="ai"> 🧠 AI Story Editor · full event detection (Gemini)</label>
+          <label><input type="radio" name="mode" value="montage" checked> 🎬 Auto highlight reel · offline</label>
           <label><input type="radio" name="mode" value="auto"> ✨ Classic auto clip (single moments)</label>
           <label><input type="radio" name="mode" value="manual"> ✂ Choose exact moment</label>
+        </div>
+        <div id="aiNotice" class="style-options" style="display:none">
+          <strong>🧠 AI STORY EDITOR · EVENT COMPLETION</strong>
+          <p class="hint">Gemini analyzes video + audio to find complete highlights, including the buildup, final action and aftermath. Not guaranteed to recognize every play.</p>
+          <p class="hint" id="aiKeyStatus">Checking Gemini connection…</p>
+          <label class="checkline"><input id="aiConsent" type="checkbox" name="ai_consent" value="true"><span>I agree to send this video to Google Gemini for AI analysis. I have the necessary rights. Free-tier input may be used by Google to improve its services.</span></label>
         </div>
         <div class="file-zone"><span class="big">▣</span><b>Drop in your own gameplay or recording</b><span class="hint">MP4, MOV, MKV or WebM · max 2GB</span><input id="videoUpload" type="file" name="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm" required></div>
         <div class="manual-box" id="manualBox">
@@ -94,7 +101,7 @@
         <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I own this footage or have the necessary editing and reuse rights.</span></label>
         <button class="form-submit" type="submit">GENERATE VERTICAL SHORTS →</button>
       </form>
-      <p class="hint">Auto Highlight Reel finds several candidate moments using sound and visible action, then makes ONE multi-cut Short. This is a useful first editing pass—not AI understanding of gameplay events. Manual and classic clip modes are still available.</p>
+      <p class="hint">AI Story Editor uses Google's video model to look for COMPLETE events, then makes one reel. It needs your own Gemini API key and video-upload consent. The offline Auto Highlight Reel remains available without an AI key.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>↗ Processing activity</h2><span class="tiny">AUTOMATICALLY UPDATED</span></div>
@@ -106,7 +113,7 @@
     <div class="section-head"><div><h2>Your clip library</h2><p>Review the result. Download. Add your final creative touches before posting.</p></div><span class="pill">9:16 SHORTS</span></div>
     <div id="clips" class="clip-grid"><div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Your next viral moment starts with a recording.</div></div>
   </section>
-  <footer class="footer"><div>MOMENTRAID LIVE / V1.4 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
+  <footer class="footer"><div>MOMENTRAID LIVE / V1.5 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
 </div>
 <div class="notice" id="notice" role="status" aria-live="polite"></div>
 <script>
@@ -151,13 +158,14 @@
         existing.set(id,card);
       }
       // Updating text doesn't interrupt the player's buffer or playback.
-      card.querySelector('.clip-info b').textContent=`${c.creator} · ${c.montage?'AUTO HIGHLIGHT REEL':'HIGHLIGHT '+String(i+1).padStart(2,'0')}`;
+      card.querySelector('.clip-info b').textContent=`${c.creator} · ${c.montage===2?'AI STORY REEL':c.montage===1?'AUTO HIGHLIGHT REEL':'HIGHLIGHT '+String(i+1).padStart(2,'0')}`;
       card.querySelector('.cutlist').style.display=c.montage?'block':'none';
       card.querySelector('.clip-info p').textContent=c.montage
         ?`${Math.round(c.duration)}s · Multiple selected moments combined`
         :`${Math.round(c.duration)}s · From ${Math.floor(c.start/60)}m ${Math.round(c.start%60)}s`;
     }
   }
+  let geminiReady=false;
   async function refresh(){
     try{
       const data=await (await fetch('/api/overview')).json();
@@ -167,7 +175,9 @@
       $('clipped').textContent=clips.length;
       $('engine').textContent=config.ffmpeg?'READY':'MISSING FFMPEG';
       $('engine').style.color=config.ffmpeg?'#71e1b2':'#ff687b';
-      $('features').textContent=[config.youtube?'YouTube ready':'YouTube key needed',config.twitch?'Twitch ready':'Twitch keys needed'].join(' · ');
+      geminiReady=!!config.gemini;
+      $('aiKeyStatus').textContent=geminiReady?'Gemini key detected · video AI analysis available':'Gemini not configured · add GEMINI_API_KEY to your private .env file and restart';
+      $('features').textContent=[config.gemini?'Gemini AI ready':'Gemini key needed',config.youtube?'YouTube ready':'YouTube key needed',config.twitch?'Twitch ready':'Twitch keys needed'].join(' · ');
       $('channels').innerHTML=channels.length?channels.map(c=>`<div class="creator-card">
         <div class="avatar">${c.platform==='youtube'?'▶':'♜'}</div><div class="meta"><strong>${safe(c.handle)}</strong><span>${safe(c.platform)} · last checked ${safe(c.last_checked||'never')}</span>${c.error?`<span style="color:#ff687b" title="${safe(c.error)}">${safe(c.error.slice(0,100))}</span>`:''}</div>
         <div class="status ${safe(c.status)}">${c.active?safe(c.status):'paused'}</div><div class="rowbtn">
@@ -210,9 +220,14 @@
     $('manualHelp').textContent=`Selected ${Math.round(e-s)} seconds of ${fmtTime(duration)} · Choose 3–90 seconds`;
     if(which==='start'||which==='end'){try{preview.currentTime=which==='start'?s:e}catch{}}
   }
-  document.querySelectorAll('input[name="mode"]').forEach(el=>el.addEventListener('change',()=>{
+  function updateMode(){
     $('manualBox').classList.toggle('visible',manualActive());
-  }));
+    const ai=document.querySelector('input[name="mode"]:checked').value==='ai';
+    $('aiNotice').style.display=ai?'block':'none';
+    $('aiConsent').required=ai;
+  }
+  document.querySelectorAll('input[name="mode"]').forEach(el=>el.addEventListener('change',updateMode));
+  updateMode();
   source.addEventListener('change',()=>{
     if(previewUrl)URL.revokeObjectURL(previewUrl);
     if(!source.files.length)return;
@@ -274,10 +289,13 @@
   $('upload').addEventListener('submit',async e=>{
     e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;b.textContent='STARTING UPLOAD…';
     try{
+      const mode=document.querySelector('input[name="mode"]:checked').value;
+      if(mode==='ai'&&!geminiReady)throw new Error('AI mode needs GEMINI_API_KEY in the private Codespaces .env file; restart the server after adding it.');
+      if(mode==='ai'&&!$('aiConsent').checked)throw new Error('Confirm you agree to send this footage to Google Gemini for analysis.');
       if(manualActive()&&(!Number.isFinite(preview.duration)||preview.duration<3))throw new Error('Choose a valid video and wait for preview to load');
       await uploadInPieces(e.target,b);
       const chosen=document.querySelector('input[name="mode"]:checked').value;
-      notify(chosen==='montage'?'Uploaded! Finding moments and building your highlight reel…':chosen==='manual'?'Your selected moment is processing!':'Video uploaded. Classic highlights started!');
+      notify(chosen==='ai'?'Uploaded! Gemini is finding complete story moments…':chosen==='montage'?'Uploaded! Finding moments and building your highlight reel…':chosen==='manual'?'Your selected moment is processing!':'Video uploaded. Classic highlights started!');
       refresh();
     }
     catch(error){notify(error.message);console.error('MomentRaid upload failed',error)}finally{b.disabled=false;b.textContent='GENERATE VERTICAL SHORTS →'}
