@@ -38,7 +38,7 @@ def test_only_closed_segments_are_scheduled(tmp_path):
     assert not thread.is_alive()
     # Window beginning at segment 2 is processed after the stream ends.
     assert [s[2] for s in seen]==[0,2]
-    assert seen[1][3] >= 5.8
+    assert seen[1][3] >= 2.8  # AI window includes previous chunk of buildup
 
 
 def test_final_short_stream_can_finish_without_lookahead(tmp_path):
@@ -61,7 +61,7 @@ def test_remux_can_join_two_chunks_into_playable_video(tmp_path):
 
 def test_offline_live_window_emits_clip_and_stream_times(tmp_path, monkeypatch):
     import live_engine
-    parts=[generate_segment(tmp_path/'chunks',i,4) for i in range(2)]
+    parts=[generate_segment(tmp_path/'chunks',i+4,4) for i in range(2)]
     emitted=[]
     # Don't spend 20 seconds on a 720x1280 render in a unit test; verify
     # remux, trigger, manifest offset and callback using a tiny fake renderer.
@@ -94,3 +94,24 @@ def test_ai_filters_climaxes_from_future_lookahead(tmp_path, monkeypatch):
     monkeypatch.setattr(ai_editor,'make_ai_story_reel',fake_reel)
     made=render_live_window(parts,2,0,0,tmp_path/'clips','OWNER',ai_key='fake-key')
     assert not made and len(seen)==1 and seen[0]['climax']==2
+
+
+def test_ai_lookbehind_recovers_event_start_without_repeating_old_climax(tmp_path, monkeypatch):
+    import ai_editor
+    parts=[generate_segment(tmp_path/'parts',i,3) for i in range(1,5)]
+    accepted=[]
+    def fake_gemini(source,duration,key):
+        return [
+            {'start':0,'duration':4,'climax':1,'score':.5,'payoff_end':2},
+            {'start':2,'duration':6,'climax':4.5,'score':.9,'payoff_end':7.5},
+            {'start':8,'duration':3,'climax':10.5,'score':.8,'payoff_end':11},
+        ]
+    def fake_reel(source,folder,creator,key,*,analyzer,**kw):
+        accepted.extend(analyzer(source,ffprobe_duration(source),key))
+        return []
+    monkeypatch.setattr(ai_editor,'analyze_with_gemini',fake_gemini)
+    monkeypatch.setattr(ai_editor,'make_ai_story_reel',fake_reel)
+    made=render_live_window(parts,2,2,3,tmp_path/'clips','OWNER',ai_key='fake')
+    assert not made
+    # Prior chunk (start 1) is only context; the climax at 4.5 is in segment 2.
+    assert len(accepted)==1 and accepted[0]['climax']==4.5
