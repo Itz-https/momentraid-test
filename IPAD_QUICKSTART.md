@@ -96,3 +96,9 @@ Today, stay focused on the original MomentRaid goal. We can test the *livestream
 
 The first near-live Short takes **roughly six minutes or more**, plus editing/AI latency, because MomentRaid waits for a completed future segment. The per-stream Gemini budget defaults to eight windows, configured by `LIVE_AI_MAX_WINDOWS`; this may not cover an entire multi-hour stream. A real source/platform test and stress test remain before this is reliable.
 
+## v1.7.1 — Stop / change a creator safely
+
+From the dashboard's **Creator Watchlist**, **Pause** stops future checks and signals any active recorder to stop. **Remove** deletes the creator and also signals active recordings to stop; it does not delete finished clips. In **Processing Activity**, choose **Stop recording** for an active livestream or **Cancel processing** for an upload, then confirm. Live Stop also pauses creator monitoring. A job moves to **STOPPING** until the worker finishes; long external AI calls and video renders may not stop instantly. Closing Safari is **not** a stop action.
+
+Before testing with a real livestream, run `git pull --ff-only` and `python -m pytest -q tests/test_stop_controls.py`. Do not add a random creator and confirm recording rights unless you actually have permission.
+
