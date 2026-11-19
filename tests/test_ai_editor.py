@@ -105,3 +105,14 @@ def test_ai_reel_renders_complete_event_to_file(tmp_path, monkeypatch):
     assert manifest["segments"][0]["start"] == 0
     assert manifest["segments"][0]["payoff_end"] == 9
     assert manifest["segments"][0]["start"] + manifest["segments"][0]["duration"] >= 9
+
+
+def test_long_complete_ace_kept_whole_and_short_budget():
+    moments = {"moments": [
+        {"start": 5, "climax": 132, "payoff_end": 140, "score": .98},
+        {"start": 165, "climax": 185, "payoff_end": 189, "score": .7},
+    ]}
+    chosen = choose_complete_events(moments, 220)
+    assert len(chosen) == 1
+    assert chosen[0]["start"] + chosen[0]["duration"] >= 147
+    assert sum(x["duration"] for x in chosen) <= 179
