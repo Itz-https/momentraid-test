@@ -30,6 +30,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from engine import ProcessingError, ffprobe_duration, make_highlights, render_short
 from montage import make_montage
 from ai_editor import make_ai_story_reel
+from live_engine import (watch_closed_segments, render_live_window, DEFAULT_SEGMENT_SECONDS)
 
 ROOT = Path(__file__).parent.resolve()
 load_dotenv(ROOT / ".env")
@@ -49,6 +50,10 @@ TWITCH_SECRET = os.getenv("TWITCH_CLIENT_SECRET", "")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 CLIP_COUNT = min(max(int(os.getenv("CLIPS_PER_STREAM", "5")), 1), 12)
+# Live is opt-in for sending recorded stream windows to Gemini. A separate
+# per-creator permission is required and the default AI-call cap limits quota.
+LIVE_AI_MAX_WINDOWS = min(100, max(0, int(os.getenv("LIVE_AI_MAX_WINDOWS", "8"))))
+LIVE_SEGMENT_SECONDS = min(600, max(30, int(os.getenv("LIVE_SEGMENT_SECONDS", str(DEFAULT_SEGMENT_SECONDS)))))
 ENABLE_CAPTIONS = os.getenv("ENABLE_CAPTIONS", "false").lower() in ("true", "1", "yes")
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024 * 2  # 2 GiB
 UPLOAD_PARTS = DATA / "upload_parts"
@@ -89,6 +94,10 @@ def setup_db():
             start REAL DEFAULT 0, duration REAL DEFAULT 0, score REAL DEFAULT 0,
             created TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
+        # Upgrade older Codespaces databases without deleting existing creators.
+        columns = {column[1] for column in db.execute("PRAGMA table_info(channels)")}
+        if "ai_consent" not in columns:
+            db.execute("ALTER TABLE channels ADD COLUMN ai_consent INTEGER NOT NULL DEFAULT 0")
         # A restart interrupts in-progress work: show this rather than leaving a fake running state.
         db.execute("UPDATE jobs SET status='interrupted', error='App stopped or restarted while this job was running' WHERE status IN ('recording','processing','queued','analyzing','scanning')")
 
@@ -320,15 +329,50 @@ def merge_segments(parts: list[Path], target: Path):
         part.unlink(missing_ok=True)
 
 
-def record_job(job_id: str, stream_url: str, creator: str):
-    if not shutil.which("ffmpeg"):
-        modify("UPDATE jobs SET status='failed', error='FFmpeg not found' WHERE id=?", (job_id,))
+def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = False):
+    """Capture authorized live footage while analyzing finalized 2-minute chunks.
+
+    The stream recorder and live highlight worker are independent: network
+    delays, AI overload and slow renders must never block stream capture.
+    Live AI requires explicit per-creator consent and has a per-stream cap.
+    """
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        modify("UPDATE jobs SET status='failed', error='FFmpeg/ffprobe not found' WHERE id=?", (job_id,))
         return
     folder = CHUNKS / job_id
     folder.mkdir(parents=True, exist_ok=True)
     log_path = folder / "recorder.log"
+    live_log = folder / "live_processing.log"
     proc_stream = None
     proc_ffmpeg = None
+    writer_done = threading.Event()
+    worker = None
+    live_clips = [0]
+    log_lock = threading.Lock()
+
+    def log_issue(message):
+        safe = str(message).replace(GEMINI_API_KEY, "[redacted]") if GEMINI_API_KEY else str(message)
+        with log_lock:
+            with live_log.open("a", encoding="utf-8") as handle:
+                handle.write(f"{utcnow()} {safe[:650]}\n")
+
+    def add_live_clip(item):
+        clip_id = uuid.uuid4().hex[:16]
+        modify("INSERT INTO clips(id,job_id,path,start,duration,score,created) VALUES(?,?,?,?,?,?,?)",
+               (clip_id, job_id, item["path"], item["start"], item["length"], item["score"], utcnow()))
+        live_clips[0] += 1
+        notification(f"✂️ MomentRaid: a live highlight is ready for {creator}.")
+
+    def process_window(files, primary_count, index, stream_offset):
+        if ai_allowed and index // 2 >= LIVE_AI_MAX_WINDOWS:
+            if index // 2 == LIVE_AI_MAX_WINDOWS:
+                log_issue(f"Live Gemini cap of {LIVE_AI_MAX_WINDOWS} calls reached; capture continues; AI highlights paused.")
+            return
+        render_live_window(files, primary_count, index, stream_offset,
+                           CLIPS / job_id, creator,
+                           ai_key=GEMINI_API_KEY if ai_allowed else "",
+                           subtitles=ENABLE_CAPTIONS, on_clip=add_live_clip)
+
     try:
         with log_path.open("wb") as log:
             proc_stream = subprocess.Popen([
@@ -337,25 +381,50 @@ def record_job(job_id: str, stream_url: str, creator: str):
             proc_ffmpeg = subprocess.Popen([
                 "ffmpeg", "-nostdin", "-hide_banner", "-v", "warning", "-i", "pipe:0",
                 "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "segment",
-                "-segment_time", "600", "-reset_timestamps", "1",
+                "-segment_time", str(LIVE_SEGMENT_SECONDS), "-reset_timestamps", "1",
                 str(folder / "part_%04d.mkv"),
             ], stdin=proc_stream.stdout, stderr=log)
             proc_stream.stdout.close()
+            worker = threading.Thread(target=watch_closed_segments,
+                                      args=(folder, writer_done, process_window),
+                                      kwargs={"stop": stop_event, "on_error": log_issue},
+                                      daemon=True, name=f"live-highlights-{job_id}")
+            worker.start()
             proc_ffmpeg.wait()
             if proc_stream.poll() is None:
                 proc_stream.terminate()
-                proc_stream.wait(timeout=10)
+                try:
+                    proc_stream.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc_stream.kill()
+                    proc_stream.wait()
+        # The last segment becomes safe to read only after the recorder ends.
+        writer_done.set()
+        if worker is not None:
+            worker.join()
         parts = [p for p in sorted(folder.glob("part_*.mkv")) if p.stat().st_size > 1000]
         if not parts:
             tail = log_path.read_text(errors="ignore")[-750:]
             raise ProcessingError("No playable recording produced. Platform access may be restricted. " + tail)
         target = folder / "full_stream.mkv"
         merge_segments(parts, target)
-        safe_process_job(job_id, target, creator)
+        if live_clips[0]:
+            modify("UPDATE jobs SET status='done',ended=?,recording=? WHERE id=?",
+                   (utcnow(), str(target), job_id))
+            notification(f"✅ {creator}'s livestream ended; {live_clips[0]} live Shorts available.")
+        elif ai_allowed:
+            # Do not pretend an offline guess was AI-verified.
+            modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=?",
+                   (utcnow(), str(target), "No completed AI highlights. See data/recordings/<job>/live_processing.log", job_id))
+        else:
+            # Maintain the original audio-based fallback if no live highlight was found.
+            safe_process_job(job_id, target, creator)
     except Exception as exc:
+        log_issue(str(exc))
         modify("UPDATE jobs SET status='failed', ended=?, error=? WHERE id=?",
                (utcnow(), str(exc)[:1500], job_id))
     finally:
+        writer_done.set()
         for proc in (proc_ffmpeg, proc_stream):
             if proc is not None and proc.poll() is None:
                 proc.terminate()
@@ -385,7 +454,7 @@ def run_channel_check(channel: dict):
                 (job_id, channel["id"], channel["handle"], channel["platform"],
                  live["id"], live["url"], live["title"], "recording", utcnow()))
         notification(f"🔴 MomentRaid detected {channel['handle']} live: {live['title']}\nRecording attempt started.")
-        threading.Thread(target=record_job, args=(job_id, live["url"], channel["handle"]),
+        threading.Thread(target=record_job, args=(job_id, live["url"], channel["handle"], bool(channel.get("ai_consent"))),
                          daemon=True, name=f"record-{job_id}").start()
     except Exception as exc:
         modify("UPDATE channels SET status='error', error=? WHERE id=?",
@@ -430,14 +499,19 @@ def overview():
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
                    "captions": ENABLE_CAPTIONS, "gemini": bool(GEMINI_API_KEY), "ffmpeg": bool(shutil.which("ffmpeg")),
-                   "interval_youtube_minutes": 20, "interval_twitch_seconds": 120},
+                   "interval_youtube_minutes": 20, "interval_twitch_seconds": 120,
+                   "live_segment_seconds": LIVE_SEGMENT_SECONDS,
+                   "live_ai_max_windows": LIVE_AI_MAX_WINDOWS},
     }
 
 
 @app.post("/api/channels")
-def add_channel(platform: str = Form(...), creator: str = Form(...), rights: bool = Form(False)):
+def add_channel(platform: str = Form(...), creator: str = Form(...),
+                rights: bool = Form(False), ai_consent: bool = Form(False)):
     if not rights:
         raise HTTPException(400, "Confirm you have permission to record and reuse this creator's content")
+    if ai_consent and not GEMINI_API_KEY:
+        raise HTTPException(400, "Configure GEMINI_API_KEY before opting in to live AI analysis")
     try:
         handle = parse_creator(platform, creator)
     except ValueError as exc:
@@ -447,8 +521,8 @@ def add_channel(platform: str = Form(...), creator: str = Form(...), rights: boo
     if platform == "twitch" and not (TWITCH_ID and TWITCH_SECRET):
         raise HTTPException(400, "Twitch monitoring needs TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET")
     try:
-        modify("INSERT INTO channels(id,platform,handle,rights) VALUES(?,?,?,1)",
-               (uuid.uuid4().hex[:16], platform, handle))
+        modify("INSERT INTO channels(id,platform,handle,rights,ai_consent) VALUES(?,?,?,1,?)",
+               (uuid.uuid4().hex[:16], platform, handle, int(ai_consent)))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This creator is already being monitored") from None
     return {"ok": True, "creator": handle}
