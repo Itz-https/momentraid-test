@@ -176,8 +176,8 @@
       $('engine').textContent=config.ffmpeg?'READY':'MISSING FFMPEG';
       $('engine').style.color=config.ffmpeg?'#71e1b2':'#ff687b';
       geminiReady=!!config.gemini;
-      $('aiKeyStatus').textContent=geminiReady?'Gemini key detected · video AI analysis available':'Gemini not configured · add GEMINI_API_KEY to your private .env file and restart';
-      $('features').textContent=[config.gemini?'Gemini AI ready':'Gemini key needed',config.youtube?'YouTube ready':'YouTube key needed',config.twitch?'Twitch ready':'Twitch keys needed'].join(' · ');
+      $('aiKeyStatus').textContent=geminiReady?'Gemini key detected · API call not yet tested':'Gemini not configured · add GEMINI_API_KEY to your private .env file and restart';
+      $('features').textContent=[config.gemini?'Gemini key found':'Gemini key needed',config.youtube?'YouTube ready':'YouTube key needed',config.twitch?'Twitch ready':'Twitch keys needed'].join(' · ');
       $('channels').innerHTML=channels.length?channels.map(c=>`<div class="creator-card">
         <div class="avatar">${c.platform==='youtube'?'▶':'♜'}</div><div class="meta"><strong>${safe(c.handle)}</strong><span>${safe(c.platform)} · last checked ${safe(c.last_checked||'never')}</span>${c.error?`<span style="color:#ff687b" title="${safe(c.error)}">${safe(c.error.slice(0,100))}</span>`:''}</div>
         <div class="status ${safe(c.status)}">${c.active?safe(c.status):'paused'}</div><div class="rowbtn">
