@@ -165,3 +165,27 @@ python -m pytest -q tests/test_montage.py
 ```
 
 Keep the Codespaces port Private. Only upload footage you own or have sufficient rights to edit and publish.
+
+## 🧠 AI Story Editor (v1.5) — complete-event highlights
+
+**Problem solved in the design:** the old audio+motion montage sometimes ended *before* an ace, crash, victory or joke actually finished. AI Story Editor uses **one external AI provider, Google Gemini 3.6 Flash**, to analyze the **video and audio together** and identify complete story arcs. Its timestamp plan identifies:
+- `start`: where the important action/buildup begins;
+- `climax`: the FINAL decisive action (for example, the fifth kill);
+- `payoff_end`: after the result, confirmation and reaction.
+
+The local editor adds ~4 seconds of leading context and ~7 seconds after the payoff, merges overlapping proposals and **does not trim a long completed event to an arbitrary eight-second clip**. It then renders one chronological AI Story Reel with a downloadable `cut_list.json` containing event descriptions and timestamps.
+
+This is **game-agnostic**, not coded to Valorant alone: the same instructions ask the model to complete GTA chases, Minecraft achievements, funny fails, etc. The system still depends on AI judgment, video quality and timestamps; review each Short before publishing. **It is not guaranteed to catch every ace or event.**
+
+### Setup on iPad / GitHub Codespaces
+
+1. Go to [Google AI Studio's API key page](https://aistudio.google.com/api-keys) and create a Gemini Developer API key (subject to your account eligibility and limits). **Never paste the key into ChatGPT or a GitHub commit.**
+2. Open your private Codespaces editor. Copy `.env.example` to `.env` if needed. The repo's `.gitignore` excludes `.env`.
+3. In `.env`, set `GEMINI_API_KEY=your-key-here`. Do not put quotation marks or spaces after the equals sign.
+4. Stop MomentRaid in Terminal with Ctrl+C, then run `git pull`, `python -m pip install -r requirements.txt`, `python app.py` (one command at a time).
+5. Refresh port 8000 in Safari; under Instant Short Maker select **🧠 AI Story Editor** and check **I agree to send this video to Google Gemini**. Upload an authorized 1–5 minute gameplay video.
+6. Wait for a job to finish. Open **AI STORY REEL** in Clip Library and use **Download selected moments** to inspect the proposed cuts.
+
+The mode is optional; **Auto Highlight Reel (offline)** and manual editing still work without Gemini or Claude Pro.
+
+**Important limits:** First version allows up to 30 minutes and 2GB per AI analysis, not full multi-hour streams. Longer recordings will need overlapping chapters and timeline merging in a future build. Google offers limited free Gemini API usage depending on project/model quota; if the quota is exceeded, the job reports a failure instead of pretending it used AI. **Free-tier Google API input may be used to improve Google's products.** Obtain creator/footage rights before uploading it to Google, and do not use confidential recordings. Uploaded Gemini File API objects are deleted on a best-effort basis after analysis; Google controls underlying retention. Video AI calls have **not** yet been tested with the user's own API key.
