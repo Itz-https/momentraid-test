@@ -744,6 +744,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
         set_quality_status(job_id, "paused", "FFmpeg is required to record footage for review.")
         modify("UPDATE jobs SET status='failed', ended=?, error='FFmpeg/ffprobe not found' WHERE id=?",
                (utcnow(), job_id))
+        record_job_activity(job_id, "failed", "FFmpeg/ffprobe not found; cannot start recording.")
         return
     settings = select("SELECT quality_ai FROM jobs WHERE id=?", (job_id,))
     if not settings:
@@ -767,6 +768,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             raise ProcessingError("App stopped while recording or processing")
 
     def log_issue(message):
+        record_job_activity(job_id, "warning", message)
         with log_lock:
             line = f"{utcnow()} {str(message)[:650]}"
             try:
@@ -804,8 +806,12 @@ def record_job(job_id: str, stream_url: str, creator: str):
     def process_segment(source, index, offset):
         nonlocal quality_warning, quality_paused
         check_capture_active()
+        record_job_activity(job_id, "segment_ready",
+                            f"Segment {index + 1} finished; starting {'Gemini review' if quality_ai else 'local editing'}.")
         if quality_ai:
             if quality_paused:
+                record_job_activity(job_id, "review_paused",
+                                    "Gemini paused: this segment will not produce a clip. Use offline mode in creator settings.")
                 return
             if not GEMINI_API_KEY or not claim_quality_window(job_id):
                 quality_paused = True
@@ -827,6 +833,9 @@ def record_job(job_id: str, stream_url: str, creator: str):
                     modify("UPDATE jobs SET error='' WHERE id=? AND error=?", (job_id, quality_warning))
                     quality_warning = ""
                 set_quality_selection(job_id, live_clips[0] - previous_count)
+            elif live_clips[0] == previous_count:
+                record_job_activity(job_id, "no_highlight",
+                                    f"Local editor produced no clip from segment {index + 1}.")
         except (ProcessingError, OSError) as exc:
             if not quality_ai:
                 raise
@@ -837,6 +846,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
 
     with control_lock:
         capture_threads[job_id] = threading.current_thread()
+    record_job_activity(job_id, "connecting",
+                        "Starting Streamlink and FFmpeg; waiting for playable video.")
     try:
         check_capture_active()
         folder.mkdir(parents=True, exist_ok=True)
@@ -861,8 +872,18 @@ def record_job(job_id: str, stream_url: str, creator: str):
                                               "on_error": log_issue},
                                       daemon=True, name=f"live-highlights-{job_id}")
             worker.start()
+            video_detected = False
             while proc_ffmpeg.poll() is None:
                 check_capture_active()
+                if not video_detected:
+                    first = folder / "part_0000.mkv"
+                    try:
+                        video_detected = first.stat().st_size > 1024
+                    except OSError:
+                        video_detected = False
+                    if video_detected:
+                        record_job_activity(job_id, "recording",
+                                            f"Receiving video. Waiting for first completed ~{LIVE_SEGMENT_SECONDS}s segment.")
                 try:
                     proc_ffmpeg.wait(timeout=1)
                 except subprocess.TimeoutExpired:
@@ -875,6 +896,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
                 stream_status = proc_stream.returncode
         # The last segment becomes safe to read only after the recorder ends.
         modify("UPDATE jobs SET status='processing' WHERE id=? AND status='recording'", (job_id,))
+        record_job_activity(job_id, "finishing",
+                            "Stream ended. Finishing the last segment and saving the source recording.")
         writer_done.set()
         while worker.is_alive():
             worker.join(timeout=1)
@@ -902,11 +925,15 @@ def record_job(job_id: str, stream_url: str, creator: str):
                     issue = "No complete highlights were selected from the reviewed footage."
             modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=? AND status='processing'",
                    (utcnow(), str(target), issue, job_id))
+            record_job_activity(job_id, "finished",
+                                f"Stream finished; {live_clips[0]} clips exported." + (" " + issue if issue else ""))
             notification(f"✅ {creator}'s livestream ended; {live_clips[0]} live Shorts available.")
         else:
             # Maintain the original audio-based fallback if no live highlight was found.
             if issue:
                 modify("UPDATE jobs SET error=? WHERE id=?", (issue, job_id))
+            record_job_activity(job_id, "fallback",
+                                "No live clips produced. Trying local clipping on the complete saved recording.")
             safe_process_job(job_id, target, creator, **current_framing())
     except Exception as exc:
         if cancelled(job_id):
@@ -916,6 +943,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
                 set_quality_status(job_id, "paused", "MomentRaid stopped before the next review finished.")
             modify("UPDATE jobs SET status='interrupted', ended=?, error=? WHERE id=?",
                    (utcnow(), "App stopped while recording or processing", job_id))
+            record_job_activity(job_id, "interrupted", "MomentRaid stopped before capture finished.")
         else:
             log_issue(str(exc))
             modify("""UPDATE jobs SET status='failed',ended=?,error=?,
@@ -924,6 +952,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
                                            THEN 'Capture stopped before the review finished.' ELSE quality_message END
                       WHERE id=?""",
                    (utcnow(), str(exc)[:1500], job_id))
+            record_job_activity(job_id, "failed",
+                                "Capture/processing failed; see job details or the recorder log.")
     finally:
         for proc in (proc_ffmpeg, proc_stream):
             if proc is not None:
