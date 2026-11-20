@@ -1157,6 +1157,8 @@
     } else if (capture?.status === 'recording') {
       status = displayStatus(capture);
       tone = capture.capture_started === false ? '' : 'live';
+    } else if (capture?.status === 'done' || capture?.status === 'cancelled') {
+      status = nextCaptureTitles[capture.status] || 'Capture finished';
     } else if (capture?.status === 'processing' || channel.status === 'live') {
       status = nextCaptureTitles[capture?.status] || 'Live detected';
       tone = ['failed', 'interrupted'].includes(capture?.status) ? 'error' : '';
