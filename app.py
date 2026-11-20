@@ -602,12 +602,14 @@ def safe_process_job(job_id: str, video: Path, creator: str,
         check_not_cancelled(job_id)
         modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
                (utcnow(), job_id))
+        record_job_activity(job_id, "finished", "Local fallback clipping finished.")
     except Exception as exc:
         if cancelled(job_id):
             finish_stopped_job(job_id)
         else:
             modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
                    (str(exc)[:1500], utcnow(), job_id))
+            record_job_activity(job_id, "failed", f"Local fallback editor failed: {exc}")
     finally:
         if cancelled(job_id):
             finish_stopped_job(job_id)
@@ -1035,6 +1037,7 @@ def record_detected_stream(channel: dict, live: dict) -> str | None:
 def perform_channel_check(channel: dict) -> None:
     channel_id = channel["id"]
     reservation = (channel_id, channel["next_check"])
+    record_activity(channel_id, None, "checking", f"Checking {channel['platform'].title()} for a live broadcast.")
     try:
         live = check_channel(channel)
         if stop_event.is_set():
@@ -1042,10 +1045,14 @@ def perform_channel_check(channel: dict) -> None:
         if live is None:
             modify("""UPDATE channels SET status='offline',error=''
                       WHERE id=? AND next_check=? AND active=1""", reservation)
+            record_activity(channel_id, None, "offline", "No live broadcast found at this check.")
             return
         job_id = record_detected_stream(channel, live)
         if job_id is None:
+            record_activity(channel_id, None, "already_handled",
+                            "Live detected, but this broadcast is already being handled.")
             return
+        record_job_activity(job_id, "detected", "Live broadcast detected; capture job created.")
         try:
             threading.Thread(
                 target=record_job,
@@ -1056,12 +1063,14 @@ def perform_channel_check(channel: dict) -> None:
             set_quality_status(job_id, "paused", "Capture could not start.")
             modify("UPDATE jobs SET status='failed',ended=?,error=? WHERE id=?",
                    (utcnow(), "Could not start the recording worker", job_id))
+            record_job_activity(job_id, "failed", "Recording worker could not start.")
             raise
         notification(f"🔴 MomentRaid detected {channel['handle']} live: {live['title']}\nRecording attempt started.")
     except Exception as exc:
         modify("""UPDATE channels SET status='error',error=?
                   WHERE id=? AND next_check=? AND active=1""",
                (str(exc)[:500], *reservation))
+        record_activity(channel_id, None, "check_error", str(exc))
     finally:
         with check_lock:
             checking_channels.discard(channel_id)
@@ -1314,6 +1323,9 @@ def toggle_channel(channel_id: str):
     rows = select("SELECT active FROM channels WHERE id=?", (channel_id,))
     if rows and not rows[0]["active"]:
         stop_live_jobs_for_channel(channel_id)
+        record_activity(channel_id, None, "paused", "Creator monitoring paused.")
+    elif rows:
+        record_activity(channel_id, None, "resumed", "Creator monitoring resumed.")
     return {"ok": True, "active": bool(rows and rows[0]["active"])}
 
 
@@ -1340,6 +1352,7 @@ def stop_job(job_id: str):
         # Stop monitoring as well: the watcher must not start a new recording.
         modify("UPDATE channels SET active=0 WHERE id=?", (job["channel_id"],))
     request_job_stop(job_id)
+    record_job_activity(job_id, "stop_requested", "Stop requested. Terminating capture.")
     modify("UPDATE jobs SET status='stopping',error='Stop requested by user' WHERE id=? AND status NOT IN ('done','failed','cancelled')",
            (job_id,))
     return {"ok": True, "job_id": job_id, "status": "stopping",
