@@ -6,13 +6,15 @@
 
 ## Try a recording
 
-In **New clips**, select a video you own and start the job. Under **Clip settings**, pick the corner containing your webcam for **Facecam above gameplay**, or choose **Full video with blurred background**. When the job finishes, use **Clip library** to preview and download the MP4. **Source videos** can remove the saved import while keeping your clips.
+In **New clips**, select a video you own. Under **Clip settings**, choose **Facecam above gameplay → Manual crop**. Drag a square around your webcam in the preview, adjust it, and tap **Use this square**. The original full frame stays below the crop. Tap **Generate clips**, then preview or download the MP4 in **Clip library**. **Source videos** can remove the saved import while keeping your clips.
 
 For a live clipping test without platform credentials, finish importing a video of at least 40 seconds and select **Watchlist → Live replay demo → Start demo**.
 
 ## Try a real stream
 
 Set your Twitch Developer Console Client ID and Client Secret in a private `.env` file copied from `.env.example`. Restart MomentRaid, open **Watchlist → Add creator**, select **Twitch**, and enter your username or channel link. Confirm recording permission and press **Start monitoring**. Keep the server running during the broadcast. [Twitch Developer Console](https://dev.twitch.tv/console/apps) · [Platform setup and optional Gemini review](README.md#monitor-a-creator)
+
+To frame a creator, open their **Clip settings** and load a **Captured frame** or choose a **Local reference image or video**. After drawing the square, tap **Use this square** and **Save settings**. Upcoming clips use the new crop. [Facecam crop controls](README.md#set-the-facecam-crop)
 
 YouTube playback in Codespaces can return `LOGIN_REQUIRED` even if the channel shows as live. Use Twitch for a first live test or import an authorized recording. [YouTube setup](README.md#monitor-a-creator)
 

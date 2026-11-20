@@ -16,7 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
-from engine import ProcessingError, energy_curve, ffprobe_duration, render_short
+from engine import (FacecamCrop, ProcessingError, energy_curve, ffprobe_duration, render_short,
+                    validate_facecam_crop)
 
 
 def _probe_dimensions(video: Path) -> tuple[int, int]:
@@ -150,11 +151,13 @@ def select_montage_segments(scores: list[float], duration: float, *, max_segment
 def make_montage(source: Path, output_dir: Path, creator: str,
                  *, layout: str = "auto", focus: float = 50,
                  headline: str = "BEST GAMING MOMENTS",
-                 on_clip=None, facecam: str = "top-left") -> list[dict]:
+                 on_clip=None, facecam: str = "top-left",
+                 facecam_crop: FacecamCrop | None = None) -> list[dict]:
     """Analyze a video and produce ONE multi-cut edited Short plus JSON timestamps.
 
     The existing clip-library callback receives one standard clip dictionary.
     """
+    facecam_crop = validate_facecam_crop(facecam_crop)
     duration = ffprobe_duration(source)
     if duration < 3:
         raise ProcessingError("Need at least 3 seconds of footage for a montage")
@@ -173,7 +176,7 @@ def make_montage(source: Path, output_dir: Path, creator: str,
             dest=tmp / f"cut_{i:02d}.mp4"
             label = headline if i == 0 else f"MOMENT {i + 1} / {len(picks)}"
             render_short(source, dest, shot["start"], shot["duration"], creator,
-                         label, layout=layout, focus=focus, facecam=facecam)
+                         label, layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop)
             segments.append(dest)
         # All clips share encoder, dimensions and audio properties because each
         # is rendered using the same function. Stream-copy concat saves CPU.

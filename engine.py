@@ -14,10 +14,26 @@ from auto_focus import auto_focus
 
 
 FACE_CAM_PRESETS = ("top-left", "top-right", "bottom-left", "bottom-right")
+FacecamCrop = tuple[float, float, float, float]
 
 
 class ProcessingError(RuntimeError):
     pass
+
+
+def validate_facecam_crop(crop: FacecamCrop | list[float] | None) -> FacecamCrop | None:
+    """Normalize an optional rectangle given as fractions of the displayed source frame."""
+    if crop is None:
+        return None
+    if (not isinstance(crop, (list, tuple)) or len(crop) != 4
+            or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   or not 0 <= value <= 1 for value in crop)):
+        raise ValueError("Facecam crop must contain four numbers between 0 and 1.")
+    x, y, width, height = map(float, crop)
+    if (x >= 1 or y >= 1 or width <= 0 or height <= 0
+            or x + width > 1 + 1e-9 or y + height > 1 + 1e-9):
+        raise ValueError("The facecam crop must have a positive size and fit within the source frame.")
+    return x, y, min(width, 1 - x), min(height, 1 - y)
 
 
 def ffprobe_duration(path: Path) -> float:
@@ -159,13 +175,15 @@ def create_overlay(destination: Path, creator: str, headline: str):
 
 def render_short(source: Path, destination: Path, start: float, length: float,
                  creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
-                 layout: str = "blur", focus: float = 50, facecam: str = "top-left") -> None:
+                 layout: str = "blur", focus: float = 50, facecam: str = "top-left",
+                 facecam_crop: FacecamCrop | None = None) -> None:
     """Render a 720x1280 Short in the requested layout."""
     if layout not in ("blur", "focus", "auto", "split"):
         raise ValueError("Unknown output layout")
     if not math.isfinite(focus) or not 0 <= focus <= 100:
         raise ValueError("Focus must be from 0 to 100")
-    if layout == "split" and facecam not in FACE_CAM_PRESETS:
+    facecam_crop = validate_facecam_crop(facecam_crop)
+    if layout == "split" and facecam_crop is None and facecam not in FACE_CAM_PRESETS:
         raise ValueError("Choose a facecam corner")
     if layout == "auto":
         focus = auto_focus(source, start, length)
@@ -181,15 +199,31 @@ def render_short(source: Path, destination: Path, start: float, length: float,
             f"crop=720:1280:x='(iw-ow)*{offset:.3f}':y='(ih-oh)/2',setsar=1[composed];"
         )
     elif layout == "split":
-        # Treat roughly the selected corner's outer third as the embedded webcam.
-        x = "iw-ow" if facecam.endswith("right") else "0"
-        y = "ih-oh" if facecam.startswith("bottom") else "0"
+        if facecam_crop is None:
+            # Treat roughly the selected corner's outer third as the embedded webcam.
+            x = "iw-ow" if facecam.endswith("right") else "0"
+            y = "ih-oh" if facecam.startswith("bottom") else "0"
+            webcam_filter = (
+                "crop=w='max(2,trunc(iw*0.30/2)*2)':"
+                f"h='max(2,trunc(ih*0.34/2)*2)':x={x}:y={y},"
+                "scale=720:480:force_original_aspect_ratio=increase,crop=720:480,setsar=1"
+            )
+        else:
+            left, top, width, height = facecam_crop
+            right, bottom = min(1.0, left + width), min(1.0, top + height)
+            x = f"floor(iw*{left:.17g})"
+            y = f"floor(ih*{top:.17g})"
+            # Round outward to source pixels and fit the whole crop below the title bar.
+            webcam_filter = (
+                f"crop=w='max(1,ceil(iw*{right:.17g})-{x})':"
+                f"h='max(1,ceil(ih*{bottom:.17g})-{y})':x='{x}':y='{y}':exact=1,"
+                "scale=w='max(2,trunc(min(720,344*dar)/2)*2)':"
+                "h='max(2,trunc(min(344,720/dar)/2)*2)',setsar=1,"
+                "pad=720:480:x=(ow-iw)/2:y=136+(344-ih)/2:color=0x101018"
+            )
         filter_graph = (
             "[0:v]split=3[corner][game_background][game_foreground];"
-            "[corner]crop=w='max(2,trunc(iw*0.30/2)*2)':"
-            f"h='max(2,trunc(ih*0.34/2)*2)':x={x}:y={y},"
-            "scale=720:480:force_original_aspect_ratio=increase,"
-            "crop=720:480,setsar=1,format=yuv420p[webcam];"
+            f"[corner]{webcam_filter},format=yuv420p[webcam];"
             "[game_background]scale=180:200:force_original_aspect_ratio=increase,"
             "crop=180:200,boxblur=10:2,eq=brightness=-0.12,"
             "scale=720:800,setsar=1,format=yuv420p[play_backdrop];"
@@ -229,7 +263,8 @@ def render_short(source: Path, destination: Path, start: float, length: float,
 def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5,
                     on_clip=None, layout: str = "blur",
                     focus: float = 50, headline: str = "LIVE HIGHLIGHT",
-                    facecam: str = "top-left") -> list[dict]:
+                    facecam: str = "top-left", facecam_crop: FacecamCrop | None = None) -> list[dict]:
+    facecam_crop = validate_facecam_crop(facecam_crop)
     duration = ffprobe_duration(source)
     curve = energy_curve(source)
     picks = choose_highlights(curve, duration, count=count)
@@ -239,7 +274,7 @@ def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5
     for n, (start, length, score) in enumerate(picks, 1):
         destination = output_dir / f"highlight_{n:02d}.mp4"
         render_short(source, destination, start, length, creator, headline,
-                     layout=layout, focus=focus, facecam=facecam)
+                     layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop)
         result = {"name": destination.name, "path": str(destination), "start": round(start, 1),
                   "length": round(length, 1), "score": round(score, 5)}
         results.append(result)

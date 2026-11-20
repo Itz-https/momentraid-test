@@ -29,10 +29,15 @@ MomentRaid uses Streamlink and FFmpeg for capture. YouTube may return `LOGIN_REQ
 ## Make and manage clips
 
 - **New clips** imports MP4, MOV, MKV, and WebM recordings up to 2 GiB. Under **Clip settings**, **Auto highlight reel** uses audio activity and visual changes, **Separate highlights** uses audio activity, and **Choose exact moment** lets you set the start and end. Review automatic picks before posting.
-- **Facecam above gameplay** crops the preset corner for the top panel and fits the full gameplay frame below. Choose **Top left**, **Top right**, **Bottom left**, or **Bottom right** to match the source. For footage without a facecam, pick the full-video layout. You can set the layout in **Clip settings** when importing or for each monitored creator.
 - **Clip library** previews and downloads 720 × 1280 H.264 MP4s. **Delete clip** permanently removes the chosen export. **Source videos → Delete source video** removes a finished job’s saved source and keeps its exported clips.
 - **Processing activity** shows jobs and lets you stop a capture or cancel an import. Stopping a capture also pauses the creator. **Pause** and **Remove** in the watchlist stop active captures and keep saved clips.
 - **Watchlist → Live replay demo → Start demo** uses a completed import of at least 40 seconds to show how clips appear during capture. It works without platform keys.
+
+## Set the facecam crop
+
+1. In the creator’s **Clip settings**, choose **Facecam above gameplay → Manual crop**. Select a **Captured frame** and choose **Load frame**. Try another frame number to sample earlier or later, or load it again after capture advances. If there’s no captured frame yet, choose a **Local reference image or video** with the stream’s framing. In **New clips**, the editor uses the selected recording’s own preview, with **Preview time** to find a clear frame.
+2. Draw a square around the facecam. Drag inside the box to move it or drag its corner to resize it, then select **Use this square**. The top panel shows the crop and the lower panel fits the full original video frame.
+3. Choose **Save settings** for a creator or **Generate clips** for an import. A creator’s saved crop applies to future clips, including upcoming completed segments of a running capture. Choose **Corner preset** to clear the custom crop and use a preset corner, or choose the full-video layout for footage without a facecam.
 
 ## Optional Gemini review
 

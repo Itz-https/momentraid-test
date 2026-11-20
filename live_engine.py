@@ -9,7 +9,7 @@ from subprocess import TimeoutExpired
 from typing import Callable
 
 import montage
-from engine import ProcessingError, ffprobe_duration
+from engine import FacecamCrop, ProcessingError, ffprobe_duration, validate_facecam_crop
 
 SEGMENT_NAME = re.compile(r"part_(\d{4,})\.mkv$")
 DEFAULT_SEGMENT_SECONDS = 120
@@ -86,15 +86,20 @@ def watch_closed_segments(folder: Path, writer_done: threading.Event,
 def render_live_segment(source: Path, index: int, offset: float,
                         output_root: Path, creator: str, *,
                         layout: str = "blur", facecam: str = "top-left",
+                        facecam_crop: FacecamCrop | None = None,
                         quality_picker: Callable | None = None,
                         on_clip: Callable[[dict], None] | None = None) -> None:
     """Render a vertical highlight from one segment and publish its stream timestamps."""
     output_dir = output_root / f"live_{index:04d}"
+    options = {"layout": layout, "facecam": facecam}
+    facecam_crop = validate_facecam_crop(facecam_crop)
+    if facecam_crop is not None:
+        options["facecam_crop"] = facecam_crop
     if quality_picker is None:
         clips = montage.make_montage(source, output_dir, creator,
-                                     headline="LIVE HIGHLIGHT", layout=layout, facecam=facecam)
+                                     headline="LIVE HIGHLIGHT", **options)
     else:
-        clips = quality_picker(source, output_dir, creator, layout=layout, facecam=facecam)
+        clips = quality_picker(source, output_dir, creator, **options)
     manifest = output_dir / "cut_list.json"
     if manifest.is_file():
         timeline = json.loads(manifest.read_text(encoding="utf-8"))

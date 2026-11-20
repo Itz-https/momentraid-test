@@ -12,7 +12,7 @@ from typing import Callable
 
 import requests
 
-from engine import ProcessingError, ffprobe_duration, render_short
+from engine import FacecamCrop, ProcessingError, ffprobe_duration, render_short, validate_facecam_crop
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 MAX_REVIEW_SECONDS = 150
@@ -215,11 +215,13 @@ def _valid_moments(moments: list, intervals: list[PreviewInterval], count: int) 
 
 def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_key: str,
                             *, count: int = 3, layout: str = "blur", focus: float = 50,
-                            facecam: str = "top-left", headline: str = "",
+                            facecam: str = "top-left", facecam_crop: FacecamCrop | None = None,
+                            headline: str = "",
                             model: str = DEFAULT_MODEL,
                             check_active: Callable[[], None] | None = None,
                             on_clip: Callable[[dict], None] | None = None) -> list[dict]:
     """Review a bounded preview, then export supported events from the original."""
+    facecam_crop = validate_facecam_crop(facecam_crop)
     if not api_key:
         raise ProcessingError("Set GEMINI_API_KEY to use Gemini video review.")
     if not re.fullmatch(r"gemini-[\w.-]{1,80}", model, flags=re.ASCII):
@@ -255,7 +257,8 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
             check_active()
         destination = output_dir / f"quality_{index:02d}.mp4"
         render_short(source, destination, moment["start"], moment["duration"], creator,
-                     headline or moment["label"], layout=layout, focus=focus, facecam=facecam)
+                     headline or moment["label"], layout=layout, focus=focus, facecam=facecam,
+                     facecam_crop=facecam_crop)
         clip = {
             "path": str(destination), "start": moment["start"], "length": moment["duration"],
             "score": moment["score"], "title": moment["label"], "reason": moment["reason"],

@@ -6,6 +6,7 @@ The server is loopback-only by default and intentionally has no public auth.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -24,10 +25,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from engine import FACE_CAM_PRESETS, ProcessingError, ffprobe_duration, make_highlights, render_short
+from engine import (FACE_CAM_PRESETS, FacecamCrop, ProcessingError, ffprobe_duration,
+                    make_highlights, render_short, validate_facecam_crop)
+from facecam_preview import PreviewError, channel_facecam_preview
 from montage import make_montage
 from live_engine import (closed_segments, watch_closed_segments, render_live_segment,
                          DEFAULT_SEGMENT_SECONDS)
@@ -188,6 +191,7 @@ def setup_db():
         settings_columns = (
             ("layout", "TEXT NOT NULL DEFAULT 'blur'"),
             ("facecam", "TEXT NOT NULL DEFAULT 'top-left'"),
+            ("facecam_crop", "TEXT NOT NULL DEFAULT ''"),
             ("quality_ai", "INTEGER NOT NULL DEFAULT 0"),
         )
         for table, definitions in (
@@ -224,6 +228,26 @@ def validate_clip_settings(layout: str, facecam: str, quality_ai: bool, *, uploa
         raise HTTPException(400, "Choose a valid facecam position")
     if quality_ai and not GEMINI_API_KEY:
         raise HTTPException(400, "Set GEMINI_API_KEY in .env and restart to use Gemini highlight selection")
+
+
+def parse_facecam_crop(raw: str) -> FacecamCrop | None:
+    if not isinstance(raw, str) or len(raw) > 256:
+        raise HTTPException(400, "Facecam crop must be a box within the video")
+    if not raw.strip():
+        return None
+    try:
+        return validate_facecam_crop(json.loads(raw))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, "Facecam crop must be a box within the video") from exc
+
+
+def encode_facecam_crop(crop: FacecamCrop | None) -> str:
+    return json.dumps(crop, separators=(",", ":")) if crop is not None else ""
+
+
+async def facecam_settings_field(request: Request) -> str | None:
+    # Form's normal string coercion treats a sent empty value as an omitted field.
+    return (await request.form()).get("facecam_crop")
 
 
 def notification(message: str):
@@ -420,7 +444,7 @@ def check_channel(channel: dict):
 
 def safe_process_job(job_id: str, video: Path, creator: str,
                      layout: str = "blur", focus: float = 50, headline: str = "LIVE HIGHLIGHT",
-                     facecam: str = DEFAULT_FACECAM):
+                     facecam: str = DEFAULT_FACECAM, facecam_crop: FacecamCrop | None = None):
     if cancelled(job_id):
         finish_stopped_job(job_id)
         return
@@ -433,7 +457,7 @@ def safe_process_job(job_id: str, video: Path, creator: str,
         check_not_cancelled(job_id)
         make_highlights(video, CLIPS / job_id, creator, count=CLIP_COUNT,
                         on_clip=on_clip, layout=layout,
-                        focus=focus, headline=headline, facecam=facecam)
+                        focus=focus, headline=headline, facecam=facecam, facecam_crop=facecam_crop)
         check_not_cancelled(job_id)
         modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
                (utcnow(), job_id))
@@ -451,7 +475,8 @@ def safe_process_job(job_id: str, video: Path, creator: str,
 def safe_process_montage_job(job_id: str, video: Path, creator: str,
                              layout: str = "auto", focus: float = 50,
                              headline: str = "BEST GAMING MOMENTS",
-                             facecam: str = DEFAULT_FACECAM, quality_ai: bool = False):
+                             facecam: str = DEFAULT_FACECAM, quality_ai: bool = False,
+                             facecam_crop: FacecamCrop | None = None):
     if cancelled(job_id):
         finish_stopped_job(job_id)
         return
@@ -465,12 +490,12 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
         if quality_ai:
             clips = make_quality_highlights(
                 video, CLIPS / job_id, creator, GEMINI_API_KEY,
-                layout=layout, focus=focus, facecam=facecam, headline=headline,
+                layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop, headline=headline,
                 model=QUALITY_MODEL, check_active=lambda: check_not_cancelled(job_id), on_clip=on_clip,
             )
         else:
             clips = make_montage(video, CLIPS / job_id, creator, layout=layout, focus=focus,
-                                 headline=headline, facecam=facecam, on_clip=on_clip)
+                                 headline=headline, facecam=facecam, facecam_crop=facecam_crop, on_clip=on_clip)
         check_not_cancelled(job_id)
         message = "" if clips else "No complete highlights were selected from the reviewed footage."
         modify("UPDATE jobs SET status='done', ended=?, error=? WHERE id=? AND status!='stopping'",
@@ -488,7 +513,8 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
 
 def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float, end: float,
                             layout: str = "blur", focus: float = 50,
-                            headline: str = "YOUR SELECTED MOMENT", facecam: str = DEFAULT_FACECAM):
+                            headline: str = "YOUR SELECTED MOMENT", facecam: str = DEFAULT_FACECAM,
+                            facecam_crop: FacecamCrop | None = None):
     if cancelled(job_id):
         finish_stopped_job(job_id)
         return
@@ -498,7 +524,7 @@ def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float
     try:
         check_not_cancelled(job_id)
         render_short(video, destination, start, end - start, creator, headline,
-                     layout=layout, focus=focus, facecam=facecam)
+                     layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop)
         check_not_cancelled(job_id)
         if save_clip_if_running(job_id, {"path": str(destination), "start": start,
                                          "length": end-start, "score": 0}):
@@ -572,10 +598,10 @@ def record_job(job_id: str, stream_url: str, creator: str):
         modify("UPDATE jobs SET status='failed', ended=?, error='FFmpeg/ffprobe not found' WHERE id=?",
                (utcnow(), job_id))
         return
-    settings = select("SELECT layout,facecam,quality_ai FROM jobs WHERE id=?", (job_id,))
+    settings = select("SELECT quality_ai FROM jobs WHERE id=?", (job_id,))
     if not settings:
         return
-    layout, facecam, quality_ai = (settings[0][key] for key in ("layout", "facecam", "quality_ai"))
+    quality_ai = bool(settings[0]["quality_ai"])
     folder = CHUNKS / job_id
     log_path = folder / "recorder.log"
     live_log = folder / "live_processing.log"
@@ -607,6 +633,16 @@ def record_job(job_id: str, stream_url: str, creator: str):
             live_clips[0] += 1
             notification(f"✂️ MomentRaid: a live highlight is ready for {creator}.")
 
+    def current_framing():
+        # A crop chosen while a stream is running applies to the next segment.
+        framing = select("""SELECT COALESCE(channels.layout,jobs.layout) AS layout,
+                                   COALESCE(channels.facecam,jobs.facecam) AS facecam,
+                                   COALESCE(channels.facecam_crop,jobs.facecam_crop) AS facecam_crop
+                            FROM jobs LEFT JOIN channels ON channels.id=jobs.channel_id
+                            WHERE jobs.id=?""", (job_id,))[0]
+        framing["facecam_crop"] = parse_facecam_crop(framing["facecam_crop"])
+        return framing
+
     def pick_quality(source, output_dir, name, **framing):
         def check_review_active():
             check_capture_active()
@@ -633,7 +669,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
                 return
         try:
             render_live_segment(source, index, offset, CLIPS / job_id, creator,
-                                layout=layout, facecam=facecam,
+                                **current_framing(),
                                 quality_picker=pick_quality if quality_ai else None,
                                 on_clip=add_live_clip)
         except (ProcessingError, OSError) as exc:
@@ -715,7 +751,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             # Maintain the original audio-based fallback if no live highlight was found.
             if issue:
                 modify("UPDATE jobs SET error=? WHERE id=?", (issue, job_id))
-            safe_process_job(job_id, target, creator)
+            safe_process_job(job_id, target, creator, **current_framing())
     except Exception as exc:
         if cancelled(job_id):
             finish_stopped_job(job_id)
@@ -792,11 +828,11 @@ def record_detected_stream(channel: dict, live: dict) -> str | None:
         ):
             return None
         job_id = uuid.uuid4().hex[:16]
-        options = db.execute("SELECT layout,facecam,quality_ai FROM channels WHERE id=?",
+        options = db.execute("SELECT layout,facecam,quality_ai,facecam_crop FROM channels WHERE id=?",
                              (channel_id,)).fetchone()
         db.execute("""INSERT INTO jobs(id,channel_id,creator,platform,stream_id,stream_url,title,status,started,
-                                       layout,facecam,quality_ai)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                       layout,facecam,quality_ai,facecam_crop)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (job_id, channel_id, channel["handle"], channel["platform"],
                     live["id"], live["url"], live["title"], "recording", utcnow(), *options))
         return job_id
@@ -881,7 +917,7 @@ def index():
 @app.get("/api/overview")
 def overview():
     jobs = select("""SELECT id,channel_id,creator,platform,stream_id,stream_url,title,status,
-                            started,ended,recording,layout,facecam,quality_ai,
+                            started,ended,recording,layout,facecam,quality_ai,facecam_crop,
                             CASE WHEN platform='upload' AND status IN ('failed','interrupted')
                                  AND (stream_id='ai' OR error LIKE '%Gemini%' OR error LIKE '%AI Story%')
                                  THEN 'Previously saved upload. Upload the source again to process it locally.'
@@ -896,6 +932,7 @@ def overview():
     recordings = [recording for recording in recordings if recording["has_recording"]]
     recordings_by_job = {recording["id"]: recording["recording_bytes"] for recording in recordings}
     for job in jobs:
+        job["facecam_crop"] = parse_facecam_crop(job["facecam_crop"])
         job["recording_bytes"] = recordings_by_job.get(job["id"], 0)
         job["has_recording"] = job["recording_bytes"] > 0
         if job["platform"] in ("twitch", "youtube") and job["status"] == "recording":
@@ -904,10 +941,13 @@ def overview():
                 job["capture_started"] = first_segment.stat().st_size > 1024
             except OSError:
                 job["capture_started"] = False
+    channels = select("""SELECT id,platform,handle,channel_id,active,rights,last_checked,
+                                status,error,last_live_id,next_check,layout,facecam,quality_ai,facecam_crop
+                         FROM channels ORDER BY rowid DESC""")
+    for channel in channels:
+        channel["facecam_crop"] = parse_facecam_crop(channel["facecam_crop"])
     return {
-        "channels": select("""SELECT id,platform,handle,channel_id,active,rights,last_checked,
-                                     status,error,last_live_id,next_check,layout,facecam,quality_ai
-                              FROM channels ORDER BY rowid DESC"""),
+        "channels": channels,
         "jobs": jobs,
         "recordings": recordings,
         "clips": select("""SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,
@@ -969,10 +1009,12 @@ def demo_live_from_saved_upload():
 @app.post("/api/channels")
 def add_channel(platform: str = Form(...), creator: str = Form(...),
                 rights: bool = Form(False), layout: str = Form("blur"),
-                facecam: str = Form(DEFAULT_FACECAM), quality_ai: bool = Form(False)):
+                facecam: str = Form(DEFAULT_FACECAM), quality_ai: bool = Form(False),
+                facecam_crop: str = Form("")):
     if not rights:
         raise HTTPException(400, "Confirm you have permission to record and reuse this creator's content")
     validate_clip_settings(layout, facecam, quality_ai)
+    crop = encode_facecam_crop(parse_facecam_crop(facecam_crop))
     try:
         handle = parse_creator(platform, creator)
     except ValueError as exc:
@@ -987,9 +1029,9 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
         except RuntimeError as exc:
             raise HTTPException(400, str(exc)) from exc
     try:
-        modify("""INSERT INTO channels(id,platform,handle,rights,layout,facecam,quality_ai)
-                  VALUES(?,?,?,1,?,?,?)""",
-               (uuid.uuid4().hex[:16], platform, handle, layout, facecam, int(quality_ai)))
+        modify("""INSERT INTO channels(id,platform,handle,rights,layout,facecam,quality_ai,facecam_crop)
+                  VALUES(?,?,?,1,?,?,?,?)""",
+               (uuid.uuid4().hex[:16], platform, handle, layout, facecam, int(quality_ai), crop))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This creator is already being monitored") from None
     return {"ok": True, "creator": handle}
@@ -997,15 +1039,27 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
 
 @app.post("/api/channels/{channel_id}/settings")
 def update_channel_settings(channel_id: str, layout: str | None = Form(None),
-                            facecam: str | None = Form(None), quality_ai: bool | None = Form(None)):
+                            facecam: str | None = Form(None), quality_ai: bool | None = Form(None),
+                            facecam_crop: str | None = Depends(facecam_settings_field)):
     validate_clip_settings(layout if layout is not None else "blur",
                            facecam if facecam is not None else DEFAULT_FACECAM, quality_ai is True)
+    crop = None if facecam_crop is None else encode_facecam_crop(parse_facecam_crop(facecam_crop))
     changed = modify("""UPDATE channels SET layout=COALESCE(?,layout),facecam=COALESCE(?,facecam),
+                         facecam_crop=COALESCE(?,facecam_crop),
                          quality_ai=COALESCE(?,quality_ai) WHERE id=?""",
-                     (layout, facecam, None if quality_ai is None else int(quality_ai), channel_id))
+                     (layout, facecam, crop, None if quality_ai is None else int(quality_ai), channel_id))
     if not changed:
         raise HTTPException(404, "Creator not found")
     return {"ok": True}
+
+
+@app.get("/api/channels/{channel_id}/facecam-preview")
+def preview_channel_facecam(channel_id: str, frame: int = 0):
+    try:
+        jpeg = channel_facecam_preview(connect, CHUNKS, channel_id, frame)
+    except PreviewError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/channels/{channel_id}/check")
@@ -1066,12 +1120,13 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
                  mode: str = Form("auto"), start: float = Form(0), end: float = Form(0),
                  layout: str = Form("blur"), focus: float = Form(50),
                  headline: str = Form(""), facecam: str = Form(DEFAULT_FACECAM),
-                 quality_ai: bool = Form(False)):
+                 quality_ai: bool = Form(False), facecam_crop: str = Form("")):
     if not rights:
         raise HTTPException(400, "Confirm this video is yours or licensed for editing")
     if mode not in ("auto", "manual", "montage"):
         raise HTTPException(400, "Select automatic or manual clipping mode")
     validate_clip_settings(layout, facecam, quality_ai, upload=True)
+    crop = parse_facecam_crop(facecam_crop)
     if quality_ai and mode == "manual":
         raise HTTPException(400, "Gemini selection is only available with automatic clipping")
     if not math.isfinite(focus) or not 0 <= focus <= 100:
@@ -1108,19 +1163,20 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
                 raise HTTPException(400, "End time exceeds the video duration")
         with connect() as db:
             db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording,stream_id,
-                                           layout,facecam,quality_ai)
-                          VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                           layout,facecam,quality_ai,facecam_crop)
+                          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued",
-                        utcnow(), str(path), mode, layout, facecam, int(quality_ai)))
+                        utcnow(), str(path), mode, layout, facecam, int(quality_ai),
+                        encode_facecam_crop(crop)))
         if mode == "manual":
             processor = safe_process_manual_job
-            args = (job_id, path, Path(name).stem[:30], start, end, layout, focus, headline, facecam)
+            args = (job_id, path, Path(name).stem[:30], start, end, layout, focus, headline, facecam, crop)
         elif mode == "montage" or quality_ai:
             processor = safe_process_montage_job
-            args = (job_id, path, Path(name).stem[:30], layout, focus, headline, facecam, quality_ai)
+            args = (job_id, path, Path(name).stem[:30], layout, focus, headline, facecam, quality_ai, crop)
         else:
             processor = safe_process_job
-            args = (job_id, path, Path(name).stem[:30], layout, focus, headline, facecam)
+            args = (job_id, path, Path(name).stem[:30], layout, focus, headline, facecam, crop)
         threading.Thread(target=processor, args=args, daemon=True).start()
         return {"ok": True, "job_id": job_id}
     except Exception:
@@ -1159,7 +1215,7 @@ def upload_complete(session: str = Form(...), total: int = Form(...),
                     mode: str = Form("auto"), start: float = Form(0), end: float = Form(0),
                     layout: str = Form("auto"), focus: float = Form(50),
                     headline: str = Form(""), facecam: str = Form(DEFAULT_FACECAM),
-                    quality_ai: bool = Form(False)):
+                    quality_ai: bool = Form(False), facecam_crop: str = Form("")):
     if not re.fullmatch(r"[0-9a-f]{32}", session) or total < 1 or total > 2048:
         raise HTTPException(400, "Invalid upload session")
     if not rights:
@@ -1186,7 +1242,7 @@ def upload_complete(session: str = Form(...), total: int = Form(...),
             assembled = UploadFile(filename=filename, file=src)
             return upload_video(file=assembled, rights=rights, mode=mode, start=start,
                                 end=end, layout=layout, focus=focus, headline=headline,
-                                facecam=facecam, quality_ai=quality_ai)
+                                facecam=facecam, quality_ai=quality_ai, facecam_crop=facecam_crop)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

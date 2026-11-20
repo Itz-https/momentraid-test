@@ -104,9 +104,12 @@ def test_short_final_segment_has_one_motion_score_per_second():
 def test_live_segment_publishes_stream_times(tmp_path, monkeypatch):
     source = generate_segment(tmp_path / "recordings", 4, seconds=4)
     emitted = []
+    crop = (.3, .2, .15, .5)
 
     def fake_montage(path, folder, creator, **kwargs):
         assert path == source
+        assert kwargs["layout"] == "split"
+        assert kwargs["facecam_crop"] == crop
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "cut_list.json").write_text(
             json.dumps({"segments": [{"start": 1.5, "duration": 2}]}), encoding="utf-8"
@@ -115,7 +118,8 @@ def test_live_segment_publishes_stream_times(tmp_path, monkeypatch):
                  "start": 1.5, "length": 2, "score": 0.7}]
 
     monkeypatch.setattr(montage, "make_montage", fake_montage)
-    render_live_segment(source, 4, 900, tmp_path / "clips", "OWNER", on_clip=emitted.append)
+    render_live_segment(source, 4, 900, tmp_path / "clips", "OWNER",
+                        layout="split", facecam_crop=crop, on_clip=emitted.append)
     assert len(emitted) == 1
     assert emitted[0]["start"] == 901.5
     data = json.loads((tmp_path / "clips" / "live_0004" / "cut_list.json").read_text())
