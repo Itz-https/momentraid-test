@@ -1166,7 +1166,7 @@ def overview():
         "jobs": jobs,
         "recordings": recordings,
         "clips": select("""SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,
-                                   clips.created,jobs.creator,jobs.platform,jobs.title AS source_title,
+                                   clips.created,jobs.creator,jobs.platform,jobs.channel_id AS channel_id,jobs.title AS source_title,
                                    clips.title,clips.reason,
                                    CASE WHEN clips.path LIKE '%ai_story_reel.mp4' THEN 2
                                         WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1
