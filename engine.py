@@ -5,9 +5,12 @@ Highlight selection uses changes in audio activity.
 from __future__ import annotations
 
 import math
+import os
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -17,6 +20,7 @@ from auto_focus import auto_focus
 FACE_CAM_PRESETS = ("top-left", "top-right", "bottom-left", "bottom-right")
 REEL_LAYOUTS = ("stack", "overlay")
 FacecamCrop = tuple[float, float, float, float]
+RENDER_TIMEOUT_SECONDS = 900
 
 
 class ProcessingError(RuntimeError):
@@ -319,6 +323,16 @@ def _legacy_filter_graph(layout: str, focus: float, facecam: str,
     )
 
 
+def _render_failure(diagnostics: BinaryIO, reason: str) -> ProcessingError:
+    size = diagnostics.seek(0, os.SEEK_END)
+    diagnostics.seek(max(0, size - 4096))
+    detail = " ".join(diagnostics.read().decode("utf-8", errors="replace").split())
+    if len(detail) > 240:
+        detail = f"{detail[:117].rstrip()} … {detail[-120:].lstrip()}"
+    detail = detail or "FFmpeg provided no diagnostic output."
+    return ProcessingError(f"Failed to render a clip. {reason} {detail}")
+
+
 def render_short(source: Path, destination: Path, start: float, length: float,
                  creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
                  layout: str = "blur", focus: float = 50, facecam: str = "top-left",
@@ -367,17 +381,37 @@ def render_short(source: Path, destination: Path, start: float, length: float,
         output = temp / "clip.mp4"
         cmd = [
             "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-            "-ss", str(start), "-t", str(length), "-i", str(source),
+            "-ss", str(start), "-t", str(length), "-threads:v", "2", "-i", str(source),
             *(arg for path in inputs for arg in ("-i", str(path))),
             "-filter_complex_threads", "2", "-filter_complex", filter_graph,
             "-map", "[out]", "-map", "0:a?",
-            "-t", str(length), "-r", "30", "-c:v", "libx264", "-preset", "veryfast",
+            "-t", str(length), "-r", "30", "-c:v", "libx264", "-threads:v", "4", "-preset", "veryfast",
             "-crf", "22" if reel else "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart", "-shortest", "-abort_on", "empty_output", str(output),
         ]
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
-        if done.returncode:
-            raise ProcessingError("Failed to render a clip: " + done.stderr[-700:])
+        with tempfile.TemporaryFile(dir=temp) as diagnostics:
+            try:
+                done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=diagnostics,
+                                      timeout=RENDER_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired as exc:
+                reason = f"FFmpeg timed out after {RENDER_TIMEOUT_SECONDS} seconds."
+                raise _render_failure(diagnostics, reason) from exc
+            except FileNotFoundError as exc:
+                raise ProcessingError("Failed to render a clip. Install FFmpeg and make sure it is on PATH.") from exc
+            except OSError as exc:
+                raise ProcessingError(f"Failed to render a clip. Could not start FFmpeg. {exc}") from exc
+            if done.returncode:
+                reason = f"FFmpeg exited with code {done.returncode}."
+                if done.returncode < 0 and os.name == "posix":
+                    number = -done.returncode
+                    try:
+                        label = f"{number} ({signal.Signals(number).name})"
+                    except ValueError:
+                        label = str(number)
+                    reason = f"FFmpeg was terminated by signal {label}."
+                raise _render_failure(diagnostics, reason)
+        if not output.is_file() or output.stat().st_size == 0:
+            raise ProcessingError("Failed to render a clip. FFmpeg produced no output file.")
         output.replace(destination)
 
 

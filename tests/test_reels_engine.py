@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -100,3 +101,47 @@ def test_reel_layout_requires_valid_facecam_and_gameplay_crops(recording, tmp_pa
         render_short(recording, destination, 0, 1, layout="overlay", facecam_crop=CAMERA,
                      gameplay_crop=(.8, 0, .3, 1))
     assert not destination.exists()
+
+
+@pytest.mark.parametrize(("status", "reason"), [
+    (255, r"exited with code 255"),
+    pytest.param(-9, r"terminated by signal 9 \(SIGKILL\)",
+                 marks=pytest.mark.skipif(os.name != "posix", reason="POSIX signal status")),
+])
+def test_render_error_without_stderr_reports_exit_reason(tmp_path, monkeypatch, status, reason):
+    def failed_render(args, **kwargs):
+        Path(args[-1]).write_bytes(b"partial clip")
+        return subprocess.CompletedProcess(args, status)
+
+    monkeypatch.setattr(subprocess, "run", failed_render)
+    destination = tmp_path / "existing.mp4"
+    destination.write_bytes(b"prior clip")
+    with pytest.raises(ProcessingError, match=reason) as error:
+        render_short(tmp_path / "source.mp4", destination, 0, 1)
+    assert "FFmpeg provided no diagnostic output" in str(error.value)
+    assert destination.read_bytes() == b"prior clip"
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_render_error_keeps_bounded_stderr_tail(tmp_path, monkeypatch):
+    def failed_render(args, *, stderr, **kwargs):
+        stderr.write(b"discard this message\n" + b"x" * 5000 + b"\nNo space left on device.\xff\n")
+        return subprocess.CompletedProcess(args, 1)
+
+    monkeypatch.setattr(subprocess, "run", failed_render)
+    with pytest.raises(ProcessingError, match="exited with code 1") as error:
+        render_short(tmp_path / "source.mp4", tmp_path / "clip.mp4", 0, 1)
+    message = str(error.value)
+    assert "No space left on device" in message
+    assert "discard this message" not in message
+    assert len(message) < 350
+
+
+def test_render_timeout_reports_limit_and_last_stderr(tmp_path, monkeypatch):
+    def timed_out(args, *, stderr, timeout, **kwargs):
+        stderr.write(b"Slow input\n")
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(subprocess, "run", timed_out)
+    with pytest.raises(ProcessingError, match=r"FFmpeg timed out after \d+ seconds\. Slow input"):
+        render_short(tmp_path / "source.mp4", tmp_path / "clip.mp4", 0, 1)

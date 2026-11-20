@@ -30,7 +30,7 @@ MomentRaid uses Streamlink and FFmpeg for capture. YouTube may return `LOGIN_REQ
 
 - **Watchlist → Live activity timeline** shows timestamped checks, capture, editing, and review steps. It refreshes every 12 seconds and displays times in your device’s time zone. Wait for a completed segment before expecting a clip. The default target is about 120 seconds from recording start, and keyframe spacing and processing can add time.
 - **Clip Library → Clips** previews and downloads 720 × 1280 H.264 MP4s. Each clip shows its saved time and its start in the source recording. Use **Cut list** for individual moments in a reel. **Delete clip** permanently removes the chosen export. **Source videos → Delete source video** removes a finished job’s saved source and keeps its exported clips.
-- Use **Activity** for capture job details and **Stop capture**. Stopping a capture also pauses the creator. **Pause** and **Remove** in Watchlist stop active captures and keep saved clips.
+- Use **Activity** for capture job details and **Stop capture**. Stopping a capture also pauses the creator. To record the same live broadcast again, resume monitoring if paused, then choose **Restart capture** on the creator card. **Pause** and **Remove** in Watchlist stop active captures and keep saved clips.
 
 Local editing can process video-only segments and use visual motion to choose clips when a recording has no audio track. This also lets the local fallback edit a saved video-only recording after capture.
 

@@ -98,6 +98,7 @@
       text-align: center;
     }
     .button:hover, .download:hover { border-color: #636776; }
+    .button[data-action="restart-capture"] { border-color: #6e4c42; color: var(--accent); }
     .download { color: var(--accent); }
     .danger { color: var(--red); }
     .primary { min-height: 41px; border-color: transparent; background: var(--accent); color: #27140f; font-weight: 800; }
@@ -459,6 +460,10 @@
     recording: 'Recording', processing: 'Finishing clips', done: 'Capture finished',
     failed: 'Capture failed', interrupted: 'Capture interrupted', stopping: 'Stopping capture',
     cancelled: 'Capture stopped', queued: 'Starting capture',
+  };
+  const captureBlockTitles = {
+    stopped: 'Capture stopped', interrupted: 'Capture interrupted', failed: 'Capture failed',
+    retry_limit: 'Retry limit reached', already_finished: 'Capture finished', capture_active: 'Capture in progress',
   };
 
   let overview = { channels: [], jobs: [], config: {} };
@@ -1179,19 +1184,22 @@
   function activityName(stage) {
     return ({
       checking:'Checking live', offline:'Offline', detected:'Live detected',
-      already_handled:'Already handled', connecting:'Connecting', recording:'Recording',
+      connecting:'Connecting', recording:'Recording',
       segment_ready:'Editing segment', reviewing:'Gemini reviewing', selected:'Highlight selected',
       no_highlight:'No highlight selected', review_paused:'Gemini paused',
       review_error:'Gemini error', clip_saved:'Clip saved', finishing:'Finishing source',
       finished:'Finished', fallback:'Fallback editor', failed:'Failed',
       warning:'Processing warning', interrupted:'Interrupted', stopped:'Stopped',
+      capture_stopped:'Capture stopped', capture_interrupted:'Capture interrupted',
+      capture_failed:'Capture failed', capture_active:'Capture in progress',
+      already_finished:'Capture finished', retry_limit:'Retry limit reached',
       paused:'Monitoring paused', resumed:'Monitoring resumed', stop_requested:'Stopping',
       check_error:'Check failed'
     })[stage] || String(stage || 'Update').replace(/_/g,' ');
   }
 
   function activityRow(entry, channelName) {
-    const isWarning = /failed|error|warning|paused|no_highlight/.test(entry.stage);
+    const isWarning = /failed|error|warning|paused|no_highlight|retry_limit|interrupted/.test(entry.stage);
     const tone = isWarning ? 'warning' : entry.stage === 'clip_saved' ? 'clip-saved' : '';
     return '<div class="row activity-entry ' + escapeHtml(tone) + '"><div><b>'
       + escapeHtml(channelName) + ' · ' + escapeHtml(activityName(entry.stage))
@@ -1200,9 +1208,21 @@
       + escapeHtml(entry.message) + '</p></div>';
   }
 
-  function creatorDetail(channel, jobs) {
-    const events = (overview.activity_events || []).filter(event => event.channel_id === channel.id).slice(0, 6);
-    const count = (overview.clips || []).filter(clip => clip.channel_id === channel.id).length;
+  function watchTimeline(events) {
+    return events.filter((event) => event.stage !== 'checking' && event.stage !== 'already_handled');
+  }
+
+  function currentCapture(channel, jobs) {
+    if (channel.capture_job_id) return jobs.find((job) => job.id === channel.capture_job_id);
+    return jobs.find((job) => job.channel_id === channel.id &&
+      (stoppable.has(job.status) || job.status === 'stopping' ||
+        (channel.status === 'live' && channel.last_live_id && job.stream_id === channel.last_live_id)));
+  }
+
+  function creatorDetail(channel, jobs, capture, timeline) {
+    const isCurrentJob = (record) => Boolean(channel.capture_job_id && record.job_id === channel.capture_job_id);
+    const events = timeline.filter((event) => event.channel_id === channel.id || isCurrentJob(event)).slice(0, 6);
+    const count = (overview.clips || []).filter((clip) => clip.channel_id === channel.id || isCurrentJob(clip)).length;
     const latest = events[0];
     const recent = events.length ? '<ul>' + events.map(event =>
       '<li><time datetime="' + escapeHtml(event.created) + '">'
@@ -1210,11 +1230,12 @@
       + escapeHtml(activityName(event.stage)) + '</b> — '
       + escapeHtml(event.message) + '</li>').join('') + '</ul>'
       : '<p class="hint">Events will appear after the next check.</p>';
-    const mostRecentJob = jobs.find(job => job.channel_id === channel.id);
+    const captureReason = captureBlockTitles[channel.capture_block_reason];
+    const mostRecentJob = capture || (!captureReason && jobs.find((job) => job.channel_id === channel.id));
     const jobStatus = mostRecentJob && mostRecentJob.status === 'recording'
       ? (mostRecentJob.capture_started === false ? 'Connecting / waiting for video'
          : 'Capturing video; check the latest processing step below')
-      : mostRecentJob ? mostRecentJob.status : 'No recording job yet';
+      : mostRecentJob ? displayStatus(mostRecentJob) : captureReason || 'No recording job yet';
     const problem = mostRecentJob && mostRecentJob.error
       ? '<p class="hint job-error">Latest job reported a problem; see its timestamped steps or Activity for details.</p>' : '';
     return '<div class="creator-diagnostics">'
@@ -1222,29 +1243,28 @@
       + escapeHtml(jobStatus) + ' · Last checked: ' + escapeHtml(eventStamp(channel.last_checked)) + '</p>'
       + '<p class="hint"><b>Latest step:</b> '
       + (latest ? escapeHtml(activityName(latest.stage)) + ' — ' + escapeHtml(latest.message)
-        + ' · ' + escapeHtml(eventStamp(latest.created)) : 'Waiting for first event') + '</p>'
+        + ' · ' + escapeHtml(eventStamp(latest.created)) : escapeHtml(captureReason || 'Waiting for first event')) + '</p>'
       + problem
       + '<details><summary>Recent steps with timestamps</summary>' + recent + '</details></div>';
   }
 
-  function creatorCard(channel, jobs) {
-    const capture = jobs.find((job) => job.channel_id === channel.id);
+  function creatorCard(channel, jobs, timeline) {
+    const capture = currentCapture(channel, jobs);
     let status = statusNames[channel.status] || channel.status;
     let tone = channel.status === 'error' ? 'error' : '';
     if (!channel.active) {
       status = 'Paused';
       tone = '';
-    } else if (capture?.status === 'failed' || capture?.status === 'interrupted') {
-      status = nextCaptureTitles[capture.status] || 'Capture failed';
-      tone = 'error';
     } else if (capture?.status === 'recording') {
       status = displayStatus(capture);
       tone = capture.capture_started === false ? '' : 'live';
-    } else if (capture?.status === 'done' || capture?.status === 'cancelled') {
-      status = nextCaptureTitles[capture.status] || 'Capture finished';
-    } else if (capture?.status === 'processing' || channel.status === 'live') {
-      status = nextCaptureTitles[capture?.status] || 'Live detected';
-      tone = ['failed', 'interrupted'].includes(capture?.status) ? 'error' : '';
+    } else if (['processing', 'stopping'].includes(capture?.status)) {
+      status = nextCaptureTitles[capture.status];
+    } else if (channel.status === 'live') {
+      const reason = channel.capture_block_reason;
+      status = captureBlockTitles[reason] || nextCaptureTitles[capture?.status] || 'Live detected';
+      tone = ['failed', 'interrupted', 'retry_limit'].includes(reason) ||
+        ['failed', 'interrupted'].includes(capture?.status) ? 'error' : '';
     }
     const platform = channel.platform === 'youtube' ? 'YouTube' : 'Twitch';
     const preference = { stack: 'Stack', overlay: 'Overlay', split: 'Classic split' }[channel.layout] || 'Full video';
@@ -1260,10 +1280,11 @@
       <div class="actions">
         ${rowButton('settings', channel.id, 'Clip settings', { label: `Clip settings for ${channel.handle}` })}
         ${rowButton('check', channel.id, 'Check now', { label: `Check live status for ${channel.handle}`, disabled: !channel.active })}
+        ${channel.active && channel.can_restart_capture ? rowButton('restart-capture', channel.id, 'Restart capture', { label: `Restart capture for ${channel.handle}` }) : ''}
         ${rowButton('toggle', channel.id, channel.active ? 'Pause' : 'Resume')}
         ${rowButton('remove', channel.id, 'Remove')}
       </div>
-      ${creatorDetail(channel, jobs)}
+      ${creatorDetail(channel, jobs, capture, timeline)}
     </div>`;
   }
 
@@ -1356,9 +1377,9 @@
       $('liveTiming').textContent = config.youtube || config.twitch
         ? 'Highlights can appear while a stream is still recording.'
         : 'Add YouTube or Twitch credentials to enable live monitoring.';
-      updateRows('channels', channels.length ? channels.map((channel) => creatorCard(channel, jobs)).join('')
+      const timeline = watchTimeline(overview.activity_events || []);
+      updateRows('channels', channels.length ? channels.map((channel) => creatorCard(channel, jobs, timeline)).join('')
         : empty('<b>No creators monitored</b>Add a creator to capture approved streams.'));
-      const timeline = overview.activity_events || [];
       $('watchActivityCount').textContent = timeline.length
         ? timeline.length + ' recent events' : 'No events yet';
       updateRows('watchTimeline', timeline.length ? timeline.slice(0, 60).map(entry => {
@@ -1507,6 +1528,7 @@
 
     let path;
     let method = 'POST';
+    let body;
     let message;
     let confirmation;
     let video;
@@ -1532,6 +1554,12 @@
       method = 'DELETE';
       confirmation = 'Remove this creator and stop their current capture?';
       message = 'Creator removed.';
+    } else if (action === 'restart-capture') {
+      if (!channel?.active || !channel.can_restart_capture) return;
+      path = `/api/channels/${encodedId}/check`;
+      body = new FormData();
+      body.set('restart', 'true');
+      message = 'Restart requested. Checking whether the broadcast is still live.';
     } else if (action === 'toggle' || action === 'check') {
       path = `/api/channels/${encodedId}/${action}`;
       if (action === 'toggle' && channel?.active) confirmation = 'Pause monitoring and stop any active capture?';
@@ -1549,7 +1577,7 @@
       video.load();
     }
     try {
-      const result = await send(path, method);
+      const result = await send(path, method, body);
       const freed = result.bytes_freed > 0 ? ` ${sizeLabel(result.bytes_freed)} freed.` : '';
       notify((result.message || message) + freed);
       refresh();

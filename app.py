@@ -235,8 +235,11 @@ def setup_db():
             if table == "jobs" and "clips_published" not in existing:
                 db.execute("""UPDATE jobs SET clips_published=(
                               SELECT COUNT(*) FROM clips WHERE clips.job_id=jobs.id)""")
-        # A restart interrupts in-progress work: show this rather than leaving a fake running state.
-        db.execute("""UPDATE jobs SET status='interrupted',error='App stopped or restarted while this job was running',
+        # Preserve a requested stop when the server exited before cleanup finished.
+        db.execute("""UPDATE jobs SET
+                      status=CASE WHEN status='stopping' THEN 'cancelled' ELSE 'interrupted' END,
+                      error=CASE WHEN status='stopping' THEN 'Stopped by user'
+                                 ELSE 'App stopped or restarted while this job was running' END,
                       quality_status=CASE WHEN quality_status IN ('waiting','reviewing') THEN 'paused' ELSE quality_status END,
                       quality_message=CASE WHEN quality_status IN ('waiting','reviewing')
                                            THEN 'MomentRaid restarted before this review finished.' ELSE quality_message END
@@ -331,7 +334,8 @@ def safe_activity_detail(message: str) -> str:
     return result[:350]
 
 
-def record_activity(channel_id: str | None, job_id: str | None, stage: str, message: str) -> None:
+def record_activity(channel_id: str | None, job_id: str | None, stage: str, message: str,
+                    *, once_per_job: bool = False) -> None:
     """Best-effort durable event logging must never stop recording."""
     if not channel_id:
         return
@@ -339,8 +343,12 @@ def record_activity(channel_id: str | None, job_id: str | None, stage: str, mess
     try:
         with connect() as db:
             db.execute("""INSERT INTO activity_events(channel_id,job_id,stage,message,created)
-                          VALUES(?,?,?,?,?)""",
-                       (channel_id, job_id or "", stage, safe_activity_detail(message), stamp))
+                          SELECT ?,?,?,?,?
+                          WHERE NOT ? OR NOT EXISTS (
+                              SELECT 1 FROM activity_events WHERE channel_id=? AND job_id=? AND stage=?
+                          )""",
+                       (channel_id, job_id or "", stage, safe_activity_detail(message), stamp,
+                        once_per_job, channel_id, job_id or "", stage))
             db.execute("""DELETE FROM activity_events WHERE id <=
                           (SELECT COALESCE(MAX(id),0) - 5000 FROM activity_events)""")
     except sqlite3.Error:
@@ -808,6 +816,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
             raise ProcessingError("App stopped while recording or processing")
 
     def log_issue(message):
+        if job_stop.is_set():
+            return
         record_job_activity(job_id, "warning", message)
         with log_lock:
             line = f"{utcnow()} {str(message)[:650]}"
@@ -895,6 +905,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
         except (ProcessingError, OSError) as exc:
             if not quality_ai:
                 raise
+            if job_stop.is_set():
+                return
             quality_warning = str(exc)[:500]
             log_issue(quality_warning)
             modify("UPDATE jobs SET error=? WHERE id=?", (quality_warning, job_id))
@@ -995,7 +1007,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             safe_process_job(job_id, target, creator, **framing)
     except Exception as exc:
         if cancelled(job_id):
-            finish_stopped_job(job_id)
+            pass  # Finish the stop after the recorder processes have exited.
         elif stop_event.is_set():
             if quality_ai:
                 set_quality_status(job_id, "paused", "MomentRaid stopped before the next review finished.")
@@ -1055,10 +1067,46 @@ def claim_channel_check(channel_id: str, *, manual: bool) -> dict | None:
                    (next_check, utcnow(), channel_id))
         db.commit()
         checking_channels.add(channel_id)
-        return {**dict(row), "next_check": next_check}
+        return {**dict(row), "next_check": next_check, "manual_check": manual}
 
 
-def record_detected_stream(channel: dict, live: dict) -> str | None:
+def capture_attempts(db: sqlite3.Connection, platform: str, stream_id: str) -> list[sqlite3.Row]:
+    return db.execute("""SELECT id,status,clips_published FROM jobs WHERE platform=? AND stream_id=?
+                         ORDER BY CASE WHEN status IN ('done','failed','interrupted','cancelled')
+                                       THEN 1 ELSE 0 END, rowid DESC LIMIT ?""",
+                      (platform, stream_id, MAX_RECORDING_ATTEMPTS)).fetchall()
+
+
+def capture_block_reason(attempts: list[sqlite3.Row], *, restart: bool = False) -> str:
+    if not attempts:
+        return ""
+    latest = attempts[0]
+    status = latest["status"]
+    if (status not in ("done", "failed", "interrupted", "cancelled")
+            or any(capture_active(job["id"]) for job in attempts)):
+        return "capture_active"
+    if status == "done":
+        return "already_finished"
+    if restart:
+        return ""
+    if status == "cancelled":
+        return "stopped"
+    if len(attempts) >= MAX_RECORDING_ATTEMPTS:
+        return "retry_limit"
+    return status if latest["clips_published"] else ""
+
+
+CAPTURE_STATUS_MESSAGES = {
+    "capture_active": ("capture_active", "A capture for this broadcast is in progress or finishing."),
+    "already_finished": ("already_finished", "Capture already finished for this broadcast."),
+    "stopped": ("capture_stopped", "Capture was stopped. Use Restart capture while the broadcast is live."),
+    "interrupted": ("capture_interrupted", "Capture was interrupted. Use Restart capture to record again."),
+    "failed": ("capture_failed", "Capture failed. Use Restart capture to record again."),
+    "retry_limit": ("retry_limit", "Automatic attempts ended. Use Restart capture to try again."),
+}
+
+
+def record_detected_stream(channel: dict, live: dict, *, restart: bool = False) -> str | None:
     channel_id = channel["id"]
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -1067,15 +1115,8 @@ def record_detected_stream(channel: dict, live: dict) -> str | None:
                              (live["id"], channel_id, channel["next_check"])).rowcount
         if not changed:
             return None
-        previous = db.execute("""SELECT status, clips_published
-                                 FROM jobs WHERE platform=? AND stream_id=?
-                                 ORDER BY jobs.rowid DESC LIMIT ?""",
-                              (channel["platform"], live["id"], MAX_RECORDING_ATTEMPTS)).fetchall()
-        if previous and (
-            len(previous) >= MAX_RECORDING_ATTEMPTS
-            or previous[0]["status"] not in ("failed", "interrupted")
-            or previous[0]["clips_published"]
-        ):
+        previous = capture_attempts(db, channel["platform"], live["id"])
+        if capture_block_reason(previous, restart=restart):
             return None
         job_id = uuid.uuid4().hex[:16]
         options = db.execute("SELECT layout,facecam,quality_ai,facecam_crop,gameplay_crop FROM channels WHERE id=?",
@@ -1090,25 +1131,35 @@ def record_detected_stream(channel: dict, live: dict) -> str | None:
         return job_id
 
 
-def perform_channel_check(channel: dict) -> None:
+def perform_channel_check(channel: dict, *, restart: bool = False) -> None:
     channel_id = channel["id"]
     reservation = (channel_id, channel["next_check"])
-    record_activity(channel_id, None, "checking", f"Checking {channel['platform'].title()} for a live broadcast.")
+    show_check = channel.get("manual_check") or not channel.get("last_checked")
+    if show_check:
+        record_activity(channel_id, None, "checking", f"Checking {channel['platform'].title()} for a live broadcast.")
     try:
         live = check_channel(channel)
         if stop_event.is_set():
             return
         if live is None:
-            modify("""UPDATE channels SET status='offline',error=''
+            changed = modify("""UPDATE channels SET status='offline',error=''
                       WHERE id=? AND next_check=? AND active=1""", reservation)
-            record_activity(channel_id, None, "offline", "No live broadcast found at this check.")
+            if changed and (show_check or channel["status"] != "offline"):
+                record_activity(channel_id, None, "offline", "No live broadcast found at this check.")
             return
-        job_id = record_detected_stream(channel, live)
+        job_id = record_detected_stream(channel, live, restart=restart)
         if job_id is None:
-            record_activity(channel_id, None, "already_handled",
-                            "Live detected, but this broadcast is already being handled.")
+            with connect() as db:
+                current = db.execute("""SELECT 1 FROM channels WHERE id=? AND next_check=? AND active=1
+                                        AND rights=1 AND last_live_id=?""", (*reservation, live["id"])).fetchone()
+                attempts = capture_attempts(db, channel["platform"], live["id"]) if current else []
+            reason = capture_block_reason(attempts, restart=restart)
+            if reason:
+                stage, message = CAPTURE_STATUS_MESSAGES[reason]
+                record_activity(channel_id, attempts[0]["id"], stage, message, once_per_job=not show_check)
             return
-        record_job_activity(job_id, "detected", "Live broadcast detected; capture job created.")
+        record_job_activity(job_id, "detected", "Restart requested; new capture job created." if restart
+                            else "Live broadcast detected; capture job created.")
         try:
             threading.Thread(
                 target=record_job,
@@ -1210,6 +1261,20 @@ def overview():
     for channel in channels:
         channel["facecam_crop"] = parse_facecam_crop(channel["facecam_crop"])
         channel["gameplay_crop"] = parse_facecam_crop(channel["gameplay_crop"], gameplay=True)
+    with connect() as db:
+        for channel in channels:
+            attempts = (capture_attempts(db, channel["platform"], channel["last_live_id"])
+                        if channel["status"] == "live" and channel["last_live_id"] else [])
+            latest = attempts[0] if attempts else None
+            reason = capture_block_reason(attempts)
+            if latest and not reason:
+                reason = latest["status"]
+            channel["capture_job_id"] = latest["id"] if latest else None
+            channel["capture_block_reason"] = reason
+            channel["can_restart_capture"] = bool(
+                channel["active"] and channel["rights"] and latest
+                and not capture_block_reason(attempts, restart=True)
+            )
     return {
         "channels": channels,
         "activity_events": select("""SELECT id,channel_id,job_id,stage,message,created
@@ -1370,16 +1435,17 @@ def preview_live_creator(platform: str, creator: str = Query(max_length=512), re
 
 
 @app.post("/api/channels/{channel_id}/check")
-def check_now(channel_id: str):
+def check_now(channel_id: str, restart: bool = Form(False)):
     channel = claim_channel_check(channel_id, manual=True)
     try:
-        threading.Thread(target=perform_channel_check, args=(channel,), daemon=True,
+        threading.Thread(target=perform_channel_check, args=(channel,), kwargs={"restart": restart}, daemon=True,
                          name=f"check-{channel_id}").start()
     except RuntimeError as exc:
         with check_lock:
             checking_channels.discard(channel_id)
         raise HTTPException(503, "Could not start a status check. Try again later.") from exc
-    return {"ok": True, "message": "Checking in the background"}
+    return {"ok": True, "message": "Checking for a live broadcast to restart capture." if restart
+            else "Checking in the background"}
 
 
 @app.post("/api/channels/{channel_id}/toggle")
