@@ -63,3 +63,14 @@ python -m pytest -q
 ```
 
 MIT licensed.
+
+## Watchlist-first control room (proposed update)
+
+MomentRaid opens to **Watchlist / Live Control Room**. The **Create Clips** screen and **Live Replay Demo** control are removed from the visible dashboard; existing uploads, clips, source recordings, and the compatibility upload/demo APIs are retained to avoid damaging earlier data or breaking integrations. The **Clip Library** and **Activity** views remain available.
+
+Each monitored creator shows its latest capture state, recent clip count, last-check timestamp, latest processing step, and expandable step history. Below the watchlist is a combined timeline, automatically refreshed every 12 seconds. Every event records its own UTC timestamp and is displayed in the browser's local time zone, including seconds. Events cover channel checks, live detection, connection, video receipt, finalized segments, Gemini review/selection/skips, clip publication, fallback processing, errors, and stop/pause.
+
+The activity history is stored in `activity_events` in the existing SQLite database (up to 5,000 recent events). No previous media or jobs are deleted. This log is **best-effort** and never allowed to block a stream; if the database is temporarily unavailable, a particular event may be missing. Old recordings cannot retroactively acquire step-by-step history. For exact stream failures, also inspect the relevant `data/recordings/<job-id>/recorder.log` and `live_processing.log`.
+
+**Why might there be zero clips?** A live stream must first produce a finalized recording segment (default about 120 seconds, and actual keyframes can delay this); if Gemini is enabled it may decline clips with no complete event, time out, exhaust review quota, or pause, and in that case the app intentionally does not switch to a local heuristic for those segments. Offline editing may fail when the source is malformed, too short, or FFmpeg encounters an error. The timeline displays steps; it does not solve provider-access restrictions or guarantee interesting highlights. YouTube Streamlink can still be blocked by `LOGIN_REQUIRED` in Codespaces.
+
