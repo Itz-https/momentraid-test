@@ -13,11 +13,15 @@ from engine import ProcessingError, ffprobe_duration
 
 
 def response(moments):
+    return model_response({"moments": moments})
+
+
+def model_response(payload):
     return SimpleNamespace(
         status_code=200,
         json=lambda: {"candidates": [{"finishReason": "STOP", "content": {"parts": [
             {"text": "model thoughts", "thought": True},
-            {"text": json.dumps({"moments": moments})},
+            {"text": json.dumps(payload)},
         ]}}]},
     )
 
@@ -26,6 +30,18 @@ def moment(start, payoff, end, score=.9):
     return {
         "start": start, "payoff": payoff, "end": end, "score": score,
         "label": "Last-second finish", "reason": "The result appears before the reaction ends.",
+    }
+
+
+def verification():
+    return {
+        "confirmed": True,
+        "setup": {"at": .1, "evidence": "The player holds position behind the barrier."},
+        "action": {"at": 2, "evidence": "The player moves out and makes the final shot."},
+        "payoff": {"at": 4.5, "evidence": "The results panel shows the win."},
+        "visible_evidence": "The win panel appears after the final shot.",
+        "speech": {"required": False},
+        "label": "Last-second finish", "hook": "The final shot wins it", "score": .88,
     }
 
 
@@ -46,7 +62,7 @@ def test_quality_preview_has_audio_and_exports_original_source(tmp_path, monkeyp
         assert timeout == (10, 120)
         video = json["contents"][0]["parts"][0]
         assert video["inlineData"]["mimeType"] == "video/mp4"
-        assert video["videoMetadata"]["fps"] == 2
+        assert video["videoMetadata"]["fps"] == (2 if not posts else 4)
         assert json["generationConfig"]["responseMimeType"] == "application/json"
         preview = tmp_path / "consented-preview.mp4"
         preview.write_bytes(base64.b64decode(video["inlineData"]["data"], validate=True))
@@ -55,20 +71,31 @@ def test_quality_preview_has_audio_and_exports_original_source(tmp_path, monkeyp
             "-of", "csv=p=0", str(preview),
         ], check=True, capture_output=True, text=True, timeout=15)
         assert set(probe.stdout.splitlines()) == {"audio", "video"}
-        assert 7.9 <= ffprobe_duration(preview) <= 8.2
+        expected_duration = 8 if not posts else 6.5
+        assert abs(ffprobe_duration(preview) - expected_duration) <= .2
         posts.append(url)
-        return response([moment(.5, 5, 7)])
+        if len(posts) == 1:
+            return response([moment(.5, 5, 7)])
+        assert len(posts) == 2
+        assert "Last-second finish" not in json["contents"][0]["parts"][1]["text"]
+        return model_response(verification())
 
     monkeypatch.setattr(editor.requests, "post", fake_post)
-    clips = editor.make_quality_highlights(source, tmp_path / "clips", "Creator", "test-key")
+    clips = editor.make_quality_highlights(
+        source, tmp_path / "clips", "Creator", "test-key", layout="stack",
+        facecam_crop=(.1, .1, .3, .3), gameplay_crop=(.4, .1, .5, .8),
+    )
     [clip] = clips
-    assert len(posts) == 1
+    assert len(posts) == 2
     assert clip["start"] == .5
     assert clip["title"] == "Last-second finish"
     assert 6.3 <= ffprobe_duration(Path(clip["path"])) <= 6.7
     data = json.loads((tmp_path / "clips" / "cut_list.json").read_text())
     assert data["reviewed_intervals"] == [{"start": 0.0, "duration": 8.0}]
     assert data["segments"][0]["payoff"] == 5
+    assert data["segments"][0]["verification"]["action"]["at"] == 2.5
+    assert data["segments"][0]["hook"] == "The final shot wins it"
+    assert data["segments"][0]["score"] == .88
 
 
 def test_quality_rejects_invalid_and_duplicate_clips_and_maps_excerpt_offsets():
@@ -99,7 +126,9 @@ def test_no_result_keeps_review_coverage_without_rendering(tmp_path, monkeypatch
     monkeypatch.setattr(editor, "ffprobe_duration", lambda path: 35)
     monkeypatch.setattr(editor, "_make_preview",
                         lambda *_: (preview, [editor.PreviewInterval(0, 0, 35)]))
-    monkeypatch.setattr(editor.requests, "post", lambda *args, **kwargs: response([]))
+    calls = []
+    monkeypatch.setattr(editor.requests, "post",
+                        lambda url, **kwargs: calls.append(url) or response([]))
 
     def reject_render(*args, **kwargs):
         pytest.fail("An empty quality review must not create a filler clip")
@@ -110,6 +139,45 @@ def test_no_result_keeps_review_coverage_without_rendering(tmp_path, monkeypatch
     data = json.loads((out / "cut_list.json").read_text())
     assert data["reviewed_intervals"] == [{"start": 0, "duration": 35}]
     assert data["segments"] == []
+    assert len(calls) == 1
+
+
+def test_unverified_top_moment_never_falls_back_to_unreviewed_scenes(tmp_path, monkeypatch):
+    preview = tmp_path / "preview.mp4"
+    preview.write_bytes(b"mock MP4")
+    monkeypatch.setattr(editor, "ffprobe_duration", lambda path: 35)
+    monkeypatch.setattr(editor, "_make_preview",
+                        lambda *_: (preview, [editor.PreviewInterval(0, 0, 35)]))
+    monkeypatch.setattr(editor, "_encode_preview",
+                        lambda _, path, *args, **kwargs: path.write_bytes(b"mock MP4"))
+    selected = iter([response([moment(1, 4, 8), moment(11, 14, 18, .88)]),
+                     model_response({"confirmed": False})])
+    monkeypatch.setattr(editor.requests, "post", lambda *args, **kwargs: next(selected))
+    monkeypatch.setattr(editor, "render_short",
+                        lambda *args, **kwargs: pytest.fail("Unverified clip rendered"))
+    out = tmp_path / "clips"
+    assert editor.make_quality_highlights(tmp_path / "source.mp4", out, "Creator", "test-key") == []
+    assert json.loads((out / "cut_list.json").read_text())["segments"] == []
+
+
+def test_verification_requires_grounded_beats_and_exact_speech_when_needed():
+    [candidate] = editor._valid_moments(
+        [{**moment(10, 14.5, 17), "requires_speech": True}],
+        [editor.PreviewInterval(0, 0, 35)], 1,
+    )
+    review = verification()
+    assert editor._confirmed_moment(candidate, review, 7) is None
+    review["speech"] = {"required": True, "start": 4.4, "end": 5.2, "quote": "We did it!"}
+    accepted = editor._confirmed_moment(candidate, review, 7)
+    assert accepted["verification"]["speech"] == {"start": 14.4, "end": 15.2, "quote": "We did it!"}
+    assert editor._confirmed_moment(candidate, {**review, "visible_evidence": ""}, 7) is None
+    assert editor._confirmed_moment(candidate, {**review, "score": .4}, 7) is None
+    assert editor._confirmed_moment(candidate, {**review, "payoff": {
+        "at": 6.9, "evidence": "The payoff is cut off.",
+    }}, 7) is None
+    assert editor._confirmed_moment(candidate, {**review, "speech": {
+        "required": True, "start": 4.4, "end": 8, "quote": "Out of bounds",
+    }}, 7) is None
 
 
 def test_quality_error_does_not_expose_provider_details(tmp_path, monkeypatch):

@@ -48,13 +48,25 @@ def test_twitch_detection_publishes_vertical_clip_before_capture_ends(tmp_path, 
         def mock_review(url, *, headers, json, **options):
             assert url.startswith("https://generativelanguage.googleapis.com/")
             assert headers["x-goog-api-key"] == "test-key"
-            assert json["contents"][0]["parts"][0]["inlineData"]["mimeType"] == "video/mp4"
-            reviewed.append(url)
-            return SimpleNamespace(status_code=200, json=lambda: {
-                "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text":
+            video = json["contents"][0]["parts"][0]
+            assert video["inlineData"]["mimeType"] == "video/mp4"
+            reviewed.append(video["videoMetadata"]["fps"])
+            if len(reviewed) == 1:
+                result = (
                     '{"moments":[{"start":0.2,"payoff":4.6,"end":5.6,"score":0.9,'
-                    '"label":"Synthetic payoff","reason":"The action resolves clearly."}]}'
-                }]}}],
+                    '"label":"Synthetic payoff","reason":"The action resolves clearly.","requires_speech":false}]}'
+                )
+            else:
+                assert len(reviewed) == 2
+                result = (
+                    '{"confirmed":true,"setup":{"at":0.2,"evidence":"The player enters the arena."},'
+                    '"action":{"at":2,"evidence":"The player makes the final move."},'
+                    '"payoff":{"at":4.4,"evidence":"The action resolves clearly."},'
+                    '"visible_evidence":"The result is shown at the top of the screen.",'
+                    '"speech":{"required":false},"label":"Synthetic payoff","hook":"The final move wins","score":0.9}'
+                )
+            return SimpleNamespace(status_code=200, json=lambda: {
+                "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": result}]}}],
             })
 
         monkeypatch.setattr(service.requests, "post", mock_review)
@@ -117,6 +129,7 @@ sys.stdout.buffer.write(data[boundary:])
             assert clips[0]["reason"] == "The action resolves clearly."
             cuts = client.get(f"/api/clips/{clips[0]['id']}/cuts").json()
             assert cuts["segments"][0]["stream_start"] == 0.2
+            assert cuts["segments"][0]["verification"]["payoff"]["at"] == 4.6
         output = tmp_path / "download.mp4"
         output.write_bytes(response.content)
         dimensions = subprocess.run([
@@ -137,7 +150,7 @@ sys.stdout.buffer.write(data[boundary:])
     assert finished and finished[0]["status"] == "done", finished
     assert Path(finished[0]["recording"]).is_file()
     if quality:
-        assert len(reviewed) == 1
+        assert reviewed == [2, 4]
         assert "review paused" in finished[0]["error"]
 
 

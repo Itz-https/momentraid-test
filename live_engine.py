@@ -9,7 +9,8 @@ from subprocess import TimeoutExpired
 from typing import Callable
 
 import montage
-from engine import FacecamCrop, ProcessingError, ffprobe_duration, validate_facecam_crop
+from engine import (FacecamCrop, ProcessingError, ffprobe_duration, validate_facecam_crop,
+                    validate_gameplay_crop)
 
 SEGMENT_NAME = re.compile(r"part_(\d{4,})\.mkv$")
 DEFAULT_SEGMENT_SECONDS = 120
@@ -87,6 +88,7 @@ def render_live_segment(source: Path, index: int, offset: float,
                         output_root: Path, creator: str, *,
                         layout: str = "blur", facecam: str = "top-left",
                         facecam_crop: FacecamCrop | None = None,
+                        gameplay_crop: FacecamCrop | None = None,
                         quality_picker: Callable | None = None,
                         on_clip: Callable[[dict], None] | None = None) -> None:
     """Render a vertical highlight from one segment and publish its stream timestamps."""
@@ -95,6 +97,9 @@ def render_live_segment(source: Path, index: int, offset: float,
     facecam_crop = validate_facecam_crop(facecam_crop)
     if facecam_crop is not None:
         options["facecam_crop"] = facecam_crop
+    gameplay_crop = validate_gameplay_crop(gameplay_crop)
+    if gameplay_crop is not None:
+        options["gameplay_crop"] = gameplay_crop
     if quality_picker is None:
         clips = montage.make_montage(source, output_dir, creator,
                                      headline="LIVE HIGHLIGHT", **options)

@@ -143,14 +143,19 @@
     .crop-workspace.snapshot .crop-output { display: none; }
     .crop-workspace.snapshot .crop-stage { cursor: default; touch-action: auto; }
     .crop-pane-label { margin: 0 0 5px; color: var(--text); font-size: 12px; font-weight: 750; }
+    .crop-area { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .crop-area .hint { margin-right: 4px; }
+    .crop-area .button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    .crop-area .button[data-crop-area="gameplay"][aria-pressed="true"] { border-color: var(--green); color: var(--green); }
     .crop-stage { position: relative; width: 100%; overflow: hidden; border-radius: 7px; background: #090a0c; touch-action: none; cursor: crosshair; }
     .crop-stage canvas, .crop-output canvas { display: block; width: 100%; height: auto; }
     .crop-output { color: var(--muted); text-align: center; font-size: 11px; }
     .crop-output canvas { margin-bottom: 4px; border: 1px solid var(--line); border-radius: 6px; }
-    .crop-box { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 160vmax #090a0c44; cursor: move; }
+    .crop-box { --crop-color: var(--accent); position: absolute; border: 2px solid var(--crop-color); box-shadow: 0 0 0 160vmax #090a0c44; cursor: move; }
+    .crop-box[data-area="gameplay"] { --crop-color: var(--green); }
     .crop-box:focus-visible { outline-offset: -4px; outline-color: white; }
     .crop-resize { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: end; width: min(32px, 44%); height: min(32px, 44%); padding: 0; border: 0; background: transparent; cursor: nwse-resize; touch-action: none; }
-    .crop-resize::after { width: min(11px, 100%); height: min(11px, 100%); border-radius: 2px 0 0; background: var(--accent); content: ""; }
+    .crop-resize::after { width: min(11px, 100%); height: min(11px, 100%); border-radius: 2px 0 0; background: var(--crop-color); content: ""; }
     .crop-resize:focus-visible { outline-offset: -2px; outline-color: white; }
     .crop-stage, .crop-stage * { user-select: none; }
     .crop-controls label > span:first-child { margin-bottom: 3px; }
@@ -222,7 +227,7 @@
     <div class="screen-heading"><div><h1 id="activityTitle" tabindex="-1">Activity</h1><p>Follow recordings, exports, and Gemini reviews.</p></div></div>
     <div class="panel" id="qualityPanel">
       <div class="panel-heading"><h2>Gemini review</h2><span id="qualityConfigured" class="state">Checking settings</span></div>
-      <p class="hint">Gemini reviews sampled video and audio for build-up, action, and payoff. It can skip a segment if it finds no complete moment.</p>
+      <p class="hint">Gemini first scans sampled video and audio for a complete moment. It then checks the strongest candidate in a more detailed excerpt for setup, action, payoff, and any relevant spoken quote. It saves a Reel only when the second review verifies the moment.</p>
       <dl class="quality-status-list">
         <div><dt>Latest job</dt><dd id="qualityLatest">Loading review history…</dd></div>
         <div id="qualityLatestDetail" hidden><dt>Detail</dt><dd id="qualityLatestMessage"></dd></div>
@@ -232,7 +237,7 @@
         <div class="advanced-content">
           <p class="hint">Model <code id="qualityModel"></code></p>
           <p class="hint" id="qualitySetup"></p>
-          <p class="hint">Turn on Gemini in Create for one upload or in a creator’s Clip settings. The connection test checks your key and model without sending footage.</p>
+          <p class="hint">Turn on Gemini in a creator’s Clip settings. The connection test checks your key and model without sending footage.</p>
           <div class="actions">
             <button class="button" id="qualityTest" type="button" disabled>Test connection</button>
             <span id="qualityTestResult" class="hint" role="status"></span>
@@ -319,7 +324,7 @@
                 <label><span>Platform</span><select name="platform"><option value="twitch">Twitch</option><option value="youtube">YouTube</option></select></label>
                 <label><span>Handle or URL</span><input name="creator" placeholder="@creator" required></label>
               </div>
-              <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="split">Facecam above gameplay</option></select></label>
+              <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="stack">Stack · large facecam</option><option value="overlay">Overlay · small facecam</option></select></label>
               <div data-facecam-field hidden>
                 <div id="addCreatorCropEditor"></div>
                 <div class="actions" style="margin-top:8px" id="addCreatorSetFacecamActions" hidden>
@@ -355,7 +360,7 @@
   </div>
   <form id="channelSettingsForm" class="inline-form">
     <p class="hint" id="channelSettingsCreator"></p>
-    <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="split">Facecam above gameplay</option></select></label>
+    <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="stack">Stack · large facecam</option><option value="overlay">Overlay · small facecam</option><option value="split" hidden disabled>Classic facecam split</option></select></label>
     <div data-facecam-field hidden>
       <div id="creatorCropEditor"></div>
     </div>
@@ -393,7 +398,13 @@
 <template id="facecamCropTemplate">
   <div class="crop-editor">
     <input type="hidden" name="facecam_crop" data-crop-value>
+    <input type="hidden" name="gameplay_crop" data-crop-gameplay-value disabled>
     <div class="crop-controls">
+      <div class="crop-area" data-crop-areas role="group" aria-label="Crop area" hidden>
+        <span class="hint">Edit crop</span>
+        <button class="button" type="button" data-crop-area="facecam" aria-pressed="true">Facecam</button>
+        <button class="button" type="button" data-crop-area="gameplay" aria-pressed="false">Gameplay</button>
+      </div>
       <div class="crop-workspace" data-crop-workspace hidden>
         <div>
           <p class="crop-pane-label" data-crop-label>Draw on this image</p>
@@ -404,7 +415,7 @@
             </div>
           </div>
         </div>
-        <div class="crop-output"><p class="crop-pane-label">Vertical clip preview</p><canvas width="144" height="256" role="img" aria-label="Facecam above full gameplay" data-crop-output></canvas></div>
+        <div class="crop-output"><p class="crop-pane-label">Vertical clip preview</p><canvas width="144" height="256" role="img" aria-label="Vertical composition showing facecam and gameplay" data-crop-output></canvas></div>
       </div>
       <p class="hint" data-crop-help tabindex="-1"></p>
       <label data-crop-seek-field hidden><span>Preview time · <output data-crop-time>0:00</output></span>
@@ -512,11 +523,18 @@
     return `${minutes}:${String(rounded % 60).padStart(2, '0')}`;
   }
 
+  const reelLayout = (layout) => layout === 'stack' || layout === 'overlay';
+  const facecamLayout = (layout) => layout === 'split' || reelLayout(layout);
+  const validCrop = (value) => Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) ? [...value] : null;
+
   class FacecamCropEditor {
     constructor(root, emptyMessage) {
       root.append($('facecamCropTemplate').content.cloneNode(true));
       const select = (name) => root.querySelector(`[data-crop-${name}]`);
       this.value = select('value');
+      this.gameplayValue = select('gameplay-value');
+      this.areas = select('areas');
+      this.areaButtons = this.areas.querySelectorAll('[data-crop-area]');
       this.sourceOptions = select('source-options');
       this.help = select('help');
       this.stage = select('stage');
@@ -534,9 +552,18 @@
       this.clear = select('clear');
       this.emptyMessage = emptyMessage;
       this.media = null;
-      this.crop = null;
+      this.crops = { facecam: null, gameplay: null };
+      this.area = 'facecam';
+      this.layout = 'split';
       this.drag = null;
       this.drawing = true;
+      for (const button of this.areaButtons) {
+        button.addEventListener('click', () => {
+          this.area = button.dataset.cropArea;
+          this.drag = null;
+          this.render();
+        });
+      }
       this.seek.addEventListener('input', () => {
         if (this.media instanceof HTMLVideoElement) this.media.currentTime = Number(this.seek.value);
       });
@@ -557,13 +584,27 @@
       this.render();
     }
 
+    get crop() { return this.crops.facecam; }
+
+    get activeCrop() { return this.crops[this.area]; }
+
     setCrop(value) {
-      this.crop = Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) ? [...value] : null;
+      this.crops[this.area] = validCrop(value);
       this.render();
     }
 
-    setDrawing(enabled) {
-      this.drawing = enabled;
+    setCrops(facecam = null, gameplay = null) {
+      this.crops = { facecam: validCrop(facecam), gameplay: validCrop(gameplay) };
+      this.area = 'facecam';
+      this.drag = null;
+      this.render();
+    }
+
+    setLayout(layout) {
+      this.layout = layout;
+      this.drawing = facecamLayout(layout);
+      if (!reelLayout(layout)) this.area = 'facecam';
+      this.drag = null;
       this.render();
     }
 
@@ -606,8 +647,9 @@
     startDrag(event) {
       if (!this.drawing || !this.media || !event.isPrimary || event.button !== 0) return;
       const [x, y] = this.sourcePoint(event);
-      const draw = !this.crop || !this.box.contains(event.target);
-      this.drag = { id: event.pointerId, x, y, crop: this.crop, draw, resize: this.resize.contains(event.target) };
+      const crop = this.activeCrop;
+      const draw = !crop || !this.box.contains(event.target);
+      this.drag = { id: event.pointerId, x, y, crop, draw, resize: this.resize.contains(event.target) };
       this.stage.setPointerCapture(event.pointerId);
       event.preventDefault();
     }
@@ -622,7 +664,7 @@
         const width = Math.abs(dx);
         const height = Math.abs(dy);
         if (width < 0.005 || height < 0.005) {
-          if (this.crop !== crop) this.setCrop(crop);
+          if (this.activeCrop !== crop) this.setCrop(crop);
           return;
         }
         this.setCrop([Math.min(x, endX), Math.min(y, endY), width, height]);
@@ -642,10 +684,10 @@
     adjustWithKeyboard(event) {
       const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       const offset = offsets[event.key];
-      if (!offset || !this.media || !this.crop) return;
+      if (!offset || !this.media || !this.activeCrop) return;
       event.preventDefault();
       const step = event.shiftKey ? 0.05 : 0.01;
-      this.moveCrop(this.crop, offset[0] * step, offset[1] * step, event.target === this.resize);
+      this.moveCrop(this.activeCrop, offset[0] * step, offset[1] * step, event.target === this.resize);
     }
 
     updateFrame() {
@@ -665,41 +707,82 @@
       const context = output.getContext('2d');
       context.fillStyle = '#101018';
       context.fillRect(0, 0, output.width, output.height);
+      const sourceRegion = ([x, y, width, height]) => [x * frame.width, y * frame.height, width * frame.width, height * frame.height];
+      const camera = this.crop ? sourceRegion(this.crop) : null;
+      const gameplay = sourceRegion(this.crops.gameplay || [0, 0, 1, 1]);
       const drawFit = ([sx, sy, sw, sh], top, panelHeight) => {
         const scale = Math.min(output.width / sw, panelHeight / sh);
         const dw = sw * scale;
         const dh = sh * scale;
         context.drawImage(frame, sx, sy, sw, sh, (output.width - dw) / 2, top + (panelHeight - dh) / 2, dw, dh);
       };
-      if (this.crop) {
-        const [x, y, width, height] = this.crop;
-        drawFit([x * frame.width, y * frame.height, width * frame.width, height * frame.height], 27, 69);
+      const drawCover = ([sx, sy, sw, sh], dx, dy, dw, dh) => {
+        const scale = Math.max(dw / sw, dh / sh);
+        const width = dw / scale;
+        const height = dh / scale;
+        context.drawImage(frame, sx + (sw - width) / 2, sy + (sh - height) / 2, width, height, dx, dy, dw, dh);
+      };
+      const unit = output.width / 720;
+      if (this.layout === 'stack') {
+        const divider = 540 * unit;
+        if (camera) drawCover(camera, 0, 0, output.width, divider);
+        drawCover(gameplay, 0, divider, output.width, output.height - divider);
+      } else if (this.layout === 'overlay') {
+        context.save();
+        context.filter = 'blur(4px) brightness(.60)';
+        drawCover(gameplay, 0, 0, output.width, output.height);
+        context.restore();
+        drawFit(gameplay, 462 * unit, 588 * unit);
+        if (camera) {
+          const rectangle = [398 * unit, 96 * unit, 284 * unit, 200 * unit];
+          context.save();
+          context.beginPath();
+          if (context.roundRect) context.roundRect(...rectangle, 26 * unit);
+          else context.rect(...rectangle);
+          context.clip();
+          drawCover(camera, ...rectangle);
+          context.restore();
+        }
+      } else {
+        if (camera) drawFit(camera, 27, 69);
+        drawFit(sourceRegion([0, 0, 1, 1]), 96, 112);
       }
-      drawFit([0, 0, frame.width, frame.height], 96, 112);
     }
 
     render() {
+      const gameplay = this.area === 'gameplay';
+      const crop = this.activeCrop;
+      const area = gameplay ? 'gameplay' : 'facecam';
       this.value.value = this.crop ? JSON.stringify(this.crop) : '';
+      this.gameplayValue.disabled = !reelLayout(this.layout);
+      this.gameplayValue.value = this.crops.gameplay ? JSON.stringify(this.crops.gameplay) : '';
+      this.areas.hidden = !reelLayout(this.layout) || (!this.media && !this.crops.gameplay);
+      for (const button of this.areaButtons) button.setAttribute('aria-pressed', String(button.dataset.cropArea === this.area));
       this.workspace.hidden = !this.media;
       this.workspace.classList.toggle('snapshot', !this.drawing);
       this.label.textContent = this.drawing ? 'Draw on this image' : 'Live preview';
       this.help.hidden = !this.drawing;
       this.seekField.hidden = !this.drawing || !(this.media instanceof HTMLVideoElement) || !Number.isFinite(this.media.duration);
-      this.actions.hidden = !this.drawing || (!this.media && !this.crop);
-      this.box.hidden = !this.drawing || !this.crop;
-      this.begin.hidden = !this.media || Boolean(this.crop);
-      this.clear.hidden = !this.crop;
+      this.actions.hidden = !this.drawing || (!this.media && !crop);
+      this.box.hidden = !this.drawing || !crop;
+      this.box.dataset.area = area;
+      this.box.setAttribute('aria-label', `${area} crop. Use arrow keys to move.`);
+      this.resize.setAttribute('aria-label', `Resize ${area} crop with arrow keys`);
+      this.begin.hidden = !this.media || Boolean(crop);
+      this.clear.hidden = !crop;
+      this.clear.textContent = gameplay ? 'Use full gameplay' : 'Clear selection';
       if (!this.media) {
-        this.help.textContent = this.crop
+        this.help.textContent = crop
           ? 'Load a frame to adjust the saved crop.'
           : this.sourceMessage || this.emptyMessage;
         return;
       }
-      this.help.textContent = this.crop
+      this.help.textContent = crop
         ? 'Drag inside to move the crop. Use the corner handle to resize it.'
-        : 'Drag a rectangle around the facecam in the source image.';
-      if (this.crop) {
-        const [x, y, width, height] = this.crop;
+        : gameplay ? 'Draw around the gameplay to frame it. Full gameplay is used by default.'
+          : 'Drag a rectangle around the facecam in the source image.';
+      if (crop) {
+        const [x, y, width, height] = crop;
         Object.assign(this.box.style, {
           left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%`,
         });
@@ -845,12 +928,13 @@
   }
 
   function updateAddPreviewVisibility() {
-    const drawing = addCreator.elements.layout.value === 'split';
+    const layout = addCreator.elements.layout.value;
+    const drawing = facecamLayout(layout);
     addCreator.querySelector('[data-facecam-field]').hidden = !drawing && !addPreviewTarget;
     $('addCreatorLiveRefresh').hidden = !addPreviewTarget;
     $('addCreatorReferenceField').hidden = !drawing;
     $('addCreatorSetFacecamActions').hidden = drawing || !addPreviewTarget;
-    addCreatorCrop.setDrawing(drawing);
+    addCreatorCrop.setLayout(layout);
   }
 
   function loadAddCreatorLive(refresh = false) {
@@ -870,7 +954,7 @@
     clearTimeout(addPreviewTimer);
     addPreviewTarget = target;
     addCreatorPreview.clear();
-    addCreatorCrop.setCrop(null);
+    addCreatorCrop.setCrops();
     $('addCreatorReference').value = '';
     if (target?.platform === 'twitch') {
       $('addCreatorPreviewStatus').textContent = 'Checking for a live preview…';
@@ -893,7 +977,7 @@
   });
   $('addCreatorLiveRefresh').addEventListener('click', () => loadAddCreatorLive(true));
   $('addCreatorSetFacecam').addEventListener('click', () => {
-    addCreator.elements.layout.value = 'split';
+    addCreator.elements.layout.value = 'stack';
     updateAddPreviewVisibility();
     addCreatorCrop.help.focus();
   });
@@ -934,7 +1018,7 @@
     const file = event.target.files[0];
     clearTimeout(addPreviewTimer);
     addCreatorPreview.clear();
-    addCreatorCrop.setCrop(null);
+    addCreatorCrop.setCrops();
     if (file) addCreatorPreview.show(() => file, 'Local reference loaded.');
   });
 
@@ -1163,7 +1247,7 @@
       tone = ['failed', 'interrupted'].includes(capture?.status) ? 'error' : '';
     }
     const platform = channel.platform === 'youtube' ? 'YouTube' : 'Twitch';
-    const preference = channel.layout === 'split' ? 'Facecam layout' : 'Full video';
+    const preference = { stack: 'Stack', overlay: 'Overlay', split: 'Classic split' }[channel.layout] || 'Full video';
     const gemini = channel.quality_ai ? overview.config.quality_ai ? ' · Gemini selected' : ' · Gemini key required' : '';
     const review = reviewLabels[capture?.quality_status];
     return `<div class="row creator-card">
@@ -1308,9 +1392,11 @@
       updateAddPreviewVisibility();
       return;
     }
-    const split = form.elements.layout.value === 'split';
-    form.querySelector('[data-facecam-field]').hidden = !split;
-    if (split && settingsDialog.open && !creatorCrop.media && !$('creatorLoadFrame').disabled) loadCreatorFrame();
+    const layout = form.elements.layout.value;
+    const drawing = facecamLayout(layout);
+    form.querySelector('[data-facecam-field]').hidden = !drawing;
+    creatorCrop.setLayout(layout);
+    if (drawing && settingsDialog.open && !creatorCrop.media && !$('creatorLoadFrame').disabled) loadCreatorFrame();
   }
 
   const missingFacecam = 'Draw a facecam crop or choose Full video.';
@@ -1325,8 +1411,11 @@
     settingsForm.dataset.channelId = channel.id;
     settingsForm.dataset.platform = channel.platform;
     settingsForm.dataset.handle = channel.handle;
-    settingsForm.elements.layout.value = channel.layout === 'split' ? 'split' : 'blur';
-    creatorCrop.setCrop(channel.facecam_crop);
+    const layout = settingsForm.elements.layout;
+    const classic = layout.querySelector('[value="split"]');
+    classic.hidden = classic.disabled = channel.layout !== 'split';
+    layout.value = facecamLayout(channel.layout) ? channel.layout : 'blur';
+    creatorCrop.setCrops(channel.facecam_crop, channel.gameplay_crop);
     const legacySplit = channel.layout === 'split' && !creatorCrop.crop;
     settingsForm.dataset.legacySplit = String(legacySplit);
     if (legacySplit) creatorCrop.clearSource('Saved framing is still active. Load a frame to draw a new crop.');
@@ -1339,7 +1428,7 @@
     updateCreatorLayout(settingsForm);
     syncQualityOptions();
     settingsDialog.showModal();
-    if (settingsForm.elements.layout.value === 'split') loadCreatorFrame();
+    if (facecamLayout(layout.value)) loadCreatorFrame();
   }
 
   $('closeSettings').addEventListener('click', () => settingsDialog.close());
@@ -1349,7 +1438,9 @@
     const button = event.submitter;
     const channelId = settingsForm.dataset.channelId;
     $('settingsError').hidden = true;
-    if (settingsForm.elements.layout.value === 'split' && !creatorCrop.crop && settingsForm.dataset.legacySplit !== 'true') {
+    const layout = settingsForm.elements.layout.value;
+    const legacySplit = layout === 'split' && settingsForm.dataset.legacySplit === 'true';
+    if (facecamLayout(layout) && !creatorCrop.crop && !legacySplit) {
       $('settingsError').textContent = missingFacecam;
       $('settingsError').hidden = false;
       (creatorCrop.media ? creatorCrop.help : $('creatorReference')).focus();
@@ -1375,7 +1466,7 @@
 
   addCreator.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (addCreator.elements.layout.value === 'split' && !addCreatorCrop.crop) {
+    if (facecamLayout(addCreator.elements.layout.value) && !addCreatorCrop.crop) {
       notify(missingFacecam);
       (addCreatorCrop.media ? addCreatorCrop.help : $('addCreatorReference')).focus();
       return;
@@ -1391,7 +1482,7 @@
       addPreviewTarget = null;
       addCreator.reset();
       addCreatorPreview.clear();
-      addCreatorCrop.setCrop(null);
+      addCreatorCrop.setCrops();
       updateCreatorLayout(addCreator);
       $('addCreatorPanel').open = false;
       refresh();
@@ -1506,6 +1597,7 @@
 
   function updateLayout() {
     const layout = editLayout.value;
+    uploadCrop.setLayout(layout);
     $('uploadFacecamField').hidden = layout !== 'split';
     $('focusControls').hidden = layout !== 'focus';
     document.querySelector('.layout-icon').classList.toggle('split-preview', layout === 'split');
