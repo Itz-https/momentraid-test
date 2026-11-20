@@ -1118,8 +1118,7 @@
 
   function creatorDetail(channel, jobs) {
     const events = (overview.activity_events || []).filter(event => event.channel_id === channel.id).slice(0, 6);
-    const count = (overview.clips || []).filter(clip =>
-      jobs.some(job => job.id === clip.job_id && job.channel_id === channel.id)).length;
+    const count = (overview.clips || []).filter(clip => clip.channel_id === channel.id).length;
     const latest = events[0];
     const recent = events.length ? '<ul>' + events.map(event =>
       '<li><time datetime="' + escapeHtml(event.created) + '">'
@@ -1133,7 +1132,7 @@
          : 'Capturing video; check the latest processing step below')
       : mostRecentJob ? mostRecentJob.status : 'No recording job yet';
     const problem = mostRecentJob && mostRecentJob.error
-      ? '<p class="hint job-error">' + escapeHtml(mostRecentJob.error.slice(0, 220)) + '</p>' : '';
+      ? '<p class="hint job-error">Latest job reported a problem; see its timestamped steps or Activity for details.</p>' : '';
     return '<div class="creator-diagnostics">'
       + '<p class="hint"><b>' + count + ' saved clips</b> · Job: '
       + escapeHtml(jobStatus) + ' · Last checked: ' + escapeHtml(eventStamp(channel.last_checked)) + '</p>'
