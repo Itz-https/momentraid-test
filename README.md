@@ -35,9 +35,11 @@ MomentRaid uses Streamlink and FFmpeg for capture. YouTube may return `LOGIN_REQ
 
 ## Set the facecam crop
 
-1. Under **Clip settings**, choose **Facecam above gameplay**. For a creator, use **Captured frame** and **Load frame** to sample different points or refresh as capture advances. You can also select a **Local reference image or video** with matching stream framing. In **Create**, use **Preview time** to find a clear frame in the original recording.
+1. In **Watchlist → Add creator**, select **Twitch**, enter the handle or link, and wait for a public snapshot if the creator is live. Choose **Set facecam** to open the larger drawing area and **Vertical clip preview**. Use **Refresh live preview** for a newer image. For YouTube, select **Refresh live preview** to load the public thumbnail, which may show the stream’s cover. If the creator is offline or the image is unsuitable, select **Facecam above gameplay** and choose a **Local reference image or video**, such as a screenshot with the same stream framing.
 2. Drag to draw a rectangle around the facecam, or use **Start with rectangle**. Drag inside the rectangle to move it, or drag its lower-right handle to adjust the width and height. **Clear selection** lets you start over. The top panel shows the crop and the lower panel fits the full original video frame.
-3. Select **Save settings** for a creator or **Generate clips** for an import. A creator’s saved framing applies to future clips, including upcoming segments of a running capture. For footage without a facecam, choose the full-video layout.
+3. Select **Start monitoring** to add the creator with that crop. For an existing creator, open **Clip settings** and choose **Facecam above gameplay**. Use **Captured frame** and **Load frame** to draw on a saved capture, or **Refresh live preview** to use a public snapshot. Then select **Save settings**. The crop applies to future clips, including upcoming segments of a running capture.
+
+For imports, choose **Facecam above gameplay** in **Create → Clip settings**. Use **Preview time** to sample the original recording, draw the crop, and select **Generate clips**. For footage without a facecam, choose the full-video layout.
 
 ## Optional Gemini review
 

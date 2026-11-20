@@ -127,6 +127,10 @@
     .manual-box output, #focusLabel { color: var(--accent); }
     .crop-editor, .crop-controls { display: grid; gap: 9px; }
     .crop-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(58px, 22%); gap: 9px; align-items: start; }
+    .crop-workspace.snapshot { grid-template-columns: minmax(0, 1fr); }
+    .crop-workspace.snapshot .crop-output { display: none; }
+    .crop-workspace.snapshot .crop-stage { cursor: default; touch-action: auto; }
+    .crop-pane-label { margin: 0 0 5px; color: var(--text); font-size: 12px; font-weight: 750; }
     .crop-stage { position: relative; width: 100%; overflow: hidden; border-radius: 7px; background: #090a0c; touch-action: none; cursor: crosshair; }
     .crop-stage canvas, .crop-output canvas { display: block; width: 100%; height: auto; }
     .crop-output { color: var(--muted); text-align: center; font-size: 11px; }
@@ -300,11 +304,16 @@
             <summary>Add creator</summary>
             <form id="addCreator" class="advanced-content">
               <div class="fields">
-                <label><span>Platform</span><select name="platform"><option value="youtube">YouTube</option><option value="twitch">Twitch</option></select></label>
+                <label><span>Platform</span><select name="platform"><option value="twitch">Twitch</option><option value="youtube">YouTube</option></select></label>
                 <label><span>Handle or URL</span><input name="creator" placeholder="@creator" required></label>
               </div>
               <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="split">Facecam above gameplay</option></select></label>
-              <div data-facecam-field hidden><div id="addCreatorCropEditor"></div></div>
+              <div data-facecam-field hidden>
+                <div id="addCreatorCropEditor"></div>
+                <div class="actions" style="margin-top:8px" id="addCreatorSetFacecamActions" hidden>
+                  <button class="button" id="addCreatorSetFacecam" type="button">Set facecam</button>
+                </div>
+              </div>
               <div data-quality-field>
                 <label class="checkline"><input type="checkbox" name="quality_ai" value="true" disabled><span><b>Use Gemini to help rank highlights</b></span></label>
                 <p class="hint quality-note">Sends sampled footage from this creator’s recordings to Google Gemini. Enable only with their authorization.</p>
@@ -347,8 +356,11 @@
   </form>
 </dialog>
 <div id="addCreatorPreviewOptions" class="crop-controls" hidden>
-  <label><span>Local reference image or video</span><input type="file" id="addCreatorReference" accept="image/*,video/*,.mkv"></label>
+  <div class="actions">
+    <button class="button" id="addCreatorLiveRefresh" type="button" hidden>Refresh live preview</button>
+  </div>
   <p class="hint" id="addCreatorPreviewStatus" role="status"></p>
+  <label id="addCreatorReferenceField"><span>Local reference image or video</span><input type="file" id="addCreatorReference" accept="image/*,video/*,.mkv"></label>
 </div>
 <div id="creatorPreviewOptions" class="crop-controls" hidden>
   <div class="preview-controls">
@@ -360,6 +372,7 @@
     </label>
     <button class="button" id="creatorLoadFrame" type="button">Load frame</button>
   </div>
+  <div class="actions"><button class="button" id="creatorLiveRefresh" type="button">Refresh live preview</button></div>
   <label><span>Local reference image or video</span><input type="file" id="creatorReference" accept="image/*,video/*,.mkv"></label>
   <p class="hint" id="creatorPreviewStatus" role="status"></p>
 </div>
@@ -367,17 +380,19 @@
   <div class="crop-editor">
     <input type="hidden" name="facecam_crop" data-crop-value>
     <div class="crop-controls">
-      <div data-crop-source-options></div>
-      <p class="hint" data-crop-help></p>
       <div class="crop-workspace" data-crop-workspace hidden>
-        <div class="crop-stage" data-crop-stage>
-          <canvas role="img" aria-label="Source video frame" data-crop-source></canvas>
-          <div class="crop-box" data-crop-box role="group" tabindex="0" aria-label="Facecam crop. Use arrow keys to move." hidden>
-            <button class="crop-resize" data-crop-resize type="button" aria-label="Resize facecam crop with arrow keys"></button>
+        <div>
+          <p class="crop-pane-label" data-crop-label>Draw on this image</p>
+          <div class="crop-stage" data-crop-stage>
+            <canvas role="img" aria-label="Source video frame" data-crop-source></canvas>
+            <div class="crop-box" data-crop-box role="group" tabindex="0" aria-label="Facecam crop. Use arrow keys to move." hidden>
+              <button class="crop-resize" data-crop-resize type="button" aria-label="Resize facecam crop with arrow keys"></button>
+            </div>
           </div>
         </div>
-        <div class="crop-output"><canvas width="144" height="256" role="img" aria-label="Facecam above full gameplay" data-crop-output></canvas>Clip preview</div>
+        <div class="crop-output"><p class="crop-pane-label">Vertical clip preview</p><canvas width="144" height="256" role="img" aria-label="Facecam above full gameplay" data-crop-output></canvas></div>
       </div>
+      <p class="hint" data-crop-help tabindex="-1"></p>
       <label data-crop-seek-field hidden><span>Preview time · <output data-crop-time>0:00</output></span>
         <input type="range" data-crop-seek min="0" max="0" value="0" step="0.1">
       </label>
@@ -385,6 +400,7 @@
         <button class="button" data-crop-begin type="button">Start with rectangle</button>
         <button class="button" data-crop-clear type="button" hidden>Clear selection</button>
       </div>
+      <div data-crop-source-options></div>
     </div>
   </div>
 </template>
@@ -491,6 +507,7 @@
       this.help = select('help');
       this.stage = select('stage');
       this.workspace = select('workspace');
+      this.label = select('label');
       this.sourceCanvas = select('source');
       this.outputCanvas = select('output');
       this.box = select('box');
@@ -505,6 +522,7 @@
       this.media = null;
       this.crop = null;
       this.drag = null;
+      this.drawing = true;
       this.seek.addEventListener('input', () => {
         if (this.media instanceof HTMLVideoElement) this.media.currentTime = Number(this.seek.value);
       });
@@ -527,6 +545,11 @@
 
     setCrop(value) {
       this.crop = Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) ? [...value] : null;
+      this.render();
+    }
+
+    setDrawing(enabled) {
+      this.drawing = enabled;
       this.render();
     }
 
@@ -567,7 +590,7 @@
     }
 
     startDrag(event) {
-      if (!this.media || !event.isPrimary || event.button !== 0) return;
+      if (!this.drawing || !this.media || !event.isPrimary || event.button !== 0) return;
       const [x, y] = this.sourcePoint(event);
       const draw = !this.crop || !this.box.contains(event.target);
       this.drag = { id: event.pointerId, x, y, crop: this.crop, draw, resize: this.resize.contains(event.target) };
@@ -644,9 +667,12 @@
     render() {
       this.value.value = this.crop ? JSON.stringify(this.crop) : '';
       this.workspace.hidden = !this.media;
-      this.seekField.hidden = !(this.media instanceof HTMLVideoElement) || !Number.isFinite(this.media.duration);
-      this.actions.hidden = !this.media && !this.crop;
-      this.box.hidden = !this.crop;
+      this.workspace.classList.toggle('snapshot', !this.drawing);
+      this.label.textContent = this.drawing ? 'Draw on this image' : 'Live preview';
+      this.help.hidden = !this.drawing;
+      this.seekField.hidden = !this.drawing || !(this.media instanceof HTMLVideoElement) || !Number.isFinite(this.media.duration);
+      this.actions.hidden = !this.drawing || (!this.media && !this.crop);
+      this.box.hidden = !this.drawing || !this.crop;
       this.begin.hidden = !this.media || Boolean(this.crop);
       this.clear.hidden = !this.crop;
       if (!this.media) {
@@ -656,8 +682,8 @@
         return;
       }
       this.help.textContent = this.crop
-        ? 'Drag inside to move the crop. Drag the lower-right handle to resize it.'
-        : 'Drag a rectangle anywhere on the frame to mark the facecam.';
+        ? 'Drag inside to move the crop. Use the corner handle to resize it.'
+        : 'Drag a rectangle around the facecam in the source image.';
       if (this.crop) {
         const [x, y, width, height] = this.crop;
         Object.assign(this.box.style, {
@@ -685,27 +711,36 @@
   creatorCrop.sourceOptions.append($('creatorPreviewOptions'));
   $('creatorPreviewOptions').hidden = false;
 
-  function referenceLoader(editor, status, loadButton) {
+  function referenceLoader(editor, status, buttons, onUpdate = () => {}) {
     let revision = 0;
     let currentUrl = null;
-    const setLoading = (loading) => { if (loadButton) loadButton.disabled = loading; };
+    let controller;
+    const setLoading = (loading) => {
+      for (const button of buttons) button.disabled = loading;
+    };
     return {
       clear() {
         revision += 1;
+        controller?.abort();
         editor.clearSource();
         if (currentUrl) URL.revokeObjectURL(currentUrl);
         currentUrl = null;
         status.textContent = '';
         setLoading(false);
+        onUpdate();
       },
       async show(getFile, message) {
         const request = ++revision;
+        controller?.abort();
+        controller = new AbortController();
+        const { signal } = controller;
         setLoading(true);
         status.textContent = 'Loading preview…';
         let url;
         try {
-          const file = await getFile();
+          const source = await getFile(signal);
           if (request !== revision) return;
+          const file = source instanceof Blob ? source : source.file;
           url = URL.createObjectURL(file);
           const image = file.type.startsWith('image/');
           const media = image ? new Image() : document.createElement('video');
@@ -725,45 +760,165 @@
           if (currentUrl) URL.revokeObjectURL(currentUrl);
           currentUrl = url;
           url = null;
-          status.textContent = message;
+          status.textContent = source.message || message;
         } catch (error) {
-          if (request === revision) status.textContent = error.message;
+          if (request === revision && error.name !== 'AbortError') status.textContent = error.message;
         } finally {
           if (url) URL.revokeObjectURL(url);
-          if (request === revision) setLoading(false);
+          if (request === revision) {
+            setLoading(false);
+            onUpdate();
+          }
         }
       },
     };
   }
 
-  const creatorPreview = referenceLoader(creatorCrop, $('creatorPreviewStatus'), $('creatorLoadFrame'));
-  const addCreatorPreview = referenceLoader(addCreatorCrop, $('addCreatorPreviewStatus'));
+  const creatorPreview = referenceLoader(creatorCrop, $('creatorPreviewStatus'), [$('creatorLoadFrame'), $('creatorLiveRefresh')]);
+  const addCreatorPreview = referenceLoader(addCreatorCrop, $('addCreatorPreviewStatus'), [$('addCreatorLiveRefresh')], updateAddPreviewVisibility);
+  let addPreviewTarget = null;
+  let addPreviewTimer;
+  let addPlatformInitialized = false;
+  let addPlatformEdited = false;
+
+  function previewTarget(platform, value) {
+    const raw = value.trim();
+    let url;
+    if (/^(?:https?:\/\/|\/\/|(?:www\.|m\.)?(?:twitch\.tv|youtube\.com|youtu\.be)\/)/i.test(raw)) {
+      try { url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/\//, '')}`); }
+      catch { return null; }
+      if (url.username || url.password) return null;
+    }
+    if (platform === 'twitch') {
+      if (url && !/^(?:(?:www|m)\.)?twitch\.tv$/i.test(url.hostname)) return null;
+      const parts = (url ? url.pathname : raw).replace(/^\/|\/$/g, '').split('/');
+      let login;
+      try { login = decodeURIComponent(parts[0]).replace(/^@/, '').toLowerCase(); }
+      catch { return null; }
+      const channelTab = parts.length === 2 && ['about', 'videos', 'clips', 'schedule', 'collections'].includes(parts[1]);
+      if (!/^[a-z0-9_]{3,25}$/.test(login) || (parts.length !== 1 && !channelTab)
+          || ['directory', 'downloads', 'drops', 'inventory', 'search', 'settings', 'subscriptions', 'turbo', 'videos', 'clips', 'login', 'signup'].includes(login)) return null;
+      return { platform, raw, key: `twitch/${login}` };
+    }
+    if (platform === 'youtube') {
+      const valid = url
+        ? /^(?:(?:www|m)\.)?(?:youtube\.com|youtu\.be)$/i.test(url.hostname) && url.pathname.length > 1
+        : /^@\S{1,30}$/.test(raw) || /^UC[\w-]{22}$/.test(raw) || /^user\/[\w.-]+$/.test(raw);
+      if (valid) return { platform, raw, key: `youtube/${raw}` };
+    }
+    return null;
+  }
+
+  async function previewBlob(path, signal) {
+    const response = await fetch(path, { cache: 'no-store', signal });
+    if (response.ok) return response.blob();
+    let message = 'Could not load a preview. Choose a local reference image or video.';
+    try { message = (await response.json()).detail || message; } catch {}
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+
+  async function livePreview(target, refresh, signal) {
+    const query = new URLSearchParams({
+      platform: target.platform, creator: target.raw, refresh: refresh ? '1' : '0',
+    });
+    const file = await previewBlob(`/api/creator-preview?${query}`, signal);
+    const message = target.platform === 'youtube'
+      ? 'YouTube preview may be a cover. Choose a screenshot if needed.'
+      : 'Live frame loaded.';
+    return { file, message };
+  }
+
+  function updateAddPreviewVisibility() {
+    const drawing = addCreator.elements.layout.value === 'split';
+    addCreator.querySelector('[data-facecam-field]').hidden = !drawing && !addPreviewTarget;
+    $('addCreatorLiveRefresh').hidden = !addPreviewTarget;
+    $('addCreatorReferenceField').hidden = !drawing;
+    $('addCreatorSetFacecamActions').hidden = drawing || !addPreviewTarget;
+    addCreatorCrop.setDrawing(drawing);
+  }
+
+  function loadAddCreatorLive(refresh = false) {
+    clearTimeout(addPreviewTimer);
+    const target = addPreviewTarget;
+    if (!target) return;
+    $('addCreatorReference').value = '';
+    addCreatorPreview.show((signal) => livePreview(target, refresh, signal));
+  }
+
+  function scheduleAddCreatorPreview() {
+    const target = previewTarget(addCreator.elements.platform.value, addCreator.elements.creator.value);
+    if (addPreviewTarget?.key === target?.key) {
+      addPreviewTarget = target;
+      return;
+    }
+    clearTimeout(addPreviewTimer);
+    addPreviewTarget = target;
+    addCreatorPreview.clear();
+    addCreatorCrop.setCrop(null);
+    $('addCreatorReference').value = '';
+    if (target?.platform === 'twitch') {
+      $('addCreatorPreviewStatus').textContent = 'Checking for a live preview…';
+      addPreviewTimer = setTimeout(loadAddCreatorLive, 650);
+    }
+  }
+
+  addCreator.elements.platform.addEventListener('change', () => {
+    addPlatformEdited = true;
+    scheduleAddCreatorPreview();
+  });
+  addCreator.elements.creator.addEventListener('input', () => {
+    const value = addCreator.elements.creator.value;
+    if (/(?:twitch\.tv|youtube\.com|youtu\.be)\//i.test(value)) {
+      if (previewTarget('twitch', value)) addCreator.elements.platform.value = 'twitch';
+      else if (previewTarget('youtube', value)) addCreator.elements.platform.value = 'youtube';
+    }
+    addPlatformEdited = true;
+    scheduleAddCreatorPreview();
+  });
+  $('addCreatorLiveRefresh').addEventListener('click', () => loadAddCreatorLive(true));
+  $('addCreatorSetFacecam').addEventListener('click', () => {
+    addCreator.elements.layout.value = 'split';
+    updateAddPreviewVisibility();
+    addCreatorCrop.help.focus();
+  });
+
+  function savedCreatorPreviewTarget() {
+    return previewTarget(settingsForm.dataset.platform || '', settingsForm.dataset.handle || '');
+  }
 
   function loadCreatorFrame() {
     const id = settingsForm.dataset.channelId;
     const frame = $('creatorPreviewFrame').value;
     if (!id) return;
     $('creatorReference').value = '';
-    creatorPreview.show(async () => {
-      const response = await fetch(`/api/channels/${encodeURIComponent(id)}/facecam-preview?frame=${frame}`,
-                                   { cache: 'no-store' });
-      if (!response.ok) {
-        let message = 'Could not load a captured frame. You can choose a local reference instead.';
-        try { message = (await response.json()).detail || message; } catch {}
-        throw new Error(message);
+    const target = savedCreatorPreviewTarget();
+    creatorPreview.show(async (signal) => {
+      try {
+        return await previewBlob(`/api/channels/${encodeURIComponent(id)}/facecam-preview?frame=${frame}`, signal);
+      } catch (error) {
+        if (error.status !== 404 || !target) throw error;
+        return livePreview(target, false, signal);
       }
-      return response.blob();
     }, 'Frame loaded from this creator’s capture.');
   }
 
   $('creatorLoadFrame').addEventListener('click', loadCreatorFrame);
   $('creatorPreviewFrame').addEventListener('change', loadCreatorFrame);
+  $('creatorLiveRefresh').addEventListener('click', () => {
+    const target = savedCreatorPreviewTarget();
+    if (!target) return;
+    $('creatorReference').value = '';
+    creatorPreview.show((signal) => livePreview(target, true, signal));
+  });
   $('creatorReference').addEventListener('change', (event) => {
     const file = event.target.files[0];
     if (file) creatorPreview.show(() => file, 'Local reference loaded.');
   });
   $('addCreatorReference').addEventListener('change', (event) => {
     const file = event.target.files[0];
+    clearTimeout(addPreviewTimer);
     addCreatorPreview.clear();
     addCreatorCrop.setCrop(null);
     if (file) addCreatorPreview.show(() => file, 'Local reference loaded.');
@@ -1017,6 +1172,14 @@
     try {
       overview = await send('/api/overview', 'GET');
       const { channels, jobs, clips, config } = overview;
+      if (!addPlatformInitialized) {
+        const preferred = config.twitch ? 'twitch' : 'youtube';
+        const platform = addCreator.elements.platform;
+        const value = addPlatformEdited ? platform.value : preferred;
+        for (const option of platform.options) option.defaultSelected = option.value === preferred;
+        platform.value = value;
+        addPlatformInitialized = true;
+      }
       const recordings = overview.recordings || jobs.filter((job) => job.has_recording && !stoppable.has(job.status) && job.status !== 'stopping');
       $('engine').textContent = config.ffmpeg ? 'Engine ready' : 'FFmpeg required';
       $('engine').dataset.status = config.ffmpeg ? 'ready' : 'error';
@@ -1052,7 +1215,13 @@
   }
 
   function updateCreatorLayout(form) {
-    form.querySelector('[data-facecam-field]').hidden = form.elements.layout.value !== 'split';
+    if (form === addCreator) {
+      updateAddPreviewVisibility();
+      return;
+    }
+    const split = form.elements.layout.value === 'split';
+    form.querySelector('[data-facecam-field]').hidden = !split;
+    if (split && settingsDialog.open && !creatorCrop.media && !$('creatorLoadFrame').disabled) loadCreatorFrame();
   }
 
   const missingFacecam = 'Draw a facecam crop or choose Full video.';
@@ -1065,6 +1234,8 @@
   function showSettings(channel) {
     creatorPreview.clear();
     settingsForm.dataset.channelId = channel.id;
+    settingsForm.dataset.platform = channel.platform;
+    settingsForm.dataset.handle = channel.handle;
     settingsForm.elements.layout.value = channel.layout === 'split' ? 'split' : 'blur';
     creatorCrop.setCrop(channel.facecam_crop);
     const legacySplit = channel.layout === 'split' && !creatorCrop.crop;
@@ -1072,12 +1243,14 @@
     if (legacySplit) creatorCrop.clearSource('Saved framing is still active. Load a frame to draw a new crop.');
     $('creatorPreviewFrame').value = '0';
     $('creatorReference').value = '';
+    $('creatorLiveRefresh').hidden = !savedCreatorPreviewTarget();
     settingsForm.elements.quality_ai.checked = Boolean(channel.quality_ai);
     $('channelSettingsCreator').textContent = channel.handle;
     $('settingsError').hidden = true;
     updateCreatorLayout(settingsForm);
     syncQualityOptions();
     settingsDialog.showModal();
+    if (settingsForm.elements.layout.value === 'split') loadCreatorFrame();
   }
 
   $('closeSettings').addEventListener('click', () => settingsDialog.close());
@@ -1090,6 +1263,7 @@
     if (settingsForm.elements.layout.value === 'split' && !creatorCrop.crop && settingsForm.dataset.legacySplit !== 'true') {
       $('settingsError').textContent = missingFacecam;
       $('settingsError').hidden = false;
+      (creatorCrop.media ? creatorCrop.help : $('creatorReference')).focus();
       return;
     }
     button.disabled = true;
@@ -1114,14 +1288,18 @@
     event.preventDefault();
     if (addCreator.elements.layout.value === 'split' && !addCreatorCrop.crop) {
       notify(missingFacecam);
-      $('addCreatorReference').focus();
+      (addCreatorCrop.media ? addCreatorCrop.help : $('addCreatorReference')).focus();
       return;
     }
     const button = event.submitter;
     button.disabled = true;
     try {
-      await send('/api/channels', 'POST', new FormData(addCreator));
+      const data = new FormData(addCreator);
+      if (data.get('layout') === 'blur') data.delete('facecam_crop');
+      await send('/api/channels', 'POST', data);
       notify('Creator added to watchlist.');
+      clearTimeout(addPreviewTimer);
+      addPreviewTarget = null;
       addCreator.reset();
       addCreatorPreview.clear();
       addCreatorCrop.setCrop(null);

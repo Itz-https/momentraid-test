@@ -12,9 +12,9 @@ For a live clipping test without platform credentials, finish importing a video 
 
 ## Try a real stream
 
-Set your Twitch Developer Console Client ID and Client Secret in a private `.env` file copied from `.env.example`. Restart MomentRaid, open **Watchlist → Add creator**, select **Twitch**, and enter your username or channel link. Confirm recording permission and press **Start monitoring**. Keep the server running during the broadcast. [Twitch Developer Console](https://dev.twitch.tv/console/apps) · [Platform setup and optional Gemini review](README.md#monitor-a-creator)
+Set your Twitch Developer Console Client ID and Client Secret in a private `.env` file copied from `.env.example`. Restart MomentRaid, open **Watchlist → Add creator**, select **Twitch**, and enter your username or channel link. Wait for the public snapshot if the stream is live, then tap **Set facecam** and draw on the larger image. Check the **Vertical clip preview**, confirm recording permission, and tap **Start monitoring**. Keep the server running during the broadcast. [Twitch Developer Console](https://dev.twitch.tv/console/apps) · [Platform setup and optional Gemini review](README.md#monitor-a-creator)
 
-To frame a creator, open their **Clip settings** and load a **Captured frame** or choose a **Local reference image or video**. After drawing the rectangle, tap **Save settings**. Upcoming clips use the new crop. [Facecam crop controls](README.md#set-the-facecam-crop)
+Use **Refresh live preview** to request a newer snapshot. For YouTube, tap it to load a public thumbnail, which may be a cover. If the stream is offline or the image is unsuitable, choose **Facecam above gameplay** and use a local screenshot with the same framing. For an existing creator, use **Clip settings** to load a **Captured frame** or a public preview, then tap **Save settings**. [Facecam crop controls](README.md#set-the-facecam-crop)
 
 YouTube playback in Codespaces can return `LOGIN_REQUIRED` even if the channel shows as live. Use Twitch for a first live test or import an authorized recording. [YouTube setup](README.md#monitor-a-creator)
 

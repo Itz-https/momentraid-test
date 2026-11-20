@@ -18,6 +18,7 @@ import threading
 import time
 import unicodedata
 import uuid
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,7 +26,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from engine import (FACE_CAM_PRESETS, FacecamCrop, ProcessingError, ffprobe_duration,
@@ -34,6 +35,7 @@ from facecam_preview import PreviewError, channel_facecam_preview
 from montage import make_montage
 from live_engine import (closed_segments, watch_closed_segments, render_live_segment,
                          DEFAULT_SEGMENT_SECONDS)
+from provider_preview import ThumbnailError, fetch_live_thumbnail
 from quality_editor import DEFAULT_MODEL, check_quality_connection, make_quality_highlights
 from storage import StorageError, delete_clip as delete_saved_clip, delete_recording as delete_saved_recording, recording_size
 
@@ -73,6 +75,9 @@ LIVE_LAYOUTS = {"blur", "split"}
 UPLOAD_LAYOUTS = LIVE_LAYOUTS | {"auto", "focus"}
 stop_event = threading.Event()
 twitch_token = {"value": "", "expires": 0}
+creator_preview_cache: OrderedDict[tuple[str, str], tuple[float, bytes | None]] = OrderedDict()
+creator_preview_lock = threading.Lock()
+creator_preview_slots = threading.BoundedSemaphore(4)
 
 # In-process cancellation registry. Only processes launched for a specific
 # recorder job are terminated; never use broad process-name killing.
@@ -385,30 +390,36 @@ def youtube_channel_for_video(url: str) -> str:
     return creator
 
 
+def youtube_creator_id(handle: str) -> str | None:
+    if handle.startswith("UC"):
+        return handle
+    key = "forUsername" if handle.startswith("user/") else "forHandle"
+    response = json_get("https://www.googleapis.com/youtube/v3/channels", params={
+        "part": "id", key: handle.removeprefix("user/"), "key": YT_KEY,
+    })
+    items = response.get("items", [])
+    return items[0]["id"] if items else None
+
+
+def youtube_streams(channel_id: str) -> list[dict]:
+    # search.list uses the separate Search Queries quota (default 100 calls/day).
+    data = json_get("https://www.googleapis.com/youtube/v3/search", params={
+        "part": "snippet", "channelId": channel_id, "eventType": "live",
+        "type": "video", "maxResults": 5, "key": YT_KEY,
+    })
+    return data.get("items", [])
+
+
 def youtube_live(channel: dict):
     if not YT_KEY:
         raise RuntimeError("Add YOUTUBE_API_KEY to .env first")
     cid = channel["channel_id"]
     if not cid:
-        handle = channel["handle"]
-        if handle.startswith("UC"):
-            cid = handle
-        else:
-            key = "forUsername" if handle.startswith("user/") else "forHandle"
-            response = json_get("https://www.googleapis.com/youtube/v3/channels", params={
-                "part": "id", key: handle.removeprefix("user/"), "key": YT_KEY,
-            })
-            items = response.get("items", [])
-            if not items:
-                raise RuntimeError(f"Could not find YouTube creator {handle}")
-            cid = items[0]["id"]
+        cid = youtube_creator_id(channel["handle"])
+        if not cid:
+            raise RuntimeError(f"Could not find YouTube creator {channel['handle']}")
         modify("UPDATE channels SET channel_id=? WHERE id=?", (cid, channel["id"]))
-    # search.list uses the separate Search Queries quota (default 100 calls/day).
-    data = json_get("https://www.googleapis.com/youtube/v3/search", params={
-        "part": "snippet", "channelId": cid, "eventType": "live",
-        "type": "video", "maxResults": 5, "key": YT_KEY,
-    })
-    for item in data.get("items", []):
+    for item in youtube_streams(cid):
         video_id = item.get("id", {}).get("videoId")
         if video_id:
             return {"id": video_id, "url": f"https://www.youtube.com/watch?v={video_id}",
@@ -438,10 +449,10 @@ def twitch_access_token():
     return twitch_token["value"]
 
 
-def twitch_live(channel: dict):
+def twitch_stream(handle: str) -> dict | None:
     def fetch_stream(token: str):
         return json_get("https://api.twitch.tv/helix/streams",
-                        params={"user_login": channel["handle"]},
+                        params={"user_login": handle},
                         headers={"Client-Id": TWITCH_ID, "Authorization": f"Bearer {token}"})
 
     token = twitch_access_token()
@@ -453,11 +464,70 @@ def twitch_live(channel: dict):
         twitch_token["value"] = ""
         data = fetch_stream(twitch_access_token())
     streams = data.get("data", [])
-    if not streams:
+    return streams[0] if streams else None
+
+
+def twitch_live(channel: dict):
+    stream = twitch_stream(channel["handle"])
+    if stream is None:
         return None
-    s = streams[0]
-    return {"id": str(s["id"]), "url": f"https://www.twitch.tv/{channel['handle']}",
-            "title": s.get("title", "Twitch live")}
+    return {"id": str(stream["id"]), "url": f"https://www.twitch.tv/{channel['handle']}",
+            "title": stream.get("title", "Twitch live")}
+
+
+def youtube_preview_url(handle: str) -> str | None:
+    if handle.startswith("https://"):
+        video_id = parse_qs(urlsplit(handle).query)["v"][0]
+        data = json_get("https://www.googleapis.com/youtube/v3/videos", params={
+            "part": "snippet,liveStreamingDetails", "id": video_id, "key": YT_KEY,
+        })
+        streams = [
+            entry for entry in data.get("items", [])
+            if entry.get("snippet", {}).get("liveBroadcastContent") == "live"
+            and not entry.get("liveStreamingDetails", {}).get("actualEndTime")
+        ]
+    else:
+        cid = youtube_creator_id(handle)
+        streams = youtube_streams(cid) if cid else []
+    for stream in streams:
+        thumbnails = stream.get("snippet", {}).get("thumbnails", {})
+        for size in ("maxres", "standard", "high", "medium", "default"):
+            url = thumbnails.get(size, {}).get("url")
+            if isinstance(url, str) and url:
+                return url
+    return None
+
+
+def get_creator_live_thumbnail(platform: str, handle: str, *, refresh: bool = False) -> bytes | None:
+    if platform == "twitch" and not (TWITCH_ID and TWITCH_SECRET):
+        raise ThumbnailError(400, "Set your Twitch Client ID and Secret in .env and restart MomentRaid.")
+    if platform == "youtube" and not YT_KEY:
+        raise ThumbnailError(400, "Set YOUTUBE_API_KEY in .env and restart MomentRaid.")
+
+    key = (platform, handle.casefold())
+    max_age = 3 if refresh else (45 if platform == "youtube" else 20)
+    with creator_preview_lock:
+        cached = creator_preview_cache.get(key)
+        if cached and time.monotonic() - cached[0] < max_age:
+            creator_preview_cache.move_to_end(key)
+            return cached[1]
+    if not creator_preview_slots.acquire(blocking=False):
+        raise ThumbnailError(429, "Other previews are loading. Try again in a moment.")
+    try:
+        if platform == "twitch":
+            stream = twitch_stream(handle)
+            url = stream.get("thumbnail_url") if stream else None
+        else:
+            url = youtube_preview_url(handle)
+        jpeg = fetch_live_thumbnail(platform, url) if url else None
+    finally:
+        creator_preview_slots.release()
+    with creator_preview_lock:
+        creator_preview_cache[key] = (time.monotonic(), jpeg)
+        creator_preview_cache.move_to_end(key)
+        if len(creator_preview_cache) > 24:
+            creator_preview_cache.popitem(last=False)
+    return jpeg
 
 
 def check_channel(channel: dict):
@@ -1121,6 +1191,25 @@ def preview_channel_facecam(channel_id: str, frame: int = 0):
         jpeg = channel_facecam_preview(connect, CHUNKS, channel_id, frame)
     except PreviewError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/creator-preview")
+def preview_live_creator(platform: str, creator: str = Query(max_length=512), refresh: bool = False):
+    try:
+        handle = parse_creator(platform, creator)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    try:
+        jpeg = get_creator_live_thumbnail(platform, handle, refresh=refresh)
+    except ThumbnailError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    except PlatformAPIError as exc:
+        raise HTTPException(429 if exc.status == 429 else 502, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    if jpeg is None:
+        raise HTTPException(404, "No live preview is available. Try again when the creator is live, or use a local reference.")
     return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
