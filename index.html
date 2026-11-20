@@ -43,6 +43,18 @@
     #engine::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
     #engine[data-status="ready"] { color: var(--green); }
     #engine[data-status="error"] { color: var(--red); }
+    .creator-diagnostics { grid-column: 1 / -1; display: grid; gap: 7px; margin-top: 4px; padding-top: 9px; border-top: 1px solid var(--line); }
+    .creator-diagnostics .hint { margin: 0; }
+    .creator-diagnostics details summary { font-size: 12px; color: var(--accent); }
+    .creator-diagnostics ul { margin: 6px 0 0; padding-left: 18px; }
+    .creator-diagnostics li { margin-bottom: 7px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .activity-entry { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; border-left: 3px solid #716d77; }
+    .activity-entry.warning { border-left-color: var(--red); }
+    .activity-entry.clip-saved { border-left-color: var(--green); }
+    .activity-entry b { font-size: 12px; }
+    .activity-entry time { color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .activity-entry .hint { grid-column: 1 / -1; }
+
     main { padding-block: 34px 52px; }
     .screen { display: grid; gap: 16px; }
     .screen-narrow { max-width: 760px; }
@@ -325,6 +337,14 @@
           </details>
 
         </div>
+    </div>
+    <div class="panel">
+      <div class="panel-heading">
+        <h2>Live activity timeline</h2>
+        <span id="watchActivityCount" class="count">Loading events…</span>
+      </div>
+      <p class="hint">Timestamped checks, recordings, edits, Gemini decisions, and errors. All times are shown in your device's local time zone. Refreshes every 12 seconds.</p>
+      <div id="watchTimeline" class="row-list" style="margin-top:12px"><div class="empty">Waiting for activity…</div></div>
     </div>
   </section>
 </main>
@@ -1060,15 +1080,80 @@
     </div>`;
   }
 
+  function eventStamp(raw) {
+    if (!raw) return 'Not yet';
+    const normalized = String(raw).endsWith(' UTC')
+      ? String(raw).replace(' UTC', 'Z').replace(' ', 'T') : String(raw);
+    const parsed = new Date(normalized);
+    if (!Number.isFinite(parsed.getTime())) return String(raw);
+    return new Intl.DateTimeFormat(undefined, {
+      day:'2-digit', month:'short', year:'numeric',
+      hour:'2-digit', minute:'2-digit', second:'2-digit'
+    }).format(parsed);
+  }
+
+  function activityName(stage) {
+    return ({
+      checking:'Checking live', offline:'Offline', detected:'Live detected',
+      already_handled:'Already handled', connecting:'Connecting', recording:'Recording',
+      segment_ready:'Editing segment', reviewing:'Gemini reviewing', selected:'Highlight selected',
+      no_highlight:'No highlight selected', review_paused:'Gemini paused',
+      review_error:'Gemini error', clip_saved:'Clip saved', finishing:'Finishing source',
+      finished:'Finished', fallback:'Fallback editor', failed:'Failed',
+      warning:'Processing warning', interrupted:'Interrupted', stopped:'Stopped',
+      paused:'Monitoring paused', resumed:'Monitoring resumed', stop_requested:'Stopping',
+      check_error:'Check failed'
+    })[stage] || String(stage || 'Update').replace(/_/g,' ');
+  }
+
+  function activityRow(entry, channelName) {
+    const isWarning = /failed|error|warning|paused|no_highlight/.test(entry.stage);
+    const tone = isWarning ? 'warning' : entry.stage === 'clip_saved' ? 'clip-saved' : '';
+    return '<div class="row activity-entry ' + escapeHtml(tone) + '"><div><b>'
+      + escapeHtml(channelName) + ' · ' + escapeHtml(activityName(entry.stage))
+      + '</b></div><time datetime="' + escapeHtml(entry.created) + '">'
+      + escapeHtml(eventStamp(entry.created)) + '</time><p class="hint">'
+      + escapeHtml(entry.message) + '</p></div>';
+  }
+
+  function creatorDetail(channel, jobs) {
+    const events = (overview.activity_events || []).filter(event => event.channel_id === channel.id).slice(0, 6);
+    const count = (overview.clips || []).filter(clip =>
+      jobs.some(job => job.id === clip.job_id && job.channel_id === channel.id)).length;
+    const latest = events[0];
+    const recent = events.length ? '<ul>' + events.map(event =>
+      '<li><time datetime="' + escapeHtml(event.created) + '">'
+      + escapeHtml(eventStamp(event.created)) + '</time> · <b>'
+      + escapeHtml(activityName(event.stage)) + '</b> — '
+      + escapeHtml(event.message) + '</li>').join('') + '</ul>'
+      : '<p class="hint">Events will appear after the next check.</p>';
+    const mostRecentJob = jobs.find(job => job.channel_id === channel.id);
+    const jobStatus = mostRecentJob && mostRecentJob.status === 'recording'
+      ? (mostRecentJob.capture_started === false ? 'Connecting / waiting for video'
+         : 'Capturing video; check the latest processing step below')
+      : mostRecentJob ? mostRecentJob.status : 'No recording job yet';
+    const problem = mostRecentJob && mostRecentJob.error
+      ? '<p class="hint job-error">' + escapeHtml(mostRecentJob.error.slice(0, 220)) + '</p>' : '';
+    return '<div class="creator-diagnostics">'
+      + '<p class="hint"><b>' + count + ' saved clips</b> · Job: '
+      + escapeHtml(jobStatus) + ' · Last checked: ' + escapeHtml(eventStamp(channel.last_checked)) + '</p>'
+      + '<p class="hint"><b>Latest step:</b> '
+      + (latest ? escapeHtml(activityName(latest.stage)) + ' — ' + escapeHtml(latest.message)
+        + ' · ' + escapeHtml(eventStamp(latest.created)) : 'Waiting for first event') + '</p>'
+      + problem
+      + '<details><summary>Recent steps with timestamps</summary>' + recent + '</details></div>';
+  }
+
   function creatorCard(channel, jobs) {
-    const capture = channel.last_live_id && jobs.find((job) =>
-      job.channel_id === channel.id && job.stream_id === channel.last_live_id
-    );
+    const capture = jobs.find((job) => job.channel_id === channel.id);
     let status = statusNames[channel.status] || channel.status;
     let tone = channel.status === 'error' ? 'error' : '';
     if (!channel.active) {
       status = 'Paused';
       tone = '';
+    } else if (capture?.status === 'failed' || capture?.status === 'interrupted') {
+      status = nextCaptureTitles[capture.status] || 'Capture failed';
+      tone = 'error';
     } else if (capture?.status === 'recording') {
       status = displayStatus(capture);
       tone = capture.capture_started === false ? '' : 'live';
@@ -1093,6 +1178,7 @@
         ${rowButton('toggle', channel.id, channel.active ? 'Pause' : 'Resume')}
         ${rowButton('remove', channel.id, 'Remove')}
       </div>
+      ${creatorDetail(channel, jobs)}
     </div>`;
   }
 
@@ -1187,6 +1273,14 @@
         : 'Add YouTube or Twitch credentials to enable live monitoring.';
       updateRows('channels', channels.length ? channels.map((channel) => creatorCard(channel, jobs)).join('')
         : empty('<b>No creators monitored</b>Add a creator to capture approved streams.'));
+      const timeline = overview.activity_events || [];
+      $('watchActivityCount').textContent = timeline.length
+        ? timeline.length + ' recent events' : 'No events yet';
+      updateRows('watchTimeline', timeline.length ? timeline.slice(0, 60).map(entry => {
+        const channel = channels.find(channel => channel.id === entry.channel_id);
+        const job = jobs.find(job => job.id === entry.job_id);
+        return activityRow(entry, channel?.handle || job?.creator || 'Past creator');
+      }).join('') : empty('No events yet. Add an authorized channel or select Check now.'));
       updateRows('jobs', jobs.length ? jobs.slice(0, 9).map(jobRow).join('')
         : empty('No recent processing.'));
       updateRows('recordings', recordings.length ? recordings.map(recordingRow).join('')
