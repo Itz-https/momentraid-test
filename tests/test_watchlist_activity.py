@@ -1,5 +1,4 @@
 """Watchlist-first activity timeline: migration, timestamps, clip publication and safety."""
-import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -102,4 +101,4 @@ def test_dashboard_is_watchlist_first_without_create_or_replay_buttons(isolated)
     assert 'id="liveDemoButton"' not in html
     assert 'id="watchTimeline"' in html
     assert 'id="create" aria-labelledby="createTitle" hidden' in html
-    assert re.search(r'const screen = requested\\?\\.matches\\(\\x27\\[data-screen\\]\\x27\\) \\? requested : \\$\\(\\x27watch\\x27\\)', html)
+    assert "const screen = requested?.matches('[data-screen]') ? requested : $('watch');" in html
