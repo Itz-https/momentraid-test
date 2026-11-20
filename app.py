@@ -129,11 +129,13 @@ def request_job_stop(job_id: str) -> None:
 
 
 def finish_stopped_job(job_id: str) -> None:
-    modify("""UPDATE jobs SET status='cancelled',ended=?,error='Stopped by user',
+    changed = modify("""UPDATE jobs SET status='cancelled',ended=?,error='Stopped by user',
               quality_status=CASE WHEN quality_status IN ('waiting','reviewing') THEN 'paused' ELSE quality_status END,
               quality_message=CASE WHEN quality_status IN ('waiting','reviewing') THEN 'This job was stopped.' ELSE quality_message END
-              WHERE id=?""",
+              WHERE id=? AND status!='cancelled'""",
            (utcnow(), job_id))
+    if changed:
+        record_job_activity(job_id, "stopped", "Recording stopped by user.")
 
 
 def save_clip_if_running(job_id: str, item: dict) -> bool:
@@ -144,7 +146,7 @@ def save_clip_if_running(job_id: str, item: dict) -> bool:
     # published after the stop status has been committed.
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        status = db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+        status = db.execute("SELECT status,channel_id FROM jobs WHERE id=?", (job_id,)).fetchone()
         if cancelled(job_id) or not status or status[0] in ("stopping", "cancelled"):
             return False
         db.execute("""INSERT INTO clips(id,job_id,path,start,duration,score,created,title,reason)
@@ -152,6 +154,12 @@ def save_clip_if_running(job_id: str, item: dict) -> bool:
                    (clip_id, job_id, item["path"], item["start"], item["length"], item["score"],
                     utcnow(), item.get("title", ""), item.get("reason", "")))
         db.execute("UPDATE jobs SET clips_published=clips_published+1 WHERE id=?", (job_id,))
+        if status["channel_id"]:
+            db.execute("""INSERT INTO activity_events(channel_id,job_id,stage,message,created)
+                          VALUES(?,?,?,?,?)""",
+                       (status["channel_id"], job_id, "clip_saved",
+                        f"Clip exported at stream offset {float(item['start']):.0f}s. Open Clip Library to play it.",
+                        datetime.now(timezone.utc).isoformat(timespec="seconds")))
     return True
 
 
@@ -196,6 +204,12 @@ def setup_db():
             created TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_platform_stream ON jobs(platform,stream_id)")
+        db.execute("""CREATE TABLE IF NOT EXISTS activity_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            channel_id TEXT NOT NULL, job_id TEXT DEFAULT '',
+            stage TEXT NOT NULL, message TEXT NOT NULL, created TEXT NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS activity_channel_order ON activity_events(channel_id,id DESC)")
         settings_columns = (
             ("layout", "TEXT NOT NULL DEFAULT 'blur'"),
             ("facecam", "TEXT NOT NULL DEFAULT 'top-left'"),
@@ -236,9 +250,14 @@ def modify(sql, params=()):
 
 
 def set_quality_status(job_id: str, status: str, message: str) -> None:
-    modify("""UPDATE jobs SET quality_status=?,quality_message=?
+    changed = modify("""UPDATE jobs SET quality_status=?,quality_message=?
               WHERE id=? AND quality_ai=1 AND status IN ('recording','processing','analyzing')""",
            (status, message, job_id))
+    if changed:
+        event_stage = {"reviewing": "reviewing", "selected": "selected",
+                       "no_highlight": "no_highlight", "paused": "review_paused",
+                       "error": "review_error"}.get(status, status)
+        record_job_activity(job_id, event_stage, message)
 
 
 def set_quality_selection(job_id: str, count: int) -> None:
@@ -276,6 +295,35 @@ def encode_facecam_crop(crop: FacecamCrop | None) -> str:
 async def facecam_settings_field(request: Request) -> str | None:
     # Form's normal string coercion treats a sent empty value as an omitted field.
     return (await request.form()).get("facecam_crop")
+
+
+def safe_activity_detail(message: str) -> str:
+    """Never expose URLs, known API secrets or long raw provider logs in the Watchlist."""
+    result = str(message).replace("\r", " ").replace("\n", " ")
+    result = re.sub(r"https?://[^\\s]+", "[video URL]", result)
+    for secret in (YT_KEY, TWITCH_ID, TWITCH_SECRET, GEMINI_API_KEY, TELEGRAM_TOKEN):
+        if secret:
+            result = result.replace(secret, "[redacted]")
+    return result[:350]
+
+
+def record_activity(channel_id: str | None, job_id: str | None, stage: str, message: str) -> None:
+    """Persist a timestamped event; nothing here changes recording behavior."""
+    if not channel_id:
+        return
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with connect() as db:
+        db.execute("""INSERT INTO activity_events(channel_id,job_id,stage,message,created)
+                      VALUES(?,?,?,?,?)""",
+                   (channel_id, job_id or "", stage, safe_activity_detail(message), stamp))
+        db.execute("""DELETE FROM activity_events WHERE id <=
+                      (SELECT COALESCE(MAX(id),0) - 5000 FROM activity_events)""")
+
+
+def record_job_activity(job_id: str, stage: str, message: str) -> None:
+    rows = select("SELECT channel_id FROM jobs WHERE id=?", (job_id,))
+    if rows:
+        record_activity(rows[0]["channel_id"], job_id, stage, message)
 
 
 def notification(message: str):
@@ -1067,6 +1115,8 @@ def overview():
         channel["facecam_crop"] = parse_facecam_crop(channel["facecam_crop"])
     return {
         "channels": channels,
+        "activity_events": select("""SELECT id,channel_id,job_id,stage,message,created
+                                      FROM activity_events ORDER BY id DESC LIMIT 120"""),
         "jobs": jobs,
         "recordings": recordings,
         "clips": select("""SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,
