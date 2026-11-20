@@ -5,7 +5,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 import app as service
@@ -21,11 +23,12 @@ def wait_for(check, timeout=20):
     return None
 
 
-def test_twitch_detection_publishes_vertical_clip_before_capture_ends(tmp_path, monkeypatch):
+@pytest.mark.parametrize("quality", [False, True], ids=["local", "gemini-split"])
+def test_twitch_detection_publishes_vertical_clip_before_capture_ends(tmp_path, monkeypatch, quality):
     monkeypatch.setattr(service, "DB_PATH", tmp_path / "live.sqlite3")
     monkeypatch.setattr(service, "CHUNKS", tmp_path / "streamer's recordings")
     monkeypatch.setattr(service, "CLIPS", tmp_path / "clips")
-    monkeypatch.setattr(service, "LIVE_SEGMENT_SECONDS", 4)
+    monkeypatch.setattr(service, "LIVE_SEGMENT_SECONDS", 6 if quality else 4)
     monkeypatch.setattr(service, "stop_event", threading.Event())
     monkeypatch.setattr(service, "notification", lambda message: None)
     monkeypatch.setattr(service, "twitch_live", lambda channel: {
@@ -33,9 +36,28 @@ def test_twitch_detection_publishes_vertical_clip_before_capture_ends(tmp_path, 
     })
     service.setup_db()
     service.modify(
-        "INSERT INTO channels(id, platform, handle, rights) VALUES (?, 'twitch', 'test_creator', 1)",
-        ("test-channel",),
+        """INSERT INTO channels(id, platform, handle, rights, layout, facecam, quality_ai)
+           VALUES (?, 'twitch', 'test_creator', 1, ?, 'bottom-right', ?)""",
+        ("test-channel", "split" if quality else "blur", int(quality)),
     )
+    reviewed = []
+    if quality:
+        monkeypatch.setattr(service, "GEMINI_API_KEY", "test-key")
+        monkeypatch.setattr(service, "QUALITY_MAX_WINDOWS", 1)
+
+        def mock_review(url, *, headers, json, **options):
+            assert url.startswith("https://generativelanguage.googleapis.com/")
+            assert headers["x-goog-api-key"] == "test-key"
+            assert json["contents"][0]["parts"][0]["inlineData"]["mimeType"] == "video/mp4"
+            reviewed.append(url)
+            return SimpleNamespace(status_code=200, json=lambda: {
+                "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text":
+                    '{"moments":[{"start":0.2,"payoff":4.6,"end":5.6,"score":0.9,'
+                    '"label":"Synthetic payoff","reason":"The action resolves clearly."}]}'
+                }]}}],
+            })
+
+        monkeypatch.setattr(service.requests, "post", mock_review)
 
     # Generate a real transport stream with regular keyframes. The substitute
     # for Streamlink supplies about seven seconds, enough to close one
@@ -90,6 +112,11 @@ sys.stdout.buffer.write(data[boundary:])
         client = TestClient(service.app)
         response = client.get(f"/api/clips/{clips[0]['id']}/download")
         assert response.status_code == 200, response.text
+        if quality:
+            assert clips[0]["title"] == "Synthetic payoff"
+            assert clips[0]["reason"] == "The action resolves clearly."
+            cuts = client.get(f"/api/clips/{clips[0]['id']}/cuts").json()
+            assert cuts["segments"][0]["stream_start"] == 0.2
         output = tmp_path / "download.mp4"
         output.write_bytes(response.content)
         dimensions = subprocess.run([
@@ -109,6 +136,9 @@ sys.stdout.buffer.write(data[boundary:])
 
     assert finished and finished[0]["status"] == "done", finished
     assert Path(finished[0]["recording"]).is_file()
+    if quality:
+        assert len(reviewed) == 1
+        assert "review paused" in finished[0]["error"]
 
 
 def test_youtube_sign_in_error_is_visible_without_recorded_footage(tmp_path, monkeypatch):

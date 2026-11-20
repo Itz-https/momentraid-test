@@ -1,89 +1,56 @@
 # MomentRaid Live
 
-MomentRaid watches Twitch and YouTube channels you have permission to record. When a supported stream goes live, it starts capturing and saves vertical MP4 highlights as segments finish. Review and download the clips from **Your clip library** to post them yourself.
+Watch Twitch and YouTube creators you have permission to record. MomentRaid starts capturing when it detects a supported broadcast and saves vertical highlights while the stream is running. Preview and download the clips in **Clip library** to post yourself.
 
-Highlight selection, framing, and rendering run locally on the machine hosting MomentRaid. The watcher still needs internet access and platform API credentials to detect and capture a livestream. The **Instant Short maker** and saved-video live demo work without platform keys.
+## Install
 
-## Install and try a clip
+Use Python 3.11 or newer and FFmpeg with `ffprobe` and `libx264`. Install FFmpeg with `brew install ffmpeg` on macOS, `winget install Gyan.FFmpeg` on Windows, or `sudo apt install ffmpeg` on Debian or Ubuntu.
 
-Use a computer or server with Python 3.11 or newer, enough disk space, and FFmpeg with `ffprobe` and the `libx264` encoder.
-
-- **macOS** with Homebrew — `brew install ffmpeg`
-- **Windows** — `winget install Gyan.FFmpeg`, then reopen your terminal.
-- **Ubuntu or Debian** — `sudo apt update && sudo apt install ffmpeg`
-
-Open a terminal in the repository folder and run `python -m venv .venv` (`py -3 -m venv .venv` also works on Windows). Activate the environment with `source .venv/bin/activate` on macOS or Linux, or `.venv\Scripts\Activate.ps1` in Windows PowerShell.
+In the project folder, run `python -m venv .venv`. Activate it with `source .venv/bin/activate` on macOS or Linux or `.venv\Scripts\Activate.ps1` in Windows PowerShell.
 
 ```sh
 python -m pip install -r requirements.txt
 python app.py
 ```
 
-Open [MomentRaid Live](http://127.0.0.1:8000) on the host computer. In **Instant Short maker**, upload 60–120 seconds of footage you own or have permission to edit. Select **Auto highlight reel**, confirm your rights, and generate the clip. It appears in **Your clip library** when the export finishes.
+Open the dashboard on the host. For Safari on an iPad, follow the private Codespaces setup. [Local dashboard](http://127.0.0.1:8000) · [iPad quick start](IPAD_QUICKSTART.md)
 
-An iPad can run the dashboard in Safari while a computer or private Codespace runs the processing. [iPad quick start](IPAD_QUICKSTART.md)
+## Monitor a creator
 
-## Automatic clipping on Twitch
+Copy `.env.example` to `.env`. Set credentials for the platform and restart MomentRaid. Keep your `.env` private.
 
-Twitch is the quickest platform to try for live monitoring. MomentRaid checks a watched Twitch channel about every two minutes.
+- **Twitch** — Register a developer app and set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. Enter a username or channel URL. MomentRaid checks about every two minutes. [Twitch Developer Console](https://dev.twitch.tv/console/apps)
+- **YouTube** — Enable YouTube Data API v3 and set `YOUTUBE_API_KEY`. Enter an `@handle`, channel ID, channel URL, or a supported YouTube video or live URL. A video link resolves to its creator. Checks run about every 20 minutes per channel, and manual checks count toward your project’s search quota. [Google Cloud Console](https://console.cloud.google.com/) · [YouTube API quota](https://developers.google.com/youtube/v3/determine_quota_cost)
 
-1. Register a Twitch developer application and generate a client secret. [Twitch Developer Console](https://dev.twitch.tv/console/apps)
-2. Copy `.env.example` to `.env`. Set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` locally, then restart `python app.py`.
-3. In **Add a creator**, select **Twitch** and enter a username or channel URL such as `https://www.twitch.tv/example_creator`. Confirm that you have permission to record and reuse their streams and that the capture is permitted by the platform. Select **Start monitoring creator**.
-4. Leave the server running. Use **Check live status now** if the creator is already streaming. When capture starts, you can follow it in **Processing activity** and download clips as they appear.
+Open **Watchlist → Add creator**, choose the platform, confirm recording and reuse permission, and select **Start monitoring**. Use **Check live status now** to check a creator who is already streaming. **Recording** appears after capture receives video. Leave the server running. With the default 120-second segments, the first clip can start processing about two minutes after capture begins. Keyframe spacing and encoding can add time.
 
-The watchlist shows **Live detected** when the service reports a broadcast, **Connecting** while capture starts, and **Recording** once the first segment starts receiving video. A failed capture is labeled **Capture failed**.
+MomentRaid uses Streamlink and FFmpeg for capture. YouTube may return `LOGIN_REQUIRED` in Codespaces even when live detection succeeds. If that happens, try your own Twitch stream or import a recording supplied by the creator.
 
-Twitch's Get Streams API supplies the live status. Capture uses Streamlink and FFmpeg and depends on whether the broadcast is available to the host. [Twitch Get Streams](https://dev.twitch.tv/docs/api/reference/#get-streams)
+## Make and manage clips
 
-## Monitoring on YouTube
+- **New clips** imports MP4, MOV, MKV, and WebM recordings up to 2 GiB. Under **Clip settings**, **Auto highlight reel** uses audio activity and visual changes, **Separate highlights** uses audio activity, and **Choose exact moment** lets you set the start and end. Review automatic picks before posting.
+- **Facecam above gameplay** crops the preset corner for the top panel and fits the full gameplay frame below. Choose **Top left**, **Top right**, **Bottom left**, or **Bottom right** to match the source. For footage without a facecam, pick the full-video layout. You can set the layout in **Clip settings** when importing or for each monitored creator.
+- **Clip library** previews and downloads 720 × 1280 H.264 MP4s. **Delete clip** permanently removes the chosen export. **Source videos → Delete source video** removes a finished job’s saved source and keeps its exported clips.
+- **Processing activity** shows jobs and lets you stop a capture or cancel an import. Stopping a capture also pauses the creator. **Pause** and **Remove** in the watchlist stop active captures and keep saved clips.
+- **Watchlist → Live replay demo → Start demo** uses a completed import of at least 40 seconds to show how clips appear during capture. It works without platform keys.
 
-1. Create a Google Cloud project, enable **YouTube Data API v3**, and create a restricted API key. [Google Cloud Console](https://console.cloud.google.com/)
-2. Add `YOUTUBE_API_KEY` to your private `.env` and restart the app.
-3. Select **YouTube** under **Add a creator**. Enter an `@handle`, channel URL, or `UC…` channel ID. You can also paste a supported YouTube video or live URL. MomentRaid resolves it to the channel and watches that channel for broadcasts.
+## Optional Gemini review
 
-MomentRaid checks each YouTube channel about every 20 minutes, so a short stream can be missed before it is detected. One continuously monitored channel can use about 72 searches a day. Manual checks also count. Check your project's search quota before adding more YouTube channels. [YouTube API quota](https://developers.google.com/youtube/v3/determine_quota_cost)
+Set `GEMINI_API_KEY` in `.env`, restart the app, and enable **Use Gemini to help rank highlights** in the import or creator’s clip settings. Enable it only with permission to share the footage with Google. API charges and quotas can apply. `QUALITY_MODEL` defaults to `gemini-3.8-flash`.
 
-YouTube can report that a creator is live while Streamlink reports `LOGIN_REQUIRED` when capture is attempted from Codespaces. The discovery key gives the app permission to query the API. Stream access is controlled separately by YouTube. For this case, try your own Twitch stream for live clipping or upload a recording supplied by the YouTube creator.
+Gemini receives only a compressed audio/video preview. It covers the whole source or live segment up to 150 seconds, or sends three spaced 50-second excerpts from longer footage. The reviewer looks for a lead-in, action, and clear payoff. It may accept zero clips. MomentRaid renders accepted cuts from the original video on your host.
 
-## Offline editing
+`QUALITY_MAX_WINDOWS` defaults to 20 live review attempts per broadcast. When the cap is reached, capture continues and Gemini review pauses. API errors are shown in the job, and affected segments do not switch to local selection. Local editing is available without a key by leaving the Gemini option unchecked.
 
-**Instant Short maker** accepts MP4, MOV, MKV, and WebM files up to 2 GiB.
+## Storage and troubleshooting
 
-| Mode | Output |
-| --- | --- |
-| **Auto highlight reel** | One montage of up to five moments selected using audio activity and visual changes, plus a downloadable JSON file with the timestamps. |
-| **Classic auto clips** | Separate clips selected using audio activity. |
-| **Choose exact moment** | A clip from the 3–90 second range you select in the preview. |
+Exports are in `data/clips/`. The saved live video and logs are under `data/recordings/<job_id>/`. Capture starts after detection, so the saved video can begin partway through a broadcast. To diagnose capture failures, check `recorder.log` in the job directory. Adjust the segment target with `LIVE_SEGMENT_SECONDS` (30–600 seconds) and the storage location with `MOMENTRAID_DATA_DIR`. Optional Telegram alerts require both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 
-Exports are 720 × 1280 H.264 MP4s. For gameplay with important UI across the frame, use the full gameplay layout with a blurred background. For a filled vertical frame, use the adjustable crop or let the automatic crop estimate the active area once per clip. A custom headline is optional. Review automatic picks before posting. A quiet payoff can be missed, and fast camera movement or menus can rank highly. Previously exported clips remain available in the library after an update.
-
-## Live timing, files, and controls
-
-- **When clips appear** — FFmpeg writes roughly two-minute segments. The offline editor can start as soon as the first segment closes, so allow about two minutes from the start of **capture**, plus processing time. FFmpeg splits on keyframes, which can change the timing. Set `LIVE_SEGMENT_SECONDS` in `.env` to adjust the target between 30 and 600 seconds.
-- **Saved files** — Exports go under `data/clips/`. Once the stream ends, the captured footage is joined into `data/recordings/<job_id>/full_stream.mkv`. Capture starts after detection succeeds, so the saved recording may begin partway through the broadcast. Logs are alongside the recording. `MOMENTRAID_DATA_DIR` can point to a different storage location.
-- **Retries** — A capture that fails or is interrupted before saving a clip can be retried once on a later check if that broadcast is still live.
-- **Stop a job** — In **Processing activity**, select **Stop recording** or **Cancel processing**. Stopping a recording also pauses creator monitoring. A render already in progress can take time to finish stopping. Previously saved clips remain available.
-- **Change the watchlist** — **Pause** stops checks and requests a stop for current recordings. **Resume** resumes polling. **Remove** deletes the watchlist entry and stops its recordings while keeping saved clips.
-- **Optional alerts** — Set both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` to get messages when a stream is detected, a clip is ready, or a job completes.
-
-For a test without a live channel, first finish an authorized upload of at least 40 seconds and select **Try live clip demo (saved video)**. It replays short chunks into the same local editor so you can see an MP4 appear while the simulated recording is still running.
-
-## Hosting and troubleshooting
-
-MomentRaid needs a running host with sufficient storage, CPU, and bandwidth. Keep the server running while recording. Closing the dashboard tab leaves server-side work running. Codespaces can suspend and usage can incur charges. Keep the forwarded port **Private** in Codespaces. The app binds to `127.0.0.1` by default on a regular computer. Use an authenticated private connection for remote access and keep `.env` out of Git.
-
-- **Missing Python packages** — Activate your virtual environment and run `python -m pip install -r requirements.txt`.
-- **FFmpeg cannot be found** — Install FFmpeg and run `ffmpeg -version` and `ffprobe -version` to check both commands are on your PATH.
-- **Creator is live but there is no video** — Check **Processing activity** and `data/recordings/<job_id>/recorder.log`. For clip editing issues during capture, inspect `live_processing.log` in the same folder if present.
-- **YouTube watchlist quota error** — Check the project's quota, reduce the number of watched channels, or wait for quota to reset.
-- **Testing the app without platform keys** — The test suite uses synthetic footage and simulated provider responses. Install the test packages and run it with FFmpeg available.
+Keep Codespaces port 8000 **Private**. Codespaces can suspend and incur charges. MomentRaid has no login system, so use an authenticated private connection for remote access.
 
 ```sh
 python -m pip install -r requirements.txt pytest httpx
 python -m pytest -q
 ```
-
-Use MomentRaid for your own broadcasts or footage you are permitted to capture, edit, and reuse. Review the platform's terms alongside any permission from a creator.
 
 MIT licensed.

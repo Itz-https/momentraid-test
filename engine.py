@@ -13,6 +13,9 @@ from PIL import Image, ImageDraw, ImageFont
 from auto_focus import auto_focus
 
 
+FACE_CAM_PRESETS = ("top-left", "top-right", "bottom-left", "bottom-right")
+
+
 class ProcessingError(RuntimeError):
     pass
 
@@ -156,12 +159,14 @@ def create_overlay(destination: Path, creator: str, headline: str):
 
 def render_short(source: Path, destination: Path, start: float, length: float,
                  creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
-                 layout: str = "blur", focus: float = 50) -> None:
-    """Render a 720x1280 Short with the full scene or a controllable portrait crop."""
-    if layout not in ("blur", "focus", "auto"):
+                 layout: str = "blur", focus: float = 50, facecam: str = "top-left") -> None:
+    """Render a 720x1280 Short in the requested layout."""
+    if layout not in ("blur", "focus", "auto", "split"):
         raise ValueError("Unknown output layout")
     if not math.isfinite(focus) or not 0 <= focus <= 100:
         raise ValueError("Focus must be from 0 to 100")
+    if layout == "split" and facecam not in FACE_CAM_PRESETS:
+        raise ValueError("Choose a facecam corner")
     if layout == "auto":
         focus = auto_focus(source, start, length)
         layout = "focus"
@@ -174,7 +179,25 @@ def render_short(source: Path, destination: Path, start: float, length: float,
         filter_graph = (
             "[0:v]scale=720:1280:force_original_aspect_ratio=increase,"
             f"crop=720:1280:x='(iw-ow)*{offset:.3f}':y='(ih-oh)/2',setsar=1[composed];"
-            "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
+        )
+    elif layout == "split":
+        # Treat roughly the selected corner's outer third as the embedded webcam.
+        x = "iw-ow" if facecam.endswith("right") else "0"
+        y = "ih-oh" if facecam.startswith("bottom") else "0"
+        filter_graph = (
+            "[0:v]split=3[corner][game_background][game_foreground];"
+            "[corner]crop=w='max(2,trunc(iw*0.30/2)*2)':"
+            f"h='max(2,trunc(ih*0.34/2)*2)':x={x}:y={y},"
+            "scale=720:480:force_original_aspect_ratio=increase,"
+            "crop=720:480,setsar=1,format=yuv420p[webcam];"
+            "[game_background]scale=180:200:force_original_aspect_ratio=increase,"
+            "crop=180:200,boxblur=10:2,eq=brightness=-0.12,"
+            "scale=720:800,setsar=1,format=yuv420p[play_backdrop];"
+            "[game_foreground]scale=720:560:force_original_aspect_ratio=decrease:"
+            "force_divisible_by=2,setsar=1[game];"
+            # Center the full scene above the branding and headline area.
+            "[play_backdrop][game]overlay=(W-w)/2:(560-h)/2[gameplay];"
+            "[webcam][gameplay]vstack=inputs=2[composed];"
         )
     else:
         # Blurred background retains HUD, facecam and the entire gameplay frame.
@@ -184,12 +207,13 @@ def render_short(source: Path, destination: Path, start: float, length: float,
             "crop=720:1280,boxblur=25:4[bg];"
             "[fg0]scale=720:720:force_original_aspect_ratio=decrease,setsar=1[fg];"
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
-            "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
         )
+    filter_graph += "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
     cmd = [
         "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
         "-ss", str(start), "-t", str(length), "-i", str(source), "-i", str(overlay),
-        "-filter_complex", filter_graph, "-map", "[out]", "-map", "0:a?",
+        "-filter_complex_threads", "2", "-filter_complex", filter_graph,
+        "-map", "[out]", "-map", "0:a?",
         "-t", str(length), "-r", "30", "-c:v", "libx264", "-preset", "veryfast",
         "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart", "-shortest", str(destination),
@@ -204,7 +228,8 @@ def render_short(source: Path, destination: Path, start: float, length: float,
 
 def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5,
                     on_clip=None, layout: str = "blur",
-                    focus: float = 50, headline: str = "LIVE HIGHLIGHT") -> list[dict]:
+                    focus: float = 50, headline: str = "LIVE HIGHLIGHT",
+                    facecam: str = "top-left") -> list[dict]:
     duration = ffprobe_duration(source)
     curve = energy_curve(source)
     picks = choose_highlights(curve, duration, count=count)
@@ -214,7 +239,7 @@ def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5
     for n, (start, length, score) in enumerate(picks, 1):
         destination = output_dir / f"highlight_{n:02d}.mp4"
         render_short(source, destination, start, length, creator, headline,
-                     layout=layout, focus=focus)
+                     layout=layout, focus=focus, facecam=facecam)
         result = {"name": destination.name, "path": str(destination), "start": round(start, 1),
                   "length": round(length, 1), "score": round(score, 5)}
         results.append(result)

@@ -150,7 +150,7 @@ def select_montage_segments(scores: list[float], duration: float, *, max_segment
 def make_montage(source: Path, output_dir: Path, creator: str,
                  *, layout: str = "auto", focus: float = 50,
                  headline: str = "BEST GAMING MOMENTS",
-                 on_clip=None) -> list[dict]:
+                 on_clip=None, facecam: str = "top-left") -> list[dict]:
     """Analyze a video and produce ONE multi-cut edited Short plus JSON timestamps.
 
     The existing clip-library callback receives one standard clip dictionary.
@@ -173,7 +173,7 @@ def make_montage(source: Path, output_dir: Path, creator: str,
             dest=tmp / f"cut_{i:02d}.mp4"
             label = headline if i == 0 else f"MOMENT {i + 1} / {len(picks)}"
             render_short(source, dest, shot["start"], shot["duration"], creator,
-                         label, layout=layout, focus=focus)
+                         label, layout=layout, focus=focus, facecam=facecam)
             segments.append(dest)
         # All clips share encoder, dimensions and audio properties because each
         # is rendered using the same function. Stream-copy concat saves CPU.
