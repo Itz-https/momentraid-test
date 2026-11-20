@@ -181,21 +181,20 @@
 <body>
 <header class="topbar">
   <div class="shell">
-    <a href="#library" class="brand"><span class="mark" aria-hidden="true">↯</span><span>Moment<span class="brand-accent">Raid</span></span></a>
+    <a href="#watch" class="brand"><span class="mark" aria-hidden="true">↯</span><span>Moment<span class="brand-accent">Raid</span></span></a>
     <nav aria-label="Workspace">
-      <a href="#library" data-nav="library" aria-current="page">Library</a>
-      <a href="#create" data-nav="create">Create</a>
-      <a href="#watch" data-nav="watch">Watchlist</a>
+      <a href="#watch" data-nav="watch" aria-current="page">Watchlist</a>
+      <a href="#library" data-nav="library">Clip Library</a>
       <a href="#activity" data-nav="activity">Activity</a>
     </nav>
     <span id="engine">Checking engine</span>
   </div>
 </header>
 <main class="shell">
-  <section class="screen" id="library" data-screen aria-labelledby="libraryTitle">
+  <section class="screen" id="library" data-screen aria-labelledby="libraryTitle" hidden>
     <div class="screen-heading">
       <div><h1 id="libraryTitle" tabindex="-1">Clip library</h1><p id="clipped">Loading exports…</p></div>
-      <a class="button primary" href="#create">Create clips</a>
+      <a class="button" href="#watch">Back to Watchlist</a>
     </div>
     <nav class="library-nav" aria-label="Saved media"><a href="#library" aria-current="page">Clips</a><a href="#recordingsPanel">Source videos</a></nav>
     <div id="clips" class="clips"><div class="empty">Loading clips…</div></div>
@@ -235,7 +234,8 @@
     </div>
   </section>
 
-  <section class="screen screen-narrow" id="create" data-screen aria-labelledby="createTitle" hidden>
+  <!-- Keep legacy import form hidden for backwards compatibility with existing saved uploads. -->
+  <section class="screen screen-narrow" id="create" aria-labelledby="createTitle" hidden>
     <div class="screen-heading"><div><h1 id="createTitle" tabindex="-1">Create clips</h1><p>Turn a recording into vertical MP4s.</p></div></div>
         <form id="upload" class="panel inline-form">
           <div class="upload-zone">
@@ -294,8 +294,8 @@
         </form>
   </section>
 
-  <section class="screen screen-narrow" id="watch" data-screen aria-labelledby="watchTitle" hidden>
-    <div class="screen-heading"><div><h1 id="watchTitle" tabindex="-1">Creator watchlist</h1><p id="watched">Loading creators…</p></div></div>
+  <section class="screen" id="watch" data-screen aria-labelledby="watchTitle">
+    <div class="screen-heading"><div><h1 id="watchTitle" tabindex="-1">Live Control Room</h1><p id="watched">Loading creators…</p></div></div>
     <div class="panel">
         <div id="channels" class="row-list"><div class="empty">Loading creators…</div></div>
         <p id="liveTiming" class="hint"></p>
@@ -323,13 +323,7 @@
               <button class="button primary full-width" type="submit">Start monitoring</button>
             </form>
           </details>
-          <details class="divider">
-            <summary>Live replay demo</summary>
-            <div class="advanced-content">
-              <p class="hint">Replay a saved upload as a simulated livestream.</p>
-              <button class="button" type="button" id="liveDemoButton">Start demo</button>
-            </div>
-          </details>
+
         </div>
     </div>
   </section>
@@ -445,7 +439,7 @@
 
   function showScreen(moveFocus = false) {
     const requested = document.getElementById(location.hash.slice(1));
-    const screen = requested?.matches('[data-screen]') ? requested : $('library');
+    const screen = requested?.matches('[data-screen]') ? requested : $('watch');
     const activeNav = screen.id === 'recordingsPanel' ? 'library' : screen.id;
     for (const section of document.querySelectorAll('[data-screen]')) section.hidden = section !== screen;
     for (const link of document.querySelectorAll('[data-nav]')) {
@@ -1305,21 +1299,6 @@
       addCreatorCrop.setCrop(null);
       updateCreatorLayout(addCreator);
       $('addCreatorPanel').open = false;
-      refresh();
-    } catch (error) {
-      notify(error.message);
-    } finally {
-      button.disabled = false;
-    }
-  });
-
-  $('liveDemoButton').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      const result = await send('/api/demo/live');
-      notify(result.message || 'Local live replay started.');
-      location.hash = 'activity';
       refresh();
     } catch (error) {
       notify(error.message);
