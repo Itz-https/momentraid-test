@@ -1,5 +1,6 @@
 """Watchlist-first activity timeline: migration, timestamps, clip publication and safety."""
 import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -10,6 +11,10 @@ import app as service
 @pytest.fixture
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "DB_PATH", tmp_path / "activity.sqlite3")
+    monkeypatch.setattr(service, "stop_event", threading.Event())
+    monkeypatch.setattr(service, "checking_channels", set())
+    monkeypatch.setattr(service, "cancel_events", {})
+    monkeypatch.setattr(service, "recorder_processes", {})
     service.setup_db()
     return tmp_path
 
