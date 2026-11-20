@@ -21,6 +21,7 @@ MIN_CLIP_SECONDS = 5
 MAX_CLIP_SECONDS = 60
 MIN_SCORE = 0.75
 MAX_PROPOSALS = 12
+_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 _EDITOR_PROMPT = """You are reviewing stream footage for short vertical highlights.
 Find only moments that make sense on their own and have a clear outcome. A moment
@@ -49,6 +50,48 @@ class PreviewInterval:
     source_start: float
     preview_start: float
     duration: float
+
+
+def _validate_gemini_settings(api_key: str, model: str) -> None:
+    if not api_key.strip():
+        raise ProcessingError("Set GEMINI_API_KEY to use Gemini video review.")
+    if not re.fullmatch(r"gemini-[\w.-]{1,80}", model, flags=re.ASCII):
+        raise ProcessingError("Set QUALITY_MODEL to a valid Gemini model name.")
+
+
+def _check_gemini_status(status: int, action: str) -> None:
+    if status == 200:
+        return
+    message = {
+        400: f"Gemini rejected the {action} request. Check the configured model and API key.",
+        401: "Gemini did not accept the configured API key.",
+        403: "Gemini denied access. Check the API key and project permissions.",
+        404: "Gemini could not find the configured model.",
+        429: "Gemini quota or rate limit reached. Try again later.",
+    }.get(status, f"Gemini {action} failed (HTTP {status}).")
+    raise ProcessingError(message)
+
+
+def check_quality_connection(api_key: str, model: str = DEFAULT_MODEL) -> None:
+    """Check Gemini model access and text generation support without sending footage."""
+    _validate_gemini_settings(api_key, model)
+    try:
+        response = requests.get(
+            f"{_MODELS_URL}/{model}",
+            headers={"x-goog-api-key": api_key.strip()}, timeout=(5, 10),
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        raise ProcessingError("Could not reach Gemini or its connection check timed out.") from None
+    _check_gemini_status(response.status_code, "connection check")
+    try:
+        methods = response.json()["supportedGenerationMethods"]
+        if not isinstance(methods, list) or any(not isinstance(method, str) for method in methods):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise ProcessingError("Gemini did not return valid model capabilities.") from None
+    if "generateContent" not in methods:
+        raise ProcessingError("The configured Gemini model does not support generateContent.")
 
 
 def _source_ranges(duration: float) -> list[tuple[float, float]]:
@@ -140,21 +183,13 @@ def _review(preview: Path, intervals: list[PreviewInterval], api_key: str, model
     }
     try:
         response = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            headers={"x-goog-api-key": api_key}, json=payload, timeout=(10, 120),
+            f"{_MODELS_URL}/{model}:generateContent",
+            headers={"x-goog-api-key": api_key.strip()}, json=payload, timeout=(10, 120),
             allow_redirects=False,
         )
     except requests.RequestException:
         raise ProcessingError("Could not reach Gemini or its video review timed out.") from None
-    if response.status_code != 200:
-        message = {
-            400: "Gemini rejected the video review request. Check the configured model and API key.",
-            401: "Gemini did not accept the configured API key.",
-            403: "Gemini denied access. Check the API key and project permissions.",
-            404: "Gemini could not find the configured model.",
-            429: "Gemini quota or rate limit reached. Try again later.",
-        }.get(response.status_code, f"Gemini video review failed (HTTP {response.status_code}).")
-        raise ProcessingError(message)
+    _check_gemini_status(response.status_code, "video review")
     try:
         candidate = response.json()["candidates"][0]
         if candidate.get("finishReason") != "STOP":
@@ -222,10 +257,7 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
                             on_clip: Callable[[dict], None] | None = None) -> list[dict]:
     """Review a bounded preview, then export supported events from the original."""
     facecam_crop = validate_facecam_crop(facecam_crop)
-    if not api_key:
-        raise ProcessingError("Set GEMINI_API_KEY to use Gemini video review.")
-    if not re.fullmatch(r"gemini-[\w.-]{1,80}", model, flags=re.ASCII):
-        raise ProcessingError("Set QUALITY_MODEL to a valid Gemini model name.")
+    _validate_gemini_settings(api_key, model)
     if not 1 <= count <= MAX_PROPOSALS:
         raise ProcessingError(f"Select between 1 and {MAX_PROPOSALS} quality clips.")
 

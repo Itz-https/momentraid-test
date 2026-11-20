@@ -1,6 +1,6 @@
 # MomentRaid Live
 
-Watch Twitch and YouTube creators you have permission to record. MomentRaid starts capturing when it detects a supported broadcast and saves vertical highlights while the stream is running. Preview and download the clips in **Clip library** to post yourself.
+Watch Twitch and YouTube creators you have permission to record. MomentRaid starts capturing when it detects a supported broadcast and saves vertical highlights while the stream is running. Preview and download the clips in **Library** to post yourself.
 
 ## Install
 
@@ -22,26 +22,28 @@ Copy `.env.example` to `.env`. Set credentials for the platform and restart Mome
 - **Twitch** — Register a developer app and set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. Enter a username or channel URL. MomentRaid checks about every two minutes. [Twitch Developer Console](https://dev.twitch.tv/console/apps)
 - **YouTube** — Enable YouTube Data API v3 and set `YOUTUBE_API_KEY`. Enter an `@handle`, channel ID, channel URL, or a supported YouTube video or live URL. A video link resolves to its creator. Checks run about every 20 minutes per channel, and manual checks count toward your project’s search quota. [Google Cloud Console](https://console.cloud.google.com/) · [YouTube API quota](https://developers.google.com/youtube/v3/determine_quota_cost)
 
-Open **Watchlist → Add creator**, choose the platform, confirm recording and reuse permission, and select **Start monitoring**. Use **Check live status now** to check a creator who is already streaming. **Recording** appears after capture receives video. Leave the server running. With the default 120-second segments, the first clip can start processing about two minutes after capture begins. Keyframe spacing and encoding can add time.
+Open **Watchlist → Add creator**, choose the platform, confirm recording and reuse permission, and select **Start monitoring**. Use **Check now** to check a creator who is already streaming. **Recording** appears after capture receives video. Leave the server running. With the default 120-second segments, the first clip can start processing about two minutes after capture begins. Keyframe spacing and encoding can add time.
 
 MomentRaid uses Streamlink and FFmpeg for capture. YouTube may return `LOGIN_REQUIRED` in Codespaces even when live detection succeeds. If that happens, try your own Twitch stream or import a recording supplied by the creator.
 
 ## Make and manage clips
 
-- **New clips** imports MP4, MOV, MKV, and WebM recordings up to 2 GiB. Under **Clip settings**, **Auto highlight reel** uses audio activity and visual changes, **Separate highlights** uses audio activity, and **Choose exact moment** lets you set the start and end. Review automatic picks before posting.
-- **Clip library** previews and downloads 720 × 1280 H.264 MP4s. **Delete clip** permanently removes the chosen export. **Source videos → Delete source video** removes a finished job’s saved source and keeps its exported clips.
-- **Processing activity** shows jobs and lets you stop a capture or cancel an import. Stopping a capture also pauses the creator. **Pause** and **Remove** in the watchlist stop active captures and keep saved clips.
+- **Create** imports MP4, MOV, MKV, and WebM recordings up to 2 GiB. Under **Clip settings**, **Auto highlight reel** uses audio activity and visual changes, **Separate highlights** uses audio activity, and **Choose exact moment** lets you set the start and end. Review automatic picks before posting.
+- **Library → Clips** previews and downloads 720 × 1280 H.264 MP4s. Each clip shows when it was saved in your browser’s time zone and where it starts in the source recording. Use **Cut list** for individual moments in a reel. **Delete clip** permanently removes the chosen export. **Source videos → Delete source video** removes a finished job’s saved source and keeps its exported clips.
+- **Activity** shows jobs and lets you stop a capture or cancel an import. Stopping a capture also pauses the creator. **Pause** and **Remove** in the watchlist stop active captures and keep saved clips.
 - **Watchlist → Live replay demo → Start demo** uses a completed import of at least 40 seconds to show how clips appear during capture. It works without platform keys.
 
 ## Set the facecam crop
 
-1. In the creator’s **Clip settings**, choose **Facecam above gameplay → Manual crop**. Select a **Captured frame** and choose **Load frame**. Try another frame number to sample earlier or later, or load it again after capture advances. If there’s no captured frame yet, choose a **Local reference image or video** with the stream’s framing. In **New clips**, the editor uses the selected recording’s own preview, with **Preview time** to find a clear frame.
-2. Draw a square around the facecam. Drag inside the box to move it or drag its corner to resize it, then select **Use this square**. The top panel shows the crop and the lower panel fits the full original video frame.
-3. Choose **Save settings** for a creator or **Generate clips** for an import. A creator’s saved crop applies to future clips, including upcoming completed segments of a running capture. Choose **Corner preset** to clear the custom crop and use a preset corner, or choose the full-video layout for footage without a facecam.
+1. Under **Clip settings**, choose **Facecam above gameplay**. For a creator, use **Captured frame** and **Load frame** to sample different points or refresh as capture advances. You can also select a **Local reference image or video** with matching stream framing. In **Create**, use **Preview time** to find a clear frame in the original recording.
+2. Drag to draw a rectangle around the facecam, or use **Start with rectangle**. Drag inside the rectangle to move it, or drag its lower-right handle to adjust the width and height. **Clear selection** lets you start over. The top panel shows the crop and the lower panel fits the full original video frame.
+3. Select **Save settings** for a creator or **Generate clips** for an import. A creator’s saved framing applies to future clips, including upcoming segments of a running capture. For footage without a facecam, choose the full-video layout.
 
 ## Optional Gemini review
 
-Set `GEMINI_API_KEY` in `.env`, restart the app, and enable **Use Gemini to help rank highlights** in the import or creator’s clip settings. Enable it only with permission to share the footage with Google. API charges and quotas can apply. `QUALITY_MODEL` defaults to `gemini-3.8-flash`.
+Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Activity → Gemini review → Connection and model**, **Test connection** uses your key to look up the configured model. The check sends zero footage. [Get a Gemini API key](https://aistudio.google.com/api-keys)
+
+Enable **Use Gemini to help rank highlights** in the import or creator’s clip settings only with permission to share the footage with Google. API charges and quotas can apply. **Configured** means the server has a key. Job-specific messages such as **Reviewing footage**, **Highlights selected**, **No highlight selected**, **Review failed**, and **Review paused** show the review’s progress and outcome. Try a short, authorized recording to verify video review with your key.
 
 Gemini receives only a compressed audio/video preview. It covers the whole source or live segment up to 150 seconds, or sends three spaced 50-second excerpts from longer footage. The reviewer looks for a lead-in, action, and clear payoff. It may accept zero clips. MomentRaid renders accepted cuts from the original video on your host.
 

@@ -34,7 +34,7 @@ from facecam_preview import PreviewError, channel_facecam_preview
 from montage import make_montage
 from live_engine import (closed_segments, watch_closed_segments, render_live_segment,
                          DEFAULT_SEGMENT_SECONDS)
-from quality_editor import DEFAULT_MODEL, make_quality_highlights
+from quality_editor import DEFAULT_MODEL, check_quality_connection, make_quality_highlights
 from storage import StorageError, delete_clip as delete_saved_clip, delete_recording as delete_saved_recording, recording_size
 
 ROOT = Path(__file__).parent.resolve()
@@ -124,7 +124,10 @@ def request_job_stop(job_id: str) -> None:
 
 
 def finish_stopped_job(job_id: str) -> None:
-    modify("UPDATE jobs SET status='cancelled', ended=?,error='Stopped by user' WHERE id=?",
+    modify("""UPDATE jobs SET status='cancelled',ended=?,error='Stopped by user',
+              quality_status=CASE WHEN quality_status IN ('waiting','reviewing') THEN 'paused' ELSE quality_status END,
+              quality_message=CASE WHEN quality_status IN ('waiting','reviewing') THEN 'This job was stopped.' ELSE quality_message END
+              WHERE id=?""",
            (utcnow(), job_id))
 
 
@@ -197,6 +200,8 @@ def setup_db():
         for table, definitions in (
             ("channels", settings_columns),
             ("jobs", (*settings_columns, ("quality_windows", "INTEGER NOT NULL DEFAULT 0"),
+                      ("quality_status", "TEXT NOT NULL DEFAULT ''"),
+                      ("quality_message", "TEXT NOT NULL DEFAULT ''"),
                       ("clips_published", "INTEGER NOT NULL DEFAULT 0"))),
             ("clips", (("title", "TEXT NOT NULL DEFAULT ''"), ("reason", "TEXT NOT NULL DEFAULT ''"))),
         ):
@@ -208,7 +213,11 @@ def setup_db():
                 db.execute("""UPDATE jobs SET clips_published=(
                               SELECT COUNT(*) FROM clips WHERE clips.job_id=jobs.id)""")
         # A restart interrupts in-progress work: show this rather than leaving a fake running state.
-        db.execute("UPDATE jobs SET status='interrupted', error='App stopped or restarted while this job was running' WHERE status IN ('recording','processing','queued','analyzing','scanning','stopping')")
+        db.execute("""UPDATE jobs SET status='interrupted',error='App stopped or restarted while this job was running',
+                      quality_status=CASE WHEN quality_status IN ('waiting','reviewing') THEN 'paused' ELSE quality_status END,
+                      quality_message=CASE WHEN quality_status IN ('waiting','reviewing')
+                                           THEN 'MomentRaid restarted before this review finished.' ELSE quality_message END
+                      WHERE status IN ('recording','processing','queued','analyzing','scanning','stopping')""")
 
 
 def select(sql, params=()):
@@ -219,6 +228,20 @@ def select(sql, params=()):
 def modify(sql, params=()):
     with connect() as db:
         return db.execute(sql, params).rowcount
+
+
+def set_quality_status(job_id: str, status: str, message: str) -> None:
+    modify("""UPDATE jobs SET quality_status=?,quality_message=?
+              WHERE id=? AND quality_ai=1 AND status IN ('recording','processing','analyzing')""",
+           (status, message, job_id))
+
+
+def set_quality_selection(job_id: str, count: int) -> None:
+    if count > 0:
+        message = "1 highlight selected." if count == 1 else f"{count} highlights selected."
+        set_quality_status(job_id, "selected", message)
+    else:
+        set_quality_status(job_id, "no_highlight", "No complete highlights found in the reviewed footage.")
 
 
 def validate_clip_settings(layout: str, facecam: str, quality_ai: bool, *, upload=False) -> None:
@@ -480,19 +503,21 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
     if cancelled(job_id):
         finish_stopped_job(job_id)
         return
-    modify("UPDATE jobs SET status='processing', recording=? WHERE id=? AND status NOT IN ('stopping','cancelled')",
-           (str(video), job_id))
+    modify("UPDATE jobs SET status=?,recording=? WHERE id=? AND status NOT IN ('stopping','cancelled')",
+           ("analyzing" if quality_ai else "processing", str(video), job_id))
     def on_clip(item):
         if save_clip_if_running(job_id, item):
             notification(f"MomentRaid clip ready for {creator}.")
     try:
         check_not_cancelled(job_id)
         if quality_ai:
+            set_quality_status(job_id, "reviewing", "Reviewing a video and audio preview.")
             clips = make_quality_highlights(
                 video, CLIPS / job_id, creator, GEMINI_API_KEY,
                 layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop, headline=headline,
                 model=QUALITY_MODEL, check_active=lambda: check_not_cancelled(job_id), on_clip=on_clip,
             )
+            set_quality_selection(job_id, len(clips))
         else:
             clips = make_montage(video, CLIPS / job_id, creator, layout=layout, focus=focus,
                                  headline=headline, facecam=facecam, facecam_crop=facecam_crop, on_clip=on_clip)
@@ -504,8 +529,11 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
         if cancelled(job_id):
             finish_stopped_job(job_id)
         else:
+            message = str(exc)[:1500]
+            if quality_ai:
+                set_quality_status(job_id, "error", message)
             modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
-                   (str(exc)[:1500], utcnow(), job_id))
+                   (message, utcnow(), job_id))
     finally:
         if cancelled(job_id):
             finish_stopped_job(job_id)
@@ -595,6 +623,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
     delays and slow renders must never block stream capture.
     """
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        set_quality_status(job_id, "paused", "FFmpeg is required to record footage for review.")
         modify("UPDATE jobs SET status='failed', ended=?, error='FFmpeg/ffprobe not found' WHERE id=?",
                (utcnow(), job_id))
         return
@@ -666,18 +695,27 @@ def record_job(job_id: str, stream_url: str, creator: str):
                                    "Recording continues.")
                 log_issue(quality_warning)
                 modify("UPDATE jobs SET error=? WHERE id=?", (quality_warning, job_id))
+                set_quality_status(job_id, "paused", quality_warning)
                 return
+            set_quality_status(job_id, "reviewing", "Reviewing a recorded segment.")
+        previous_count = live_clips[0]
         try:
             render_live_segment(source, index, offset, CLIPS / job_id, creator,
                                 **current_framing(),
                                 quality_picker=pick_quality if quality_ai else None,
                                 on_clip=add_live_clip)
+            if quality_ai:
+                if quality_warning:
+                    modify("UPDATE jobs SET error='' WHERE id=? AND error=?", (job_id, quality_warning))
+                    quality_warning = ""
+                set_quality_selection(job_id, live_clips[0] - previous_count)
         except (ProcessingError, OSError) as exc:
             if not quality_ai:
                 raise
             quality_warning = str(exc)[:500]
             log_issue(quality_warning)
             modify("UPDATE jobs SET error=? WHERE id=?", (quality_warning, job_id))
+            set_quality_status(job_id, "error", quality_warning)
 
     with control_lock:
         capture_threads[job_id] = threading.current_thread()
@@ -756,11 +794,17 @@ def record_job(job_id: str, stream_url: str, creator: str):
         if cancelled(job_id):
             finish_stopped_job(job_id)
         elif stop_event.is_set():
+            if quality_ai:
+                set_quality_status(job_id, "paused", "MomentRaid stopped before the next review finished.")
             modify("UPDATE jobs SET status='interrupted', ended=?, error=? WHERE id=?",
                    (utcnow(), "App stopped while recording or processing", job_id))
         else:
             log_issue(str(exc))
-            modify("UPDATE jobs SET status='failed', ended=?, error=? WHERE id=?",
+            modify("""UPDATE jobs SET status='failed',ended=?,error=?,
+                      quality_status=CASE WHEN quality_status IN ('waiting','reviewing') THEN 'paused' ELSE quality_status END,
+                      quality_message=CASE WHEN quality_status IN ('waiting','reviewing')
+                                           THEN 'Capture stopped before the review finished.' ELSE quality_message END
+                      WHERE id=?""",
                    (utcnow(), str(exc)[:1500], job_id))
     finally:
         for proc in (proc_ffmpeg, proc_stream):
@@ -831,10 +875,12 @@ def record_detected_stream(channel: dict, live: dict) -> str | None:
         options = db.execute("SELECT layout,facecam,quality_ai,facecam_crop FROM channels WHERE id=?",
                              (channel_id,)).fetchone()
         db.execute("""INSERT INTO jobs(id,channel_id,creator,platform,stream_id,stream_url,title,status,started,
-                                       layout,facecam,quality_ai,facecam_crop)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                       layout,facecam,quality_ai,facecam_crop,quality_status,quality_message)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (job_id, channel_id, channel["handle"], channel["platform"],
-                    live["id"], live["url"], live["title"], "recording", utcnow(), *options))
+                    live["id"], live["url"], live["title"], "recording", utcnow(), *options,
+                    "waiting" if options["quality_ai"] else "",
+                    "Waiting for the first recorded segment." if options["quality_ai"] else ""))
         return job_id
 
 
@@ -859,6 +905,7 @@ def perform_channel_check(channel: dict) -> None:
                 daemon=True, name=f"record-{job_id}",
             ).start()
         except RuntimeError:
+            set_quality_status(job_id, "paused", "Capture could not start.")
             modify("UPDATE jobs SET status='failed',ended=?,error=? WHERE id=?",
                    (utcnow(), "Could not start the recording worker", job_id))
             raise
@@ -918,7 +965,9 @@ def index():
 def overview():
     jobs = select("""SELECT id,channel_id,creator,platform,stream_id,stream_url,title,status,
                             started,ended,recording,layout,facecam,quality_ai,facecam_crop,
-                            CASE WHEN platform='upload' AND status IN ('failed','interrupted')
+                            quality_status,quality_message,
+                            CASE WHEN platform='upload' AND quality_ai=0
+                                 AND status IN ('failed','interrupted')
                                  AND (stream_id='ai' OR error LIKE '%Gemini%' OR error LIKE '%AI Story%')
                                  THEN 'Previously saved upload. Upload the source again to process it locally.'
                                  ELSE error END AS error
@@ -951,7 +1000,8 @@ def overview():
         "jobs": jobs,
         "recordings": recordings,
         "clips": select("""SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,
-                                   clips.created,jobs.creator,clips.title,clips.reason,
+                                   clips.created,jobs.creator,jobs.platform,jobs.title AS source_title,
+                                   clips.title,clips.reason,
                                    CASE WHEN clips.path LIKE '%ai_story_reel.mp4' THEN 2
                                         WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1
                                         ELSE 0 END AS montage,
@@ -961,10 +1011,22 @@ def overview():
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
                    "ffmpeg": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
                    "quality_ai": bool(GEMINI_API_KEY), "quality_max_windows": QUALITY_MAX_WINDOWS,
+                   "quality_model": QUALITY_MODEL,
                    "interval_youtube_minutes": YOUTUBE_CHECK_SECONDS // 60,
                    "interval_twitch_seconds": TWITCH_CHECK_SECONDS,
                    "live_segment_seconds": LIVE_SEGMENT_SECONDS},
     }
+
+
+@app.post("/api/quality/check")
+def test_gemini_connection():
+    if not GEMINI_API_KEY:
+        raise HTTPException(400, "Set GEMINI_API_KEY in .env and restart MomentRaid.")
+    try:
+        check_quality_connection(GEMINI_API_KEY, QUALITY_MODEL)
+    except ProcessingError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"ok": True, "model": QUALITY_MODEL}
 
 
 @app.post("/api/demo/live")
@@ -1163,11 +1225,12 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
                 raise HTTPException(400, "End time exceeds the video duration")
         with connect() as db:
             db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording,stream_id,
-                                           layout,facecam,quality_ai,facecam_crop)
-                          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                           layout,facecam,quality_ai,facecam_crop,quality_status,quality_message)
+                          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued",
                         utcnow(), str(path), mode, layout, facecam, int(quality_ai),
-                        encode_facecam_crop(crop)))
+                        encode_facecam_crop(crop), "waiting" if quality_ai else "",
+                        "Waiting for video review." if quality_ai else ""))
         if mode == "manual":
             processor = safe_process_manual_job
             args = (job_id, path, Path(name).stem[:30], start, end, layout, focus, headline, facecam, crop)

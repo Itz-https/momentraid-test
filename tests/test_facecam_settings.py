@@ -139,6 +139,9 @@ def test_active_capture_uses_updated_crop_on_next_segment(workspace, monkeypatch
                 raise service.subprocess.TimeoutExpired("synthetic capture", timeout)
             return self.returncode
 
+        def terminate(self):
+            capture_finished.set()
+
     monkeypatch.setattr(service.subprocess, "Popen", lambda *args, **kwargs: OpenCapture())
     crops = []
     change_results = []
@@ -171,6 +174,29 @@ def test_active_capture_uses_updated_crop_on_next_segment(workspace, monkeypatch
     assert change_results[0].status_code == 200, change_results[0].text
     assert crops == [CROP, updated]
     assert service.select("SELECT status FROM jobs WHERE id=?", (job_id,)) == [{"status": "done"}]
+
+
+def test_facecam_preview_route_returns_uncached_jpeg(workspace, monkeypatch):
+    jpeg = b"\xff\xd8\xffpreview\xff\xd9"
+
+    def preview(connect, root, channel_id, frame):
+        assert connect is service.connect
+        assert root == service.CHUNKS
+        if channel_id == "missing":
+            raise service.PreviewError(404, "No preview is available")
+        assert channel_id == "creator"
+        assert frame == 2
+        return jpeg
+
+    monkeypatch.setattr(service, "channel_facecam_preview", preview)
+    result = workspace.get("/api/channels/creator/facecam-preview?frame=2", follow_redirects=False)
+    assert result.status_code == 200, result.text
+    assert result.content == jpeg
+    assert result.headers["Content-Type"] == "image/jpeg"
+    assert result.headers["Cache-Control"] == "no-store"
+    missing = workspace.get("/api/channels/missing/facecam-preview")
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["detail"] == "No preview is available"
 
 
 @pytest.mark.parametrize(("mode", "chunked", "processor"), [

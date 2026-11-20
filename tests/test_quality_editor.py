@@ -125,3 +125,76 @@ def test_quality_error_does_not_expose_provider_details(tmp_path, monkeypatch):
                        editor.DEFAULT_MODEL, 1)
     assert "super-secret-key" not in str(failure.value)
     assert failure.value.__suppress_context__
+
+
+def test_connection_check_requests_only_model_metadata(monkeypatch):
+    calls = []
+
+    def fake_get(url, *, headers, timeout, allow_redirects):
+        assert url == f"https://generativelanguage.googleapis.com/v1beta/models/{editor.DEFAULT_MODEL}"
+        assert headers == {"x-goog-api-key": "test-key"}
+        assert timeout == (5, 10)
+        assert not allow_redirects
+        calls.append(url)
+        return SimpleNamespace(status_code=200, json=lambda: {
+            "name": f"models/{editor.DEFAULT_MODEL}",
+            "supportedGenerationMethods": ["generateContent", "countTokens"],
+        })
+
+    monkeypatch.setattr(editor.requests, "get", fake_get)
+    assert editor.check_quality_connection(" test-key ") is None
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("api_key", "model", "message"), [
+    (" ", editor.DEFAULT_MODEL, "Set GEMINI_API_KEY"),
+    ("test-key", "gemini-../wrong-server", "Set QUALITY_MODEL"),
+])
+def test_connection_check_validates_settings_before_connecting(monkeypatch, api_key, model, message):
+    monkeypatch.setattr(editor.requests, "get",
+                        lambda *args, **kwargs: pytest.fail("Invalid settings reached the network"))
+    with pytest.raises(ProcessingError, match=message):
+        editor.check_quality_connection(api_key, model)
+
+
+@pytest.mark.parametrize(("status", "message"), [
+    (400, "rejected the connection check"),
+    (401, "did not accept the configured API key"),
+    (403, "denied access"),
+    (404, "could not find the configured model"),
+    (429, "quota or rate limit"),
+    (500, "connection check failed"),
+])
+def test_connection_check_sanitizes_http_errors(monkeypatch, status, message):
+    def unexpected_json():
+        pytest.fail("A failed provider response may contain secrets and must not be read")
+
+    monkeypatch.setattr(editor.requests, "get", lambda *args, **kwargs: SimpleNamespace(
+        status_code=status, json=unexpected_json,
+    ))
+    with pytest.raises(ProcessingError, match=message):
+        editor.check_quality_connection("test-key")
+
+
+def test_connection_check_sanitizes_transport_errors(monkeypatch):
+    def unreachable(*args, **kwargs):
+        raise requests.Timeout("transport error includes test-key")
+
+    monkeypatch.setattr(editor.requests, "get", unreachable)
+    with pytest.raises(ProcessingError, match="connection check timed out") as failure:
+        editor.check_quality_connection("test-key")
+    assert "test-key" not in str(failure.value)
+    assert failure.value.__suppress_context__
+
+
+@pytest.mark.parametrize(("metadata", "message"), [
+    ({"supportedGenerationMethods": ["countTokens"]}, "does not support generateContent"),
+    ({"supportedGenerationMethods": "generateContent"}, "valid model capabilities"),
+    ({}, "valid model capabilities"),
+])
+def test_connection_check_requires_generation_support(monkeypatch, metadata, message):
+    monkeypatch.setattr(editor.requests, "get", lambda *args, **kwargs: SimpleNamespace(
+        status_code=200, json=lambda: metadata,
+    ))
+    with pytest.raises(ProcessingError, match=message):
+        editor.check_quality_connection("test-key")
