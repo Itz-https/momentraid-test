@@ -1236,7 +1236,7 @@
       ? (mostRecentJob.capture_started === false ? 'Connecting / waiting for video'
          : 'Capturing video; check the latest processing step below')
       : mostRecentJob ? displayStatus(mostRecentJob) : captureReason || 'No recording job yet';
-    const problem = mostRecentJob && mostRecentJob.error
+    const problem = mostRecentJob?.status !== 'cancelled' && mostRecentJob?.error
       ? '<p class="hint job-error">Latest job reported a problem; see its timestamped steps or Activity for details.</p>' : '';
     return '<div class="creator-diagnostics">'
       + '<p class="hint"><b>' + count + ' saved clips</b> · Job: '

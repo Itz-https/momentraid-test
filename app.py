@@ -221,7 +221,7 @@ def setup_db():
             ("quality_ai", "INTEGER NOT NULL DEFAULT 0"),
         )
         for table, definitions in (
-            ("channels", settings_columns),
+            ("channels", (*settings_columns, ("next_restart_check", "REAL NOT NULL DEFAULT 0"))),
             ("jobs", (*settings_columns, ("quality_windows", "INTEGER NOT NULL DEFAULT 0"),
                       ("quality_status", "TEXT NOT NULL DEFAULT ''"),
                       ("quality_message", "TEXT NOT NULL DEFAULT ''"),
@@ -1036,7 +1036,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             finish_stopped_job(job_id)
 
 
-def claim_channel_check(channel_id: str, *, manual: bool) -> dict | None:
+def claim_channel_check(channel_id: str, *, manual: bool, restart: bool = False) -> dict | None:
     """Reserve a fresh check before contacting the provider or starting a worker."""
     with check_lock, connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -1055,16 +1055,25 @@ def claim_channel_check(channel_id: str, *, manual: bool) -> dict | None:
             return None
         cadence = YOUTUBE_CHECK_SECONDS if row["platform"] == "youtube" else TWITCH_CHECK_SECONDS
         now = time.time()
-        earliest = row["next_check"] - cadence + MANUAL_CHECK_SECONDS if manual else row["next_check"]
+        if restart:
+            if not can_restart_capture(current_capture_attempts(db, row)):
+                raise HTTPException(409, "A stopped, interrupted, or failed capture must still be live to restart.")
+            earliest = row["next_restart_check"]
+        elif manual:
+            earliest = row["next_check"] - cadence + MANUAL_CHECK_SECONDS
+        else:
+            earliest = row["next_check"]
         if now < earliest:
             if manual:
                 retry_after = max(1, math.ceil(earliest - now))
-                raise HTTPException(429, f"Try another check in {retry_after} seconds",
+                action = "restarting capture again" if restart else "another check"
+                raise HTTPException(429, f"Try {action} in {retry_after} seconds",
                                     headers={"Retry-After": str(retry_after)})
             return None
         next_check = now + cadence
-        db.execute("UPDATE channels SET next_check=?,last_checked=? WHERE id=?",
-                   (next_check, utcnow(), channel_id))
+        next_restart = now + MANUAL_CHECK_SECONDS if restart else row["next_restart_check"]
+        db.execute("UPDATE channels SET next_check=?,last_checked=?,next_restart_check=? WHERE id=?",
+                   (next_check, utcnow(), next_restart, channel_id))
         db.commit()
         checking_channels.add(channel_id)
         return {**dict(row), "next_check": next_check, "manual_check": manual}
@@ -1075,6 +1084,12 @@ def capture_attempts(db: sqlite3.Connection, platform: str, stream_id: str) -> l
                          ORDER BY CASE WHEN status IN ('done','failed','interrupted','cancelled')
                                        THEN 1 ELSE 0 END, rowid DESC LIMIT ?""",
                       (platform, stream_id, MAX_RECORDING_ATTEMPTS)).fetchall()
+
+
+def current_capture_attempts(db: sqlite3.Connection, channel: dict | sqlite3.Row) -> list[sqlite3.Row]:
+    if channel["status"] != "live" or not channel["last_live_id"]:
+        return []
+    return capture_attempts(db, channel["platform"], channel["last_live_id"])
 
 
 def capture_block_reason(attempts: list[sqlite3.Row], *, restart: bool = False) -> str:
@@ -1094,6 +1109,10 @@ def capture_block_reason(attempts: list[sqlite3.Row], *, restart: bool = False) 
     if len(attempts) >= MAX_RECORDING_ATTEMPTS:
         return "retry_limit"
     return status if latest["clips_published"] else ""
+
+
+def can_restart_capture(attempts: list[sqlite3.Row]) -> bool:
+    return bool(attempts and not capture_block_reason(attempts, restart=True))
 
 
 CAPTURE_STATUS_MESSAGES = {
@@ -1147,6 +1166,7 @@ def perform_channel_check(channel: dict, *, restart: bool = False) -> None:
             if changed and (show_check or channel["status"] != "offline"):
                 record_activity(channel_id, None, "offline", "No live broadcast found at this check.")
             return
+        restart = restart and live["id"] == channel["last_live_id"]
         job_id = record_detected_stream(channel, live, restart=restart)
         if job_id is None:
             with connect() as db:
@@ -1263,8 +1283,7 @@ def overview():
         channel["gameplay_crop"] = parse_facecam_crop(channel["gameplay_crop"], gameplay=True)
     with connect() as db:
         for channel in channels:
-            attempts = (capture_attempts(db, channel["platform"], channel["last_live_id"])
-                        if channel["status"] == "live" and channel["last_live_id"] else [])
+            attempts = current_capture_attempts(db, channel)
             latest = attempts[0] if attempts else None
             reason = capture_block_reason(attempts)
             if latest and not reason:
@@ -1272,8 +1291,7 @@ def overview():
             channel["capture_job_id"] = latest["id"] if latest else None
             channel["capture_block_reason"] = reason
             channel["can_restart_capture"] = bool(
-                channel["active"] and channel["rights"] and latest
-                and not capture_block_reason(attempts, restart=True)
+                channel["active"] and channel["rights"] and can_restart_capture(attempts)
             )
     return {
         "channels": channels,
@@ -1436,7 +1454,7 @@ def preview_live_creator(platform: str, creator: str = Query(max_length=512), re
 
 @app.post("/api/channels/{channel_id}/check")
 def check_now(channel_id: str, restart: bool = Form(False)):
-    channel = claim_channel_check(channel_id, manual=True)
+    channel = claim_channel_check(channel_id, manual=True, restart=restart)
     try:
         threading.Thread(target=perform_channel_check, args=(channel,), kwargs={"restart": restart}, daemon=True,
                          name=f"check-{channel_id}").start()

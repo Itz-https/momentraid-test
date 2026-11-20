@@ -2,6 +2,7 @@
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -289,3 +290,117 @@ def test_repeated_automatic_polls_coalesce_offline_and_stopped_activity(client, 
     [blocked] = [event for event in events if event["stage"] == "capture_stopped"]
     assert blocked["job_id"] == original
     assert [job["id"] for job in all_jobs()] == [original]
+
+
+def test_restart_bypasses_recent_poll_but_retains_its_own_cooldown(client, monkeypatch):
+    channel_id = add_creator(client)
+    seed_previous_job(channel_id, "cancelled", clip=True)
+    elapsed = 0.0
+    wall_start = time.time()
+    monotonic_start = time.monotonic()
+    monkeypatch.setattr(service, "time", SimpleNamespace(
+        time=lambda: wall_start + elapsed,
+        monotonic=lambda: monotonic_start + elapsed,
+    ))
+    provider_checks = []
+
+    def live(channel):
+        provider_checks.append(channel["id"])
+        return LIVE
+
+    monkeypatch.setattr(service, "check_channel", live)
+    service.run_channel_check(channel_id)
+    assert creator(client, channel_id)["can_restart_capture"]
+    elapsed += 11
+
+    # Reproduce the ordinary "try in 49 seconds" response following an auto poll.
+    ordinary = client.post(f"/api/channels/{channel_id}/check")
+    assert ordinary.status_code == 429, ordinary.text
+    assert int(ordinary.headers["Retry-After"]) == 49
+    assert provider_checks == [channel_id]
+
+    restarted = request_restart(client, channel_id)
+    assert restarted.status_code == 200, restarted.text
+    finished_checks(channel_id)
+    assert [job["status"] for job in all_jobs()] == ["cancelled", "recording"]
+    assert provider_checks == [channel_id, channel_id]
+
+    # After startup the interrupted replacement is eligible again, but the
+    # separate restart deadline is still stored on the creator.
+    service.setup_db()
+    assert [job["status"] for job in all_jobs()] == ["cancelled", "interrupted"]
+    assert creator(client, channel_id)["can_restart_capture"]
+    retry = request_restart(client, channel_id)
+    assert retry.status_code == 429, retry.text
+    retry_after = int(retry.headers["Retry-After"])
+    assert retry_after > 0
+    assert provider_checks == [channel_id, channel_id]
+
+    elapsed += retry_after + 1
+    allowed_again = request_restart(client, channel_id)
+    assert allowed_again.status_code == 200, allowed_again.text
+    finished_checks(channel_id)
+    assert [job["status"] for job in all_jobs()] == ["cancelled", "interrupted", "recording"]
+    assert provider_checks == [channel_id, channel_id, channel_id]
+
+
+def test_restart_during_in_flight_poll_waits_without_spending_restart_attempt(client, monkeypatch):
+    channel_id = add_creator(client)
+    seed_previous_job(channel_id, "cancelled")
+    service.run_channel_check(channel_id)
+    assert creator(client, channel_id)["can_restart_capture"]
+
+    lookup_started = threading.Event()
+    release_lookup = threading.Event()
+    calls = []
+
+    def live(channel):
+        calls.append(channel["id"])
+        lookup_started.set()
+        if not release_lookup.wait(5):
+            raise TimeoutError("The test did not release the provider lookup")
+        return LIVE
+
+    monkeypatch.setattr(service, "check_channel", live)
+    set_due(channel_id)
+    polling = threading.Thread(target=service.run_channel_check, args=(channel_id,), daemon=True)
+    polling.start()
+    try:
+        assert lookup_started.wait(5)
+        pending = request_restart(client, channel_id)
+        assert pending.status_code == 429, pending.text
+        assert calls == [channel_id]
+    finally:
+        release_lookup.set()
+        polling.join(timeout=5)
+
+    assert not polling.is_alive()
+    assert len(all_jobs()) == 1
+    # The just-finished poll has refreshed the ordinary deadline. A Restart
+    # can reserve its first slot now that the in-flight lookup is gone.
+    restarted = request_restart(client, channel_id)
+    assert restarted.status_code == 200, restarted.text
+    finished_checks(channel_id)
+    assert [job["status"] for job in all_jobs()] == ["cancelled", "recording"]
+    assert calls == [channel_id, channel_id]
+
+
+def test_restart_permission_does_not_follow_provider_to_different_stopped_broadcast(client, monkeypatch):
+    channel_id = add_creator(client)
+    original = seed_previous_job(channel_id, "cancelled", clip=True)
+    still_live = {**LIVE, "id": "different-stopped-broadcast"}
+    other_job = seed_previous_job(channel_id, "cancelled", clip=True)
+    service.modify("UPDATE jobs SET stream_id=? WHERE id=?", (still_live["id"], other_job))
+    service.run_channel_check(channel_id)
+    current = creator(client, channel_id)
+    assert current["can_restart_capture"]
+    assert current["capture_job_id"] == original
+
+    monkeypatch.setattr(service, "check_channel", lambda channel: still_live)
+    attempt = request_restart(client, channel_id)
+    assert attempt.status_code == 200, attempt.text
+    finished_checks(channel_id)
+    assert [job["id"] for job in all_jobs()] == [original, other_job]
+    current = creator(client, channel_id)
+    assert current["capture_job_id"] == other_job
+    assert current["capture_block_reason"] == "stopped"
