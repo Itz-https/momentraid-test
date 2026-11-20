@@ -40,10 +40,8 @@ def test_demo_creates_clip_from_owned_upload(tmp_path, monkeypatch):
 
     # Existing v1.7 tests already verify the real FFmpeg montage renderer.
     # This test validates the API, writer, background worker and library output.
-    def fake_renderer(files, count, index, offset, output_root, creator, *,
-                      ai_key='', subtitles=False, on_clip=None):
-        assert ai_key == ''  # Never send the user's sample to Gemini.
-        assert len(files) >= count
+    def fake_renderer(source, index, offset, output_root, creator, *, on_clip=None):
+        assert source.is_file()
         output = output_root / f'live_{index:04d}'
         output.mkdir(parents=True, exist_ok=True)
         dst = output / 'highlight_montage.mp4'
@@ -52,7 +50,7 @@ def test_demo_creates_clip_from_owned_upload(tmp_path, monkeypatch):
             on_clip({'path': str(dst), 'start': offset, 'length': 8, 'score': 0.7})
         return True
 
-    monkeypatch.setattr(demo_live, 'render_live_window', fake_renderer)
+    monkeypatch.setattr(demo_live, 'render_live_segment', fake_renderer)
     with TestClient(service.app) as client:
         with service.connect() as db:
             db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording)

@@ -1,263 +1,89 @@
-# MomentRaid Live — real livestream watcher + Shorts generator (MVP)
+# MomentRaid Live
 
-Self-hosted web dashboard for **authorized** YouTube/Twitch livestream recording and **real** vertical MP4 clip creation.
+MomentRaid watches Twitch and YouTube channels you have permission to record. When a supported stream goes live, it starts capturing and saves vertical MP4 highlights as segments finish. Review and download the clips from **Your clip library** to post them yourself.
 
-To monitor a creator, configure the platform API keys, add their channel link or handle under **Add a creator**, and keep MomentRaid running. During a supported broadcast, the app records and adds vertical clips to **Clip Library** as recording segments finish. Download the clips you want to review and post yourself.
+Highlight selection, framing, and rendering run locally on the machine hosting MomentRaid. The watcher still needs internet access and platform API credentials to detect and capture a livestream. The **Instant Short maker** and saved-video live demo work without platform keys.
 
-## Features actually implemented
+## Install and try a clip
 
-**v1.2 editing controls:** Choose full-gameplay blurred framing or full-screen vertical crop with adjustable left-to-right focus; add an optional custom two-line headline. These controls work in both upload modes. Full-screen crop is manual framing, not AI scene tracking. Auto-recorded streams keep the original blur layout by default.
+Use a computer or server with Python 3.11 or newer, enough disk space, and FFmpeg with `ffprobe` and the `libx264` encoder.
 
+- **macOS** with Homebrew — `brew install ffmpeg`
+- **Windows** — `winget install Gyan.FFmpeg`, then reopen your terminal.
+- **Ubuntu or Debian** — `sudo apt update && sudo apt install ffmpeg`
 
-**New in v1.1:** instant Short maker offers **Auto highlights** (audio-based selection) or **Choose exact moment**. The manual mode previews the uploaded video in Safari, with 3–90 second start/end sliders, and cuts the exact chosen range into a vertical MP4. It is not semantic AI.
+Open a terminal in the repository folder and run `python -m venv .venv` (`py -3 -m venv .venv` also works on Windows). Activate the environment with `source .venv/bin/activate` on macOS or Linux, or `.venv\Scripts\Activate.ps1` in Windows PowerShell.
 
-
-| Feature | Status |
-|---|---|
-| Web dashboard + library with MP4 preview/download | ✅ |
-| Upload an MP4/MOV/MKV/WebM to generate 9:16 Shorts | ✅ Works without API keys |
-| Find energetic moments from audio peaks/contrast | ✅ Heuristic, **not AI understanding** |
-| Portrait video with full-width gameplay and blurred side/background + title overlay | ✅ |
-| Optional on-device speech-to-text captions (faster-whisper) | ✅ If installed/enabled; extra processing |
-| Watch YouTube channel IDs or @handles for LIVE streams | ✅ Needs YouTube Data API key + quota |
-| Watch Twitch usernames for LIVE streams | ✅ Needs Twitch developer app keys |
-| Start recording detected lives via Streamlink + FFmpeg | ✅ Best-effort, platform support/permissions required |
-| Save captured footage locally | ✅ Records from the time detection and capture succeed. Segments are merged after recording ends. |
-| Automatically make clips during an approved livestream | ✅ Offline editing starts from the first completed segment. Tested with a local live feed. |
-| Optional Telegram ready notifications | ✅ Needs bot token and chat ID |
-| X/Twitter live support | ❌ Not included in MVP |
-| Auto-post to YouTube Shorts/Instagram Reels | ❌ Deliberately not enabled |
-| Semantic AI understanding, face tracking, pro motion graphics | ❌ Roadmap |
-| 24/7 operation without your computer/server running | ❌ Requires always-on host |
-
-### Important copyright and platform rules
-
-Only use this app for **your own streams**, a creator you represent, or content for which you have necessary rights and an authorized capture method. YouTube's terms restrict downloading/copying video without permitted authorization, and editing a video doesn't automatically grant redistribution rights. Platform-approved clips/VOD downloads and direct creator-supplied recordings are preferred. Streamlink does not bypass DRM, restrictions, paywalls, or access controls. The permissions checkbox is an acknowledgment, not proof of actual rights.
-
-## 1. Install
-
-You'll need a **computer or Linux server** with **Python 3.11+**, **FFmpeg** and disk space. This is a Python web application, not a GitHub Pages site. You may *open the dashboard on an iPad*, but the recording/processing engine must run elsewhere.
-
-Install FFmpeg:
-- macOS: `brew install ffmpeg` (requires Homebrew)
-- Windows: `winget install Gyan.FFmpeg` (open a new terminal afterwards)
-- Ubuntu/Debian: `sudo apt update && sudo apt install ffmpeg`
-
-Unzip the project, open a terminal in the `momentraid-live` folder and run:
-
-```bash
-python -m venv .venv
-```
-
-Activate it:
-- Mac/Linux: `source .venv/bin/activate`
-- Windows PowerShell: `.venv\Scripts\Activate.ps1`
-
-Then:
-
-```bash
-pip install -r requirements.txt
-cp .env.example .env  # Mac/Linux. On Windows, manually copy this file.
+```sh
+python -m pip install -r requirements.txt
 python app.py
 ```
 
-Open **http://127.0.0.1:8000** on the same device. The web app starts automatically monitoring saved creators while the server is running.
+Open [MomentRaid Live](http://127.0.0.1:8000) on the host computer. In **Instant Short maker**, upload 60–120 seconds of footage you own or have permission to edit. Select **Auto highlight reel**, confirm your rights, and generate the clip. It appears in **Your clip library** when the export finishes.
 
-**First try:** Skip all API keys. Upload your own 60–120 second gameplay video under **Instant Short maker**. Once processing finishes, scroll down to **Your clip library**. This tests the core video editing pipeline end to end.
+An iPad can run the dashboard in Safari while a computer or private Codespace runs the processing. [iPad quick start](IPAD_QUICKSTART.md)
 
-## 2. Enable automatic live detection
+## Automatic clipping on Twitch
 
-Make a copy of `.env.example` named `.env`, edit the values, and restart the app.
+Twitch is the quickest platform to try for live monitoring. MomentRaid checks a watched Twitch channel about every two minutes.
 
-### YouTube
+1. Register a Twitch developer application and generate a client secret. [Twitch Developer Console](https://dev.twitch.tv/console/apps)
+2. Copy `.env.example` to `.env`. Set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` locally, then restart `python app.py`.
+3. In **Add a creator**, select **Twitch** and enter a username or channel URL such as `https://www.twitch.tv/example_creator`. Confirm that you have permission to record and reuse their streams and that the capture is permitted by the platform. Select **Start monitoring creator**.
+4. Leave the server running. Use **Check live status now** if the creator is already streaming. When capture starts, you can follow it in **Processing activity** and download clips as they appear.
 
-1. Create a project in [Google Cloud Console](https://console.cloud.google.com/).
-2. Enable **YouTube Data API v3** and create an API key. Restrict and protect your key appropriately.
-3. Add `YOUTUBE_API_KEY=...` to `.env`.
-4. Add a YouTube channel by `@handle`, channel URL, or `UC...` channel ID. You can also paste a supported YouTube video or livestream link. MomentRaid resolves that link to its creator and monitors the channel for future broadcasts.
+The watchlist shows **Live detected** when the service reports a broadcast, **Connecting** while capture starts, and **Recording** once the first segment starts receiving video. A failed capture is labeled **Capture failed**.
 
-The app uses the official `channels.list(forHandle=...)` and `search.list(eventType=live)` methods. As of November 2026, YouTube documents a *default quota of 100 search.list calls per day*, separate from general daily units. The app polls **once per 20 minutes per channel**, so a single channel uses up to ~72 searches per day; **two continuously monitored YouTube channels can exceed the default search quota**. Manual checks also consume calls. Live detection can be up to 20 minutes late and can miss short streams. Actual recording is best-effort and depends on platform availability and rights; no guarantee for every YouTube live.
+Twitch's Get Streams API supplies the live status. Capture uses Streamlink and FFmpeg and depends on whether the broadcast is available to the host. [Twitch Get Streams](https://dev.twitch.tv/docs/api/reference/#get-streams)
 
-### Twitch
+## Monitoring on YouTube
 
-1. Create a developer application on [Twitch Developer Console](https://dev.twitch.tv/console/apps).
-2. Put the app's Client ID and Client Secret in `.env`.
-3. Add a Twitch creator username or channel URL in the dashboard.
+1. Create a Google Cloud project, enable **YouTube Data API v3**, and create a restricted API key. [Google Cloud Console](https://console.cloud.google.com/)
+2. Add `YOUTUBE_API_KEY` to your private `.env` and restart the app.
+3. Select **YouTube** under **Add a creator**. Enter an `@handle`, channel URL, or `UC…` channel ID. You can also paste a supported YouTube video or live URL. MomentRaid resolves it to the channel and watches that channel for broadcasts.
 
-Twitch uses the official **Get Streams** API with an app access token. It checks about every 2 minutes. Recording uses Streamlink and can fail if stream access is restricted or changes.
+MomentRaid checks each YouTube channel about every 20 minutes, so a short stream can be missed before it is detected. One continuously monitored channel can use about 72 searches a day. Manual checks also count. Check your project's search quota before adding more YouTube channels. [YouTube API quota](https://developers.google.com/youtube/v3/determine_quota_cost)
 
-### Telegram alerts (optional)
+YouTube can report that a creator is live while Streamlink reports `LOGIN_REQUIRED` when capture is attempted from Codespaces. The discovery key gives the app permission to query the API. Stream access is controlled separately by YouTube. For this case, try your own Twitch stream for live clipping or upload a recording supplied by the YouTube creator.
 
-Create a Telegram bot with BotFather, start a chat with the bot, obtain your chat ID, then set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env`. Telegram notifications are sent when a stream is detected, when a clip is ready, and when the job completes. If Telegram isn't configured, the dashboard still works and refreshes every 12 seconds.
+## Offline editing
 
-## 3. Optional local captions
+**Instant Short maker** accepts MP4, MOV, MKV, and WebM files up to 2 GiB.
 
-The base app intentionally does **not** install a giant AI model. To add automatically transcribed captions:
+| Mode | Output |
+| --- | --- |
+| **Auto highlight reel** | One montage of up to five moments selected using audio activity and visual changes, plus a downloadable JSON file with the timestamps. |
+| **Classic auto clips** | Separate clips selected using audio activity. |
+| **Choose exact moment** | A clip from the 3–90 second range you select in the preview. |
 
-```bash
-pip install faster-whisper
-```
+Exports are 720 × 1280 H.264 MP4s. For gameplay with important UI across the frame, use the full gameplay layout with a blurred background. For a filled vertical frame, use the adjustable crop or let the automatic crop estimate the active area once per clip. A custom headline is optional. Review automatic picks before posting. A quiet payoff can be missed, and fast camera movement or menus can rank highly. Previously exported clips remain available in the library after an update.
 
-Set `ENABLE_CAPTIONS=true` in `.env`, restart, and try an upload. The first use downloads a Whisper model (`WHISPER_MODEL=tiny` by default). It uses local CPU, may take time, and caption quality can be inaccurate for gameplay or mixed-language speech. Requires FFmpeg with `ass` subtitle filter. Otherwise clips still render, without captions. Auto-captions are not required for the base pipeline.
+## Live timing, files, and controls
 
-## 4. How it works, in plain English
+- **When clips appear** — FFmpeg writes roughly two-minute segments. The offline editor can start as soon as the first segment closes, so allow about two minutes from the start of **capture**, plus processing time. FFmpeg splits on keyframes, which can change the timing. Set `LIVE_SEGMENT_SECONDS` in `.env` to adjust the target between 30 and 600 seconds.
+- **Saved files** — Exports go under `data/clips/`. Once the stream ends, the captured footage is joined into `data/recordings/<job_id>/full_stream.mkv`. Capture starts after detection succeeds, so the saved recording may begin partway through the broadcast. Logs are alongside the recording. `MOMENTRAID_DATA_DIR` can point to a different storage location.
+- **Retries** — A capture that fails or is interrupted before saving a clip can be retried once on a later check if that broadcast is still live.
+- **Stop a job** — In **Processing activity**, select **Stop recording** or **Cancel processing**. Stopping a recording also pauses creator monitoring. A render already in progress can take time to finish stopping. Previously saved clips remain available.
+- **Change the watchlist** — **Pause** stops checks and requests a stop for current recordings. **Resume** resumes polling. **Remove** deletes the watchlist entry and stops its recordings while keeping saved clips.
+- **Optional alerts** — Set both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` to get messages when a stream is detected, a clip is ready, or a job completes.
 
-- **Watcher** checks authorized creator accounts through YouTube or Twitch APIs.
-- **Streamlink** reads a supported livestream. **FFmpeg** writes roughly two-minute video chunks.
-- The offline worker can start editing from the first closed chunk while capture continues. After recording ends, FFmpeg merges the captured footage into `data/recordings/<job>/full_stream.mkv`.
-- The **highlight estimator** listens for louder, more dynamic stretches. This is a basic algorithm and may miss jokes, plot reveals, visual-only events, or exciting moments without loud audio.
-- **Editor** makes short 720×1280, H.264 portrait MP4s. It keeps horizontal gameplay visible against a blurred background, overlays a headline, and can optionally transcribe captions.
-- Files live in `data/`; **Clip library** serves generated clips for review and download.
+For a test without a live channel, first finish an authorized upload of at least 40 seconds and select **Try live clip demo (saved video)**. It replays short chunks into the same local editor so you can see an MP4 appear while the simulated recording is still running.
 
-Uploads and livestreams generate clips in background threads. Download finished clips from the library for manual posting.
+## Hosting and troubleshooting
 
-### Recommended roadmap
+MomentRaid needs a running host with sufficient storage, CPU, and bandwidth. Keep the server running while recording. Closing the dashboard tab leaves server-side work running. Codespaces can suspend and usage can incur charges. Keep the forwarded port **Private** in Codespaces. The app binds to `127.0.0.1` by default on a regular computer. Use an authenticated private connection for remote access and keep `.env` out of Git.
 
-1. **V1 (this repo)**: reliable upload→Shorts pipeline, plus permission-based auto-watch and capture.
-2. **V2**: built-in chat spikes, creator markers and game-event highlights.
-3. **V3**: opt-in multimodal AI scoring, speech/visual cues, speaker/face tracking, better framing, animated word-level captions.
-4. **V4**: review/editor with timelines and quality presets, multi-channel scale, secure accounts, object storage, approved publish integrations.
+- **Missing Python packages** — Activate your virtual environment and run `python -m pip install -r requirements.txt`.
+- **FFmpeg cannot be found** — Install FFmpeg and run `ffmpeg -version` and `ffprobe -version` to check both commands are on your PATH.
+- **Creator is live but there is no video** — Check **Processing activity** and `data/recordings/<job_id>/recorder.log`. For clip editing issues during capture, inspect `live_processing.log` in the same folder if present.
+- **YouTube watchlist quota error** — Check the project's quota, reduce the number of watched channels, or wait for quota to reset.
+- **Testing the app without platform keys** — The test suite uses synthetic footage and simulated provider responses. Install the test packages and run it with FFmpeg available.
 
-## 5. Cost and hosting
-
-- Local development: software is free/open source. You pay for your own electricity, compute, storage and internet.
-- Optional **always-on VPS**: usually paid; needs sufficiently powerful CPU, storage and bandwidth. Video editing can be compute-heavy. A free web hosting tier or GitHub Pages **will not keep a continuous recorder running**.
-- An iPad is fine for the **browser interface**. It cannot independently host this Python/FFmpeg server using Safari.
-- The app has **no account/login system**. It binds to `127.0.0.1` by default. **Never open it to the public internet as-is**; use an authenticated private tunnel or add authentication/HTTPS before remote deployment.
-- Respect API quotas, creator/platform licensing, clip review, and upload rights.
-
-## Troubleshooting
-
-- **`ModuleNotFoundError`**: activate `.venv`, then `pip install -r requirements.txt`.
-- **`ffmpeg not found`**: install FFmpeg and reopen the terminal.
-- **API key missing**: edit `.env` and restart `python app.py`.
-- **YouTube 403 quota error**: reduce monitored YouTube creators/polls, and check Google Cloud quotas.
-- **Stream detected, recording fails**: inspect `data/recordings/<job>/recorder.log`. Some streams are inaccessible or not supported by Streamlink. Have the creator share their recording instead.
-- **No good highlights**: the first version scores audio; pick a higher-energy game recording or improve its scoring in `engine.py`.
-- **Status stuck after shutdown**: the app must remain running to record; it marks interrupted jobs after a restart.
-
-## Verify without API keys
-
-Run `pytest -q` (install `pytest` if needed), or upload a short authorized sample video. Tests cover parsing, ranking and an actual FFmpeg MP4 clip render.
-
-MIT licensed. This is a **working MVP**, not a production SaaS or a guaranteed YouTube/Twitch recorder.
-
-## iPad via GitHub Codespaces
-
-For the shortest first test on an iPad, see [IPAD_QUICKSTART.md](IPAD_QUICKSTART.md). The devcontainer installs FFmpeg and Python dependencies. Keep the forwarded web port **private** and test only with content you're authorized to edit.
-
-## Auto Highlight Reel (v1.4)
-
-The **🎬 Auto highlight reel** option is a proper multi-cut montage workflow, not a single 32-second crop.
-
-1. Upload a video from Safari. It is split into 1 MiB HTTP requests to avoid the Codespaces 413 upload problem.
-2. FFmpeg reads the audio peaks and samples visual motion/scene changes (one frame per second).
-3. MomentRaid ranks short windows and selects up to **5 distinct moments**, putting its strongest candidate first.
-4. It cuts each moment, adds your title/labels, makes 9:16 clips using the chosen framing, then joins them into **one MP4**.
-5. The clip library shows the finished montage and a **Download selected moments** JSON file with its cut timestamps.
-
-**Accuracy:** This is free, offline *heuristic* video analysis, **not a model that understands a joke, a police chase or the actual story of a game**. Motion, noise and flashy menus can still be falsely scored as highlights. Preview the result and review the cut list before publishing. To recognize semantic events, a future update needs a vision/language model, game-specific detectors, or human correction.
-
-**Performance:** Rendering multiple 720×1280 segments is CPU-intensive; each source segment is time-bounded and title overlays are not endlessly looped to avoid stuck exports. Codespaces still isn't a 24/7 video server.
-
-**Test:**
-```bash
-python -m pip install pytest httpx
-python -m pytest -q tests/test_montage.py
-```
-
-Keep the Codespaces port Private. Only upload footage you own or have sufficient rights to edit and publish.
-
-## 🧠 AI Story Editor (v1.5) — complete-event highlights
-
-**Problem solved in the design:** the old audio+motion montage sometimes ended *before* an ace, crash, victory or joke actually finished. AI Story Editor uses **one external AI provider, Google Gemini 3.6 Flash**, to analyze the **video and audio together** and identify complete story arcs. Its timestamp plan identifies:
-- `start`: where the important action/buildup begins;
-- `climax`: the FINAL decisive action (for example, the fifth kill);
-- `payoff_end`: after the result, confirmation and reaction.
-
-The local editor adds ~4 seconds of leading context and ~7 seconds after the payoff, merges overlapping proposals and **does not trim a long completed event to an arbitrary eight-second clip**. It then renders one chronological AI Story Reel with a downloadable `cut_list.json` containing event descriptions and timestamps.
-
-This is **game-agnostic**, not coded to Valorant alone: the same instructions ask the model to complete GTA chases, Minecraft achievements, funny fails, etc. The system still depends on AI judgment, video quality and timestamps; review each Short before publishing. **It is not guaranteed to catch every ace or event.**
-
-### Setup on iPad / GitHub Codespaces
-
-1. Go to [Google AI Studio's API key page](https://aistudio.google.com/api-keys) and create a Gemini Developer API key (subject to your account eligibility and limits). **Never paste the key into ChatGPT or a GitHub commit.**
-2. Open your private Codespaces editor. Copy `.env.example` to `.env` if needed. The repo's `.gitignore` excludes `.env`.
-3. In `.env`, set `GEMINI_API_KEY=your-key-here`. Do not put quotation marks or spaces after the equals sign.
-4. Stop MomentRaid in Terminal with Ctrl+C, then run `git pull`, `python -m pip install -r requirements.txt`, `python app.py` (one command at a time).
-5. Refresh port 8000 in Safari; under Instant Short Maker select **🧠 AI Story Editor** and check **I agree to send this video to Google Gemini**. Upload an authorized 1–5 minute gameplay video.
-6. Wait for a job to finish. Open **AI STORY REEL** in Clip Library and use **Download selected moments** to inspect the proposed cuts.
-
-The mode is optional; **Auto Highlight Reel (offline)** and manual editing still work without Gemini or Claude Pro.
-
-**Updated v1.6 limits:** Sources of 10 minutes or less go to Gemini directly. Longer sources (up to 8 hours when the file fits the existing 2 GiB upload limit) use local audio/keyframe activity scanning to choose up to three 130-second excerpts. Gemini sees only the stitched, lower-resolution excerpts. This first pass does not guarantee finding all important plays; more complete coverage for long uploads is still future work. Google offers limited free Gemini API usage depending on project/model quota; if the quota is exceeded, the job reports a failure instead of pretending it used AI. **Free-tier Google API input may be used to improve Google's products.** Obtain creator/footage rights before uploading it to Google, and do not use confidential recordings. Uploaded Gemini File API objects are deleted on a best-effort basis after analysis; Google controls underlying retention. Video AI calls have **not** yet been tested with the user's own API key.
-
-### If Gemini says HTTP 503 / high demand
-
-This is **server overload**, not an invalid video or necessarily a bad key.
-The Google SDK already retries transient failures internally. MomentRaid now
-attempts a **single video-capable fallback model** (`gemini-3.5-flash-lite`)
-after `gemini-3.6-flash` returns persistent 503. The fallback can be less
-accurate. The same uploaded Google file reference is reused, and deleted on a
-best-effort basis when analysis ends.
-
-**No need to upload the video again:** When Processing Activity shows **FAILED**
-for an AI Story Editor job, tap **↻ Retry AI**. This retries the saved file in
-Codespaces after asking you to agree to send it to Google again. If both models
-are overloaded, wait and retry later; don't repeatedly hammer the API. Keep
-your Codespace running until processing completes. Old failed AI jobs are
-recognized by their Gemini error message too.
-
-Only `503` / `UNAVAILABLE` triggers the alternate model. Errors such as 400
-(invalid request), 401/403 (key or permission), and 429 (quota limits) are not
-blindly retried by this application. The fallback still relies on Google's
-availability and remaining model quota.
-
-
-## v1.6 — candidate-first AI processing for longer recordings
-
-This is one focused backend efficiency milestone, **not** real-time stream clipping yet.
-For authorized uploads **over 10 minutes**, MomentRaid first performs a local audio-activity scan and low-resolution keyframe-motion scan. It chooses up to three ~130-second excerpts, spread across long timelines, compresses them into one ~480p/8fps preview, and sends only that preview to Gemini after the user selects AI mode and consents. After Gemini finds completed events, their timestamps are mapped back to the original full-resolution source for the final vertical MP4. Events that cross an excerpt boundary are rejected instead of being cut before their payoff. Jobs show **SCANNING → ANALYZING → PROCESSING**.
-
-**Limits:** Up to 8 hours of source time *if the existing 2GB upload cap allows it*. The current shortlist covers only up to ~6.5 minutes of candidate footage. It can therefore **miss many important events**, especially quiet action or a payoff that falls outside an excerpt. 480p preview quality can also make tiny HUD/kill-feed text difficult for AI to read. Processing large source recordings can still take significant CPU time, and Google 503/quotas can still fail. The separate live editor analyzes finalized recording segments.
-
-The new pipeline uses only the existing FFmpeg/NumPy tools and does not import the source code of the unrelated GitHub projects shown in the Instagram post. No new billing/service was added.
-
-## Live capture and clipping
-
-The offline worker starts editing after the **first finalized segment**. At the default 120-second segment setting, allow roughly two minutes **from the start of recording**, plus time to render. Keyframes determine the actual split, and detection itself may take longer. Each finished MP4 appears in **Clip Library** while the recorder keeps running.
-
-Optional Gemini editing uses two primary segments with earlier and later context. This lets it look for the complete event and can delay the first result to around six minutes after capture begins, plus analysis and rendering. Gemini only receives footage if the creator is opted in and `GEMINI_API_KEY` is configured. The separate permission checkbox covers sending excerpts to Google.
-
-`LIVE_AI_MAX_WINDOWS` defaults to eight Gemini windows per broadcast. The recorder switches to offline editing when the configured limit is reached. Set the limit to zero to use offline editing from the beginning. Set `LIVE_SEGMENT_SECONDS` to adjust the target chunk duration (30–600 seconds). Logs are in `data/recordings/<job_id>/`.
-
-If capture fails or is interrupted before any clip is saved, MomentRaid can try once more on a later check if the same broadcast is still live. The retry uses offline editing. A paused or removed creator will not start a new capture, and duplicate aliases do not start duplicate recordings.
-
-To verify locally without platform credentials:
-
-```bash
-python -m pip install -r requirements.txt
-python -m pip install pytest httpx
+```sh
+python -m pip install -r requirements.txt pytest httpx
 python -m pytest -q
 ```
 
-Tests use synthetic footage and mocked platform responses. A real platform check needs your own platform keys, an authorized live broadcast, and a running MomentRaid host. Only finalized segments can be edited. Slow AI or rendering can delay clip delivery, and recordings started after detection do not include the earlier part of the broadcast.
+Use MomentRaid for your own broadcasts or footage you are permitted to capture, edit, and reuse. Review the platform's terms alongside any permission from a creator.
 
-## v1.7.1 — Emergency stop and accidental-channel recovery
-
-Creator Watchlist now has visible **Pause / Resume** and **Remove** buttons. Pausing or removing a creator **also requests cancellation of any currently recording jobs** belonging to that creator and terminates that job's Streamlink/FFmpeg recorder processes. **Remove** deletes only the watchlist entry, not previously completed clips. Processing Activity displays **Stop recording** for active livestream jobs or **Cancel processing** for active upload jobs. Stopping a stream automatically pauses its creator so it is not started again by the next poll.
-
-Status changes to **STOPPING** while shutdown is in progress and **CANCELLED** when the worker exits. When a Gemini request or FFmpeg render is already underway, cancellation may take longer than the recorder termination; no additional clips from the canceled job are published after the stop is requested. Already completed clips remain in the library. Closing Safari alone does **not** stop server-side recording or processing. Removing an unauthorized channel does not retroactively grant permissions.
-
-Run `python -m pytest -q tests/test_stop_controls.py` after `git pull --ff-only` to verify cancellation API logic. This uses a temporary test database, synthetic fake recorder objects and no real livestreams. Real-world stop timing should still be verified with a stream you are authorized to capture.
-
-## v1.7.2 — See a live Short without recording a public stream
-
-Press **TRY LIVE CLIP DEMO (SAVED VIDEO)** below Creator Watchlist. This one-click demo uses the most recent **completed, user-authorized upload of at least 40 seconds** already saved in `data/uploads`. It never accesses YouTube, Twitch, chat, or Gemini.
-
-The demo creates approximately 8-second low-resolution replay chunks, exposes them progressively to the **same live window observer and offline montage renderer** used by the actual recorder, and waits for a Short to be registered before finishing its simulated stream. You can watch the job show **RECORDING** in Processing Activity and then find the real rendered MP4 in **Clip Library**. It changes no creator monitoring settings, does not delete the original uploaded video, and uses no external stream footage.
-
-This is a *replay simulation*, not proof of successfully recording a real platform stream. It tests the incremental chunk-to-clip chain end-to-end. If you have no suitable upload, the button tells you to upload an authorized gameplay MP4 of at least 40 seconds first.
-
-Run `python -m pytest -q tests/test_demo_live.py` to test the demo startup and library integration. These tests use a fake clip renderer for speed; the existing live-engine tests cover FFmpeg remuxing and the real button uses the offline renderer.
-
+MIT licensed.

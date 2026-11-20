@@ -23,10 +23,9 @@ def wait_for(check, timeout=20):
 
 def test_twitch_detection_publishes_vertical_clip_before_capture_ends(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "DB_PATH", tmp_path / "live.sqlite3")
-    monkeypatch.setattr(service, "CHUNKS", tmp_path / "recordings")
+    monkeypatch.setattr(service, "CHUNKS", tmp_path / "streamer's recordings")
     monkeypatch.setattr(service, "CLIPS", tmp_path / "clips")
     monkeypatch.setattr(service, "LIVE_SEGMENT_SECONDS", 4)
-    monkeypatch.setattr(service, "ENABLE_CAPTIONS", False)
     monkeypatch.setattr(service, "stop_event", threading.Event())
     monkeypatch.setattr(service, "notification", lambda message: None)
     monkeypatch.setattr(service, "twitch_live", lambda channel: {
@@ -86,6 +85,8 @@ sys.stdout.buffer.write(data[boundary:])
         assert clips, "No clip was published while the synthetic livestream was still open"
         assert connections and connections[0].poll() is None
         assert service.select("SELECT status FROM jobs WHERE id=?", (job_id,))[0]["status"] == "recording"
+        recording = next(job for job in service.overview()["jobs"] if job["id"] == job_id)
+        assert recording["capture_started"]
         client = TestClient(service.app)
         response = client.get(f"/api/clips/{clips[0]['id']}/download")
         assert response.status_code == 200, response.text
@@ -108,3 +109,35 @@ sys.stdout.buffer.write(data[boundary:])
 
     assert finished and finished[0]["status"] == "done", finished
     assert Path(finished[0]["recording"]).is_file()
+
+
+def test_youtube_sign_in_error_is_visible_without_recorded_footage(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "DB_PATH", tmp_path / "live.sqlite3")
+    monkeypatch.setattr(service, "CHUNKS", tmp_path / "recordings")
+    monkeypatch.setattr(service, "CLIPS", tmp_path / "clips")
+    monkeypatch.setattr(service, "stop_event", threading.Event())
+    service.setup_db()
+    service.modify(
+        "INSERT INTO jobs(id, platform, creator, status) VALUES (?, 'youtube', 'creator', 'recording')",
+        ("sign-in-required",),
+    )
+    capture_error = "[plugins.youtube][error] Could not get video info - LOGIN_REQUIRED: Sign in to confirm you’re not a bot"
+    popen = subprocess.Popen
+
+    def rejected_streamlink(command, *args, **kwargs):
+        if list(command[1:3]) == ["-m", "streamlink"]:
+            command = [
+                sys.executable, "-c",
+                "import sys; print(sys.argv[1], file=sys.stderr); sys.exit(1)",
+                capture_error,
+            ]
+        return popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(service.subprocess, "Popen", rejected_streamlink)
+    service.record_job("sign-in-required", "https://www.youtube.com/watch?v=synthetic", "creator")
+    [job] = service.select("SELECT status, error, recording FROM jobs")
+    assert job["status"] == "failed"
+    assert job["error"].startswith("YouTube required sign-in or verification. No footage was recorded.")
+    assert capture_error in job["error"]
+    assert not job["recording"]
+    assert not service.select("SELECT id FROM clips")

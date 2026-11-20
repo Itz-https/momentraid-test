@@ -21,8 +21,8 @@ def watcher(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "checking_channels", set())
     monkeypatch.setattr(service, "notification", lambda message: None)
     service.setup_db()
-    service.modify("INSERT INTO channels(id,platform,handle,rights,ai_consent) VALUES(?,?,?,?,?)",
-                   ("creator", "twitch", "creator", 1, 1))
+    service.modify("INSERT INTO channels(id,platform,handle,rights) VALUES(?,?,?,?)",
+                   ("creator", "twitch", "creator", 1))
 
 
 def test_pause_and_resume_during_api_check_discards_stale_detection(watcher, monkeypatch):
@@ -51,7 +51,7 @@ def test_manual_check_reserves_before_dispatch_and_throttles_repeats(watcher, mo
     assert service.select("SELECT status FROM channels")[0]["status"] == "offline"
 
 
-def test_aliases_share_one_recording_and_at_most_one_offline_retry(watcher, monkeypatch):
+def test_aliases_share_one_recording_and_at_most_one_retry(watcher, monkeypatch):
     monkeypatch.setattr(service, "check_channel", lambda channel: LIVE)
     service.modify("INSERT INTO channels(id,platform,handle,rights) VALUES(?,?,?,?)",
                    ("alias", "twitch", "alias", 1))
@@ -69,7 +69,7 @@ def test_aliases_share_one_recording_and_at_most_one_offline_retry(watcher, monk
     service.run_channel_check("creator")
     service.run_channel_check("alias")
     assert len(attempts) == 1
-    assert attempts[0][-1] is True
+    assert attempts[0][1:] == (LIVE["url"], "creator")
 
     for failure in ("failed", "interrupted"):
         service.modify("UPDATE jobs SET status=? WHERE id=?", (failure, attempts[-1][0]))
@@ -78,4 +78,4 @@ def test_aliases_share_one_recording_and_at_most_one_offline_retry(watcher, monk
         service.run_channel_check("alias")
 
     assert len(attempts) == 2
-    assert attempts[1][-1] is False
+    assert attempts[1][1:] == (LIVE["url"], "creator")

@@ -6,7 +6,6 @@ The server is loopback-only by default and intentionally has no public auth.
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -30,8 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 from engine import ProcessingError, ffprobe_duration, make_highlights, render_short
 from montage import make_montage
-from ai_editor import make_ai_story_reel
-from live_engine import (closed_segments, watch_closed_segments, render_live_window,
+from live_engine import (closed_segments, watch_closed_segments, render_live_segment,
                          DEFAULT_SEGMENT_SECONDS)
 
 ROOT = Path(__file__).parent.resolve()
@@ -46,17 +44,12 @@ for folder in (CHUNKS, UPLOADS, CLIPS):
     folder.mkdir(parents=True, exist_ok=True)
 INDEX = ROOT / "index.html"
 YT_KEY = os.getenv("YOUTUBE_API_KEY", "")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 TWITCH_ID = os.getenv("TWITCH_CLIENT_ID", "")
 TWITCH_SECRET = os.getenv("TWITCH_CLIENT_SECRET", "")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 CLIP_COUNT = min(max(int(os.getenv("CLIPS_PER_STREAM", "5")), 1), 12)
-# Live is opt-in for sending recorded stream windows to Gemini. A separate
-# per-creator permission is required and the default AI-call cap limits quota.
-LIVE_AI_MAX_WINDOWS = min(100, max(0, int(os.getenv("LIVE_AI_MAX_WINDOWS", "8"))))
 LIVE_SEGMENT_SECONDS = min(600, max(30, int(os.getenv("LIVE_SEGMENT_SECONDS", str(DEFAULT_SEGMENT_SECONDS)))))
-ENABLE_CAPTIONS = os.getenv("ENABLE_CAPTIONS", "false").lower() in ("true", "1", "yes")
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024 * 2  # 2 GiB
 UPLOAD_PARTS = DATA / "upload_parts"
 UPLOAD_PARTS.mkdir(parents=True, exist_ok=True)
@@ -180,10 +173,6 @@ def setup_db():
             created TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_platform_stream ON jobs(platform,stream_id)")
-        # Upgrade older Codespaces databases without deleting existing creators.
-        columns = {column[1] for column in db.execute("PRAGMA table_info(channels)")}
-        if "ai_consent" not in columns:
-            db.execute("ALTER TABLE channels ADD COLUMN ai_consent INTEGER NOT NULL DEFAULT 0")
         # A restart interrupts in-progress work: show this rather than leaving a fake running state.
         db.execute("UPDATE jobs SET status='interrupted', error='App stopped or restarted while this job was running' WHERE status IN ('recording','processing','queued','analyzing','scanning','stopping')")
 
@@ -403,7 +392,7 @@ def safe_process_job(job_id: str, video: Path, creator: str,
     try:
         check_not_cancelled(job_id)
         make_highlights(video, CLIPS / job_id, creator, count=CLIP_COUNT,
-                        subtitles=ENABLE_CAPTIONS, on_clip=on_clip, layout=layout,
+                        on_clip=on_clip, layout=layout,
                         focus=focus, headline=headline)
         check_not_cancelled(job_id)
         modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
@@ -433,7 +422,7 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
     try:
         check_not_cancelled(job_id)
         make_montage(video, CLIPS / job_id, creator, layout=layout, focus=focus,
-                     headline=headline, subtitles=ENABLE_CAPTIONS, on_clip=on_clip)
+                     headline=headline, on_clip=on_clip)
         check_not_cancelled(job_id)
         modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
                (utcnow(), job_id))
@@ -443,40 +432,6 @@ def safe_process_montage_job(job_id: str, video: Path, creator: str,
         else:
             modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
                    (str(exc)[:1500], utcnow(), job_id))
-    finally:
-        if cancelled(job_id):
-            finish_stopped_job(job_id)
-
-
-def safe_process_ai_job(job_id: str, video: Path, creator: str,
-                        layout: str = "auto", focus: float = 50,
-                        headline: str = "COMPLETE GAMING HIGHLIGHTS"):
-    if cancelled(job_id):
-        finish_stopped_job(job_id)
-        return
-    modify("UPDATE jobs SET status='analyzing', recording=? WHERE id=? AND status NOT IN ('stopping','cancelled')",
-           (str(video), job_id))
-    def on_clip(item):
-        if save_clip_if_running(job_id, item):
-            notification(f"MomentRaid AI Story Reel is ready for {creator}.")
-    def on_progress(status):
-        if not cancelled(job_id):
-            modify("UPDATE jobs SET status=? WHERE id=? AND status NOT IN ('stopping','cancelled')",
-                   (status, job_id))
-    try:
-        check_not_cancelled(job_id)
-        make_ai_story_reel(video, CLIPS / job_id, creator, GEMINI_API_KEY,
-                           layout=layout, focus=focus, headline=headline,
-                           subtitles=ENABLE_CAPTIONS, on_clip=on_clip, on_progress=on_progress)
-        check_not_cancelled(job_id)
-        modify("UPDATE jobs SET status='done', ended=? WHERE id=? AND status!='stopping'",
-               (utcnow(), job_id))
-    except Exception as exc:
-        if cancelled(job_id):
-            finish_stopped_job(job_id)
-        else:
-            modify("UPDATE jobs SET status='failed', error=?, ended=? WHERE id=?",
-                   (str(exc).replace(GEMINI_API_KEY, "[redacted]")[:1500], utcnow(), job_id))
     finally:
         if cancelled(job_id):
             finish_stopped_job(job_id)
@@ -494,7 +449,7 @@ def safe_process_manual_job(job_id: str, video: Path, creator: str, start: float
     try:
         check_not_cancelled(job_id)
         render_short(video, destination, start, end - start, creator, headline,
-                     subtitles=ENABLE_CAPTIONS, layout=layout, focus=focus)
+                     layout=layout, focus=focus)
         check_not_cancelled(job_id)
         if save_clip_if_running(job_id, {"path": str(destination), "start": start,
                                          "length": end-start, "score": 0}):
@@ -549,12 +504,11 @@ def terminate_capture(process: subprocess.Popen) -> None:
             pass
 
 
-def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = False):
+def record_job(job_id: str, stream_url: str, creator: str):
     """Capture authorized live footage while analyzing finalized segments.
 
     The stream recorder and live highlight worker are independent: network
-    delays, AI overload and slow renders must never block stream capture.
-    Live AI requires explicit per-creator consent and has a per-stream cap.
+    delays and slow renders must never block stream capture.
     """
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         modify("UPDATE jobs SET status='failed', ended=?, error='FFmpeg/ffprobe not found' WHERE id=?",
@@ -569,8 +523,6 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
     job_stop = cancel_event_for(job_id)
     live_clips = [0]
     log_lock = threading.Lock()
-    ai_key = GEMINI_API_KEY if ai_allowed and LIVE_AI_MAX_WINDOWS else ""
-    ai_windows = 0
 
     def check_capture_active():
         check_not_cancelled(job_id)
@@ -578,9 +530,8 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
             raise ProcessingError("App stopped while recording or processing")
 
     def log_issue(message):
-        safe = str(message).replace(GEMINI_API_KEY, "[redacted]") if GEMINI_API_KEY else str(message)
         with log_lock:
-            line = f"{utcnow()} {safe[:650]}"
+            line = f"{utcnow()} {str(message)[:650]}"
             try:
                 with live_log.open("a", encoding="utf-8") as handle:
                     handle.write(line + "\n")
@@ -592,18 +543,10 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
             live_clips[0] += 1
             notification(f"✂️ MomentRaid: a live highlight is ready for {creator}.")
 
-    def process_window(files, primary_count, index, stream_offset):
-        nonlocal ai_windows
+    def process_segment(source, index, offset):
         check_capture_active()
-        window_key = ""
-        if ai_key and ai_windows < LIVE_AI_MAX_WINDOWS:
-            ai_windows += 1
-            window_key = ai_key
-            if ai_windows == LIVE_AI_MAX_WINDOWS:
-                log_issue(f"Live Gemini cap of {LIVE_AI_MAX_WINDOWS} windows reached; subsequent highlights use local analysis.")
-        render_live_window(files, primary_count, index, stream_offset,
-                           CLIPS / job_id, creator, ai_key=window_key,
-                           subtitles=ENABLE_CAPTIONS, on_clip=add_live_clip)
+        render_live_segment(source, index, offset, CLIPS / job_id, creator,
+                            on_clip=add_live_clip)
 
     with control_lock:
         capture_threads[job_id] = threading.current_thread()
@@ -625,11 +568,10 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
                 ], stdin=proc_stream.stdout, stderr=log)
             register_recorder_process(job_id, proc_ffmpeg)
             check_capture_active()
-            schedule = {} if ai_key else {"primary_size": 1, "lookahead": 0, "lookbehind": 0}
             worker = threading.Thread(target=watch_closed_segments,
-                                      args=(folder, writer_done, process_window),
+                                      args=(folder, writer_done, process_segment),
                                       kwargs={"stop": job_stop, "shutdown": stop_event,
-                                              "on_error": log_issue, **schedule},
+                                              "on_error": log_issue},
                                       daemon=True, name=f"live-highlights-{job_id}")
             worker.start()
             while proc_ffmpeg.poll() is None:
@@ -654,9 +596,12 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
         parts = closed_segments(folder, finished=True)
         if not parts:
             with log_path.open("rb") as log:
-                log.seek(max(0, log_path.stat().st_size - 750))
+                log.seek(max(0, log_path.stat().st_size - 6_000))
                 tail = log.read().decode(errors="replace")
-            raise ProcessingError("No playable recording produced. Platform access may be restricted. " + tail)
+            message = "No playable recording produced. Platform access may be restricted."
+            if "[plugins.youtube]" in tail.casefold() and "login_required" in tail.casefold():
+                message = "YouTube required sign-in or verification. No footage was recorded."
+            raise ProcessingError(f"{message} {tail[-750:].strip()}".strip())
         issue = ""
         if proc_ffmpeg.returncode or stream_status:
             issue = "Capture ended with an error. Available footage was saved. See recorder.log for details."
@@ -667,11 +612,6 @@ def record_job(job_id: str, stream_url: str, creator: str, ai_allowed: bool = Fa
             modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=? AND status='processing'",
                    (utcnow(), str(target), issue, job_id))
             notification(f"✅ {creator}'s livestream ended; {live_clips[0]} live Shorts available.")
-        elif ai_key:
-            # Do not pretend an offline guess was AI-verified.
-            detail = "No highlights produced. See live_processing.log for details."
-            modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=? AND status='processing'",
-                   (utcnow(), str(target), f"{issue} {detail}".strip(), job_id))
         else:
             # Maintain the original audio-based fallback if no live highlight was found.
             if issue:
@@ -733,7 +673,7 @@ def claim_channel_check(channel_id: str, *, manual: bool) -> dict | None:
         return {**dict(row), "next_check": next_check}
 
 
-def record_detected_stream(channel: dict, live: dict) -> tuple[str, bool] | None:
+def record_detected_stream(channel: dict, live: dict) -> str | None:
     channel_id = channel["id"]
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -759,8 +699,7 @@ def record_detected_stream(channel: dict, live: dict) -> tuple[str, bool] | None
                       VALUES(?,?,?,?,?,?,?,?,?)""",
                    (job_id, channel_id, channel["handle"], channel["platform"],
                     live["id"], live["url"], live["title"], "recording", utcnow()))
-        # A retry can recover the capture without repeating paid live AI analysis.
-        return job_id, bool(channel.get("ai_consent") and not previous)
+        return job_id
 
 
 def perform_channel_check(channel: dict) -> None:
@@ -774,14 +713,13 @@ def perform_channel_check(channel: dict) -> None:
             modify("""UPDATE channels SET status='offline',error=''
                       WHERE id=? AND next_check=? AND active=1""", reservation)
             return
-        recording = record_detected_stream(channel, live)
-        if recording is None:
+        job_id = record_detected_stream(channel, live)
+        if job_id is None:
             return
-        job_id, use_ai = recording
         try:
             threading.Thread(
                 target=record_job,
-                args=(job_id, live["url"], channel["handle"], use_ai),
+                args=(job_id, live["url"], channel["handle"]),
                 daemon=True, name=f"record-{job_id}",
             ).start()
         except RuntimeError:
@@ -842,17 +780,32 @@ def index():
 
 @app.get("/api/overview")
 def overview():
+    jobs = select("""SELECT id,channel_id,creator,platform,stream_id,stream_url,title,status,
+                            started,ended,recording,
+                            CASE WHEN platform='upload' AND status IN ('failed','interrupted')
+                                 AND (stream_id='ai' OR error LIKE '%Gemini%' OR error LIKE '%AI Story%')
+                                 THEN 'Previously saved upload. Upload the source again to process it locally.'
+                                 ELSE error END AS error
+                     FROM jobs ORDER BY rowid DESC LIMIT 25""")
+    for job in jobs:
+        if job["platform"] in ("twitch", "youtube") and job["status"] == "recording":
+            first_segment = CHUNKS / job["id"] / "part_0000.mkv"
+            try:
+                job["capture_started"] = first_segment.stat().st_size > 1024
+            except OSError:
+                job["capture_started"] = False
     return {
-        "channels": select("SELECT * FROM channels ORDER BY rowid DESC"),
-        "jobs": select("SELECT * FROM jobs ORDER BY rowid DESC LIMIT 25"),
+        "channels": select("""SELECT id,platform,handle,channel_id,active,rights,last_checked,
+                                     status,error,last_live_id,next_check
+                              FROM channels ORDER BY rowid DESC"""),
+        "jobs": jobs,
         "clips": select("SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,clips.created,jobs.creator, CASE WHEN clips.path LIKE '%ai_story_reel.mp4' THEN 2 WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1 ELSE 0 END AS montage FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC LIMIT 50"),
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
-                   "captions": ENABLE_CAPTIONS, "gemini": bool(GEMINI_API_KEY), "ffmpeg": bool(shutil.which("ffmpeg")),
+                   "ffmpeg": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
                    "interval_youtube_minutes": YOUTUBE_CHECK_SECONDS // 60,
                    "interval_twitch_seconds": TWITCH_CHECK_SECONDS,
-                   "live_segment_seconds": LIVE_SEGMENT_SECONDS,
-                   "live_ai_max_windows": LIVE_AI_MAX_WINDOWS},
+                   "live_segment_seconds": LIVE_SEGMENT_SECONDS},
     }
 
 
@@ -860,7 +813,7 @@ def overview():
 def demo_live_from_saved_upload():
     """Demo real incremental live-chunk processing with an owned prior upload.
 
-    No external stream, platform request, or Gemini call is made.
+    No external stream or platform request is made.
     """
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise HTTPException(503, "FFmpeg is required for the live demo")
@@ -893,11 +846,9 @@ def demo_live_from_saved_upload():
 
 @app.post("/api/channels")
 def add_channel(platform: str = Form(...), creator: str = Form(...),
-                rights: bool = Form(False), ai_consent: bool = Form(False)):
+                rights: bool = Form(False)):
     if not rights:
         raise HTTPException(400, "Confirm you have permission to record and reuse this creator's content")
-    if ai_consent and not GEMINI_API_KEY:
-        raise HTTPException(400, "Configure GEMINI_API_KEY before opting in to live AI analysis")
     try:
         handle = parse_creator(platform, creator)
     except ValueError as exc:
@@ -912,8 +863,8 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
         except RuntimeError as exc:
             raise HTTPException(400, str(exc)) from exc
     try:
-        modify("INSERT INTO channels(id,platform,handle,rights,ai_consent) VALUES(?,?,?,1,?)",
-               (uuid.uuid4().hex[:16], platform, handle, int(ai_consent)))
+        modify("INSERT INTO channels(id,platform,handle,rights) VALUES(?,?,?,1)",
+               (uuid.uuid4().hex[:16], platform, handle))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This creator is already being monitored") from None
     return {"ok": True, "creator": handle}
@@ -969,23 +920,18 @@ def stop_job(job_id: str):
     modify("UPDATE jobs SET status='stopping',error='Stop requested by user' WHERE id=? AND status NOT IN ('done','failed','cancelled')",
            (job_id,))
     return {"ok": True, "job_id": job_id, "status": "stopping",
-            "message": "Stop requested. Recording is being terminated; active renders/API calls may take longer to finish."}
+            "message": "Stop requested. Recording is being terminated; active renders may take longer to finish."}
 
 
 @app.post("/api/upload")
 def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
                  mode: str = Form("auto"), start: float = Form(0), end: float = Form(0),
                  layout: str = Form("blur"), focus: float = Form(50),
-                 headline: str = Form(""), ai_consent: bool = Form(False)):
+                 headline: str = Form("")):
     if not rights:
         raise HTTPException(400, "Confirm this video is yours or licensed for editing")
-    if mode not in ("auto", "manual", "montage", "ai"):
+    if mode not in ("auto", "manual", "montage"):
         raise HTTPException(400, "Select automatic or manual clipping mode")
-    if mode == "ai":
-        if not ai_consent:
-            raise HTTPException(400, "AI mode requires consent to send video to Google Gemini")
-        if not GEMINI_API_KEY:
-            raise HTTPException(400, "Set GEMINI_API_KEY in your private Codespaces .env before using AI Story Editor")
     if layout not in ("blur", "focus", "auto"):
         raise HTTPException(400, "Choose a valid video layout")
     if not math.isfinite(focus) or not 0 <= focus <= 100:
@@ -1021,16 +967,12 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
             if end > duration + 0.15:
                 raise HTTPException(400, "End time exceeds the video duration")
         with connect() as db:
-            db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording,stream_id,stream_url)
-                VALUES(?,?,?,?,?,?,?,?,?)""",
-                (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued", utcnow(), str(path),
-                 mode, json.dumps({"layout": layout, "focus": focus, "headline": headline}) if mode == "ai" else ""))
+            db.execute("""INSERT INTO jobs(id,creator,platform,title,status,started,recording,stream_id)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued", utcnow(), str(path), mode))
         if mode == "manual":
             processor = safe_process_manual_job
             args = (job_id, path, Path(name).stem[:30], start, end, layout, focus, headline)
-        elif mode == "ai":
-            processor = safe_process_ai_job
-            args = (job_id, path, Path(name).stem[:30], layout, focus, headline)
         elif mode == "montage":
             processor = safe_process_montage_job
             args = (job_id, path, Path(name).stem[:30], layout, focus, headline)
@@ -1074,7 +1016,7 @@ def upload_complete(session: str = Form(...), total: int = Form(...),
                     filename: str = Form(...), rights: bool = Form(False),
                     mode: str = Form("auto"), start: float = Form(0), end: float = Form(0),
                     layout: str = Form("auto"), focus: float = Form(50),
-                    headline: str = Form(""), ai_consent: bool = Form(False)):
+                    headline: str = Form("")):
     if not re.fullmatch(r"[0-9a-f]{32}", session) or total < 1 or total > 2048:
         raise HTTPException(400, "Invalid upload session")
     if not rights:
@@ -1100,58 +1042,9 @@ def upload_complete(session: str = Form(...), total: int = Form(...),
         with joined.open("rb") as src:
             assembled = UploadFile(filename=filename, file=src)
             return upload_video(file=assembled, rights=rights, mode=mode, start=start,
-                                end=end, layout=layout, focus=focus, headline=headline,
-                                ai_consent=ai_consent)
+                                end=end, layout=layout, focus=focus, headline=headline)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-
-
-@app.post("/api/jobs/{job_id}/retry-ai")
-def retry_ai_job(job_id: str, consent: bool = Form(False)):
-    """Retry an AI analysis using an already uploaded video, without reuploading."""
-    if not consent:
-        raise HTTPException(400, "Confirm you agree to send this video to Google Gemini again")
-    if not GEMINI_API_KEY:
-        raise HTTPException(400, "Configure GEMINI_API_KEY and restart the server first")
-    jobs = select("SELECT * FROM jobs WHERE id=?", (job_id,))
-    if not jobs:
-        raise HTTPException(404, "Processing job not found")
-    job = jobs[0]
-    ai_job = (job["stream_id"] == "ai" or
-              (not job["stream_id"] and
-               ("Gemini" in (job["error"] or "") or "AI Story" in (job["error"] or ""))))
-    if job["platform"] != "upload" or not ai_job:
-        raise HTTPException(400, "Only previous AI Story Editor uploads can be retried")
-    if job["status"] not in ("failed", "interrupted"):
-        raise HTTPException(409, "Only failed or interrupted AI jobs can be retried")
-    video = Path(job["recording"] or "").resolve()
-    if not video.is_relative_to(UPLOADS.resolve()) or not video.is_file():
-        raise HTTPException(404, "Saved upload not found; please upload it again")
-    options = {}
-    if job["stream_id"] == "ai" and job["stream_url"]:
-        try:
-            options = json.loads(job["stream_url"])
-        except (ValueError, TypeError):
-            options = {}
-    layout = options.get("layout", "auto")
-    focus = options.get("focus", 50)
-    headline = options.get("headline", "BEST GAMING MOMENTS")
-    if layout not in ("auto", "focus", "blur"):
-        layout = "auto"
-    if not isinstance(focus, (int, float)) or not math.isfinite(focus) or not 0 <= focus <= 100:
-        focus = 50
-    if not isinstance(headline, str) or len(headline) > 55:
-        headline = "BEST GAMING MOMENTS"
-    # Compare-and-swap prevents two simultaneous retries from starting duplicate jobs.
-    changed = modify(
-        "UPDATE jobs SET status='queued',error='',ended=NULL,started=? WHERE id=? AND status IN ('failed','interrupted')",
-        (utcnow(), job_id))
-    if not changed:
-        raise HTTPException(409, "Already retried")
-    threading.Thread(target=safe_process_ai_job,
-                     args=(job_id, video, job["creator"], layout, focus, headline),
-                     daemon=True, name=f"retry-ai-{job_id}").start()
-    return {"ok": True, "job_id": job_id, "message": "Retrying saved video with Gemini"}
 
 
 @app.get("/api/clips/{clip_id}/cuts")

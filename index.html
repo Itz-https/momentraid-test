@@ -16,19 +16,20 @@
     .clip-mode{display:grid;grid-template-columns:1fr 1fr;gap:10px}.clip-mode label{margin:0;cursor:pointer;padding:12px;border:1px solid #48404b;border-radius:11px;background:#191720;display:flex;align-items:center;gap:8px;color:#eee;font-size:13px}.clip-mode input{width:auto;accent-color:#ff8059}.manual-box{display:none;padding:14px;border:1px solid #483d3b;border-radius:12px;background:#17141b}.manual-box.visible{display:grid;gap:12px}.manual-box video{width:100%;max-height:290px;background:#000;border-radius:10px;object-fit:contain}.manual-times{display:grid;grid-template-columns:1fr 1fr;gap:12px}.manual-times label{font-size:12px}.manual-times input{width:100%;accent-color:#ff8059}.manual-times output{color:#ffb381}.manual-help{font-size:11px;color:var(--muted)}
     .style-options{display:grid;gap:9px;padding:17px;border:1px solid #423943;border-radius:13px;background:#15131b}.style-options>label{margin:4px 0 0}.style-options .hint{margin:0 0 3px}.style-options input[type="range"]{padding:7px 0;accent-color:#ff8059}#focusControls{padding-top:6px}#focusControls label{display:flex;justify-content:space-between}#focusLabel{color:#ffb381}
     .section-head{display:flex;align-items:end;justify-content:space-between;margin:33px 0 18px;gap:18px}.section-head h2{font-size:24px;letter-spacing:-.8px;margin:0 0 4px}.section-head p{font-size:13px;color:var(--muted);margin:0}.clip-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}.clip-card{background:#18171f;border:1px solid var(--edge);border-radius:16px;overflow:hidden}.clip-card video{width:100%;aspect-ratio:9/16;max-height:360px;background:#08080b;object-fit:contain;display:block}.clip-info{padding:13px}.clip-info b{font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.clip-info p{color:var(--muted);font-size:11px;margin:5px 0 12px}.download{display:block;text-align:center;padding:10px;border:1px solid #685043;border-radius:9px;color:#ffb381;font-size:11px;font-weight:900;text-decoration:none}.download:hover{background:#32251e}.jobs{display:grid;gap:8px}.job{display:flex;gap:9px;align-items:center;padding:12px;background:#111119;border-radius:11px;border:1px solid #262631;font-size:12px}.job strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.job em{color:var(--muted);font-size:10px;font-style:normal}.job em.done{color:var(--mint)}.job em.failed{color:var(--red)}.job small{display:block;color:#ff9d9c;font-size:10px;max-width:250px}.file-zone{border:1px dashed #51403e;border-radius:14px;background:#201a1d;padding:28px;text-align:center;display:grid;gap:8px}.file-zone .big{font-size:30px}.file-zone input{background:#151218;margin:4px 0}.footer{margin-top:60px;border-top:1px solid var(--edge);padding-top:18px;display:flex;gap:18px;justify-content:space-between;font-size:11px;color:var(--muted)}.notice{display:none;position:fixed;right:25px;bottom:25px;max-width:380px;z-index:15;color:white;background:#352826;border:1px solid #835445;border-radius:12px;padding:14px 18px;box-shadow:0 10px 50px #0009;font-size:13px}.notice.show{display:block}.tag{display:inline-block;padding:3px 7px;color:#ffb38b;background:#3a281e;border-radius:5px;margin-right:5px}.muted{color:var(--muted)}
-    @media(max-width:900px){.shell{padding:20px 16px 65px}.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.hero{align-items:start;flex-direction:column}.hero h1{letter-spacing:-2px}.clip-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.nav a{display:none}}@media(max-width:500px){.clip-grid{gap:10px}.clip-card video{max-height:285px}.metrics{gap:9px}.metric{padding:15px;min-height:95px}.metric .value{font-size:26px}.panel{padding:19px}.footer{display:block}.topbar .alive{font-size:9px}.split{grid-template-columns:1fr}}
+    .clip-mode{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
+    @media(max-width:900px){.shell{padding:20px 16px 65px}.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.hero{align-items:start;flex-direction:column}.hero h1{letter-spacing:-2px}.clip-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.nav a{display:none}}@media(max-width:500px){.clip-grid{gap:10px}.clip-card video{max-height:285px}.metrics{gap:9px}.metric{padding:15px;min-height:95px}.metric .value{font-size:26px}.panel{padding:19px}.footer{display:block}.topbar .alive{font-size:9px}.split,.clip-mode{grid-template-columns:1fr}.creator-card{flex-wrap:wrap}}
   </style>
 </head>
 <body>
 <div class="shell">
   <div class="topbar">
     <div class="brand"><span class="mark">↯</span><span>MOMENT<em>RAID</em> <span style="font-size:11px;color:#99949d;letter-spacing:2px;font-weight:800">LIVE</span></span></div>
-    <nav class="nav"><a href="#watch">Watchlist</a><a href="#library">Clip library</a><a href="#create">Create clips</a><span class="alive">LOCAL ENGINE ONLINE</span></nav>
+    <nav class="nav"><a href="#watch">Watchlist</a><a href="#library">Clip library</a><a href="#create">Create clips</a><span class="alive">LOCAL CLIPPING</span></nav>
   </div>
   <section class="hero">
     <div><div class="eyebrow">✦ YOUR PERSONAL CLIPPING CONTROL ROOM</div>
       <h1>Every stream.<br><i>Every moment.</i></h1>
-      <p>Watch your approved creators, capture their lives, and turn standout moments into vertical Shorts. Powered by your own computer, not a subscription.</p>
+      <p>Capture approved livestreams or add your own recordings. MomentRaid turns highlights into vertical Shorts on your computer.</p>
     </div>
     <a href="#create"><button class="cta">+ CREATE YOUR FIRST CLIP</button></a>
   </section>
@@ -43,7 +44,7 @@
       <div class="panel-head"><h2>◎ Creator watchlist</h2><span class="pill">AUTO-MONITOR</span></div>
       <div id="channels"><div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Connect YouTube or Twitch with API keys, then add approved channels here.</div></div>
       <button class="form-submit" type="button" id="liveDemoButton" onclick="startLiveDemo()">▶ TRY LIVE CLIP DEMO (SAVED VIDEO)</button>
-      <p class="hint">Simulates a livestream using a video you already uploaded with permission. Shows a real clip in Clip Library without capturing anyone else's stream or calling Gemini.</p>
+      <p class="hint">Replay a saved upload as a simulated livestream. The demo processes the video locally and adds the highlights to your clip library.</p>
       <p class="hint" id="liveTiming" style="margin-bottom:0">Keep MomentRaid running to detect streams and save clips while they are live.</p>
     </section>
     <section class="panel">
@@ -54,7 +55,6 @@
           <div><label for="creator">CREATOR HANDLE OR URL</label><input name="creator" id="creator" placeholder="@creator, channel URL, or YouTube live link" required></div>
         </div>
         <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I have the creator's permission or other necessary rights to record and reuse the content, and platform terms allow this use.</span></label>
-        <label class="checkline"><input type="checkbox" name="ai_consent" value="true"><span><b>Optional live Gemini editing:</b> I have permission to send this creator's recorded stream excerpts to Google for AI analysis. Gemini uses API quota; free-tier submissions may be used by Google to improve its services. Leave unchecked for offline-only automatic clips.</span></label>
         <button class="form-submit" type="submit">START MONITORING CREATOR →</button>
         <p class="hint">Add the selected platform’s API keys to <b>.env</b> and restart MomentRaid.</p>
       </form>
@@ -63,17 +63,11 @@
       <div class="panel-head"><h2>✂ Instant Short maker</h2><span class="pill">WORKS WITHOUT API KEYS</span></div>
       <form id="upload" class="inline-form">
         <div class="clip-mode" role="group" aria-label="Clip selection mode">
-          <label><input type="radio" name="mode" value="ai"> 🧠 AI Story Editor · full event detection (Gemini)</label>
-          <label><input type="radio" name="mode" value="montage" checked> 🎬 Auto highlight reel · offline</label>
-          <label><input type="radio" name="mode" value="auto"> ✨ Classic auto clip (single moments)</label>
+          <label><input type="radio" name="mode" value="montage" checked> 🎬 Auto highlight reel</label>
+          <label><input type="radio" name="mode" value="auto"> ✨ Classic auto clips</label>
           <label><input type="radio" name="mode" value="manual"> ✂ Choose exact moment</label>
         </div>
-        <div id="aiNotice" class="style-options" style="display:none">
-          <strong>🧠 AI STORY EDITOR · EVENT COMPLETION</strong>
-          <p class="hint">For videos over 10 minutes, MomentRaid first selects a few likely interesting sections locally, then Gemini checks those excerpts for complete moments. This can miss scenes outside the shortlist.</p>
-          <p class="hint" id="aiKeyStatus">Checking Gemini connection…</p>
-          <label class="checkline"><input id="aiConsent" type="checkbox" name="ai_consent" value="true"><span>I agree to send this video to Google Gemini for AI analysis. I have the necessary rights. Free-tier input may be used by Google to improve its services.</span></label>
-        </div>
+        <p class="hint" id="modeHelp" style="margin:0">Find highlights and combine them into one reel.</p>
         <div class="file-zone"><span class="big">▣</span><b>Drop in your own gameplay or recording</b><span class="hint">MP4, MOV, MKV or WebM · max 2GB</span><input id="videoUpload" type="file" name="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm" required></div>
         <div class="manual-box" id="manualBox">
           <video id="sourcePreview" controls playsinline preload="metadata" aria-label="Preview uploaded video"></video>
@@ -88,7 +82,7 @@
         <div class="style-options">
           <label for="editLayout">VIDEO FRAME STYLE</label>
           <select name="layout" id="editLayout">
-            <option value="auto">Smart auto crop · chooses the action area</option>
+            <option value="auto">Motion-based auto crop</option>
             <option value="blur">Full gameplay · blurred background</option>
             <option value="focus">Fill screen · crop the sides</option>
           </select>
@@ -96,7 +90,7 @@
           <div id="focusControls" style="display:none">
             <label for="focusRange">FOCUS AREA · <output id="focusLabel">Center</output></label>
             <input type="range" name="focus" id="focusRange" min="0" max="100" value="50" step="5" aria-label="Horizontal crop focus">
-            <p class="hint">Left ↔ Right: choose where the vertical crop looks. This is not AI action tracking.</p>
+            <p class="hint">Move the slider to position the crop from left to right.</p>
           </div>
           <label for="editHeadline">YOUR SHORT'S HEADLINE <span class="tiny">OPTIONAL</span></label>
           <input type="text" name="headline" id="editHeadline" maxlength="55" placeholder="INSANE GTA CHASE!" aria-label="Text shown on the finished Short">
@@ -104,12 +98,11 @@
         <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I own this footage or have the necessary editing and reuse rights.</span></label>
         <button class="form-submit" type="submit">GENERATE VERTICAL SHORTS →</button>
       </form>
-      <p class="hint">AI Story Editor uses Google's video model to look for COMPLETE events, then makes one reel. It needs your own Gemini API key and video-upload consent. The offline Auto Highlight Reel remains available without an AI key.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>↗ Processing activity</h2><span class="tiny">AUTOMATICALLY UPDATED</span></div>
       <div id="jobs" class="jobs"><div class="empty"><b>Everything is quiet</b>Upload a video or connect a creator to start.</div></div>
-      <div class="hint" style="margin-top:15px">Recording saves a full stream locally before producing Shorts. Files are stored in your <b>data/</b> folder.</div>
+      <div class="hint" style="margin-top:15px">Clips can appear while a stream is still recording. MomentRaid saves recordings and exports in your <b>data/</b> folder.</div>
     </section>
   </div>
   <section id="library">
@@ -126,9 +119,9 @@
   async function send(url, method='POST', body){
     let response;
     try{response=await fetch(url,{method,body})}
-    catch(err){throw new Error('Cannot reach MomentRaid server. Check port 8000 is running and Private, then refresh. '+String(err.message||''))}
+    catch{throw new Error('Cannot reach the MomentRaid server. Check that it is running, then refresh.')}
     let result={};try{result=await response.json()}catch{}
-    if(!response.ok)throw new Error(result.detail || ('Server returned HTTP '+response.status+' (check Codespaces terminal)'));
+    if(!response.ok)throw new Error(result.detail || ('Server returned HTTP '+response.status));
     return result;
   }
   function updateClipLibrary(clips){
@@ -161,52 +154,95 @@
         existing.set(id,card);
       }
       // Updating text doesn't interrupt the player's buffer or playback.
-      card.querySelector('.clip-info b').textContent=`${c.creator} · ${c.montage===2?'AI STORY REEL':c.montage===1?'AUTO HIGHLIGHT REEL':'HIGHLIGHT '+String(i+1).padStart(2,'0')}`;
+      const clipLabel = c.montage === 1 ? 'AUTO HIGHLIGHT REEL'
+        : c.montage ? 'SAVED HIGHLIGHT REEL' : 'HIGHLIGHT '+String(i+1).padStart(2,'0');
+      card.querySelector('.clip-info b').textContent=`${c.creator} · ${clipLabel}`;
       card.querySelector('.cutlist').style.display=c.montage?'block':'none';
       card.querySelector('.clip-info p').textContent=c.montage
         ?`${Math.round(c.duration)}s · Multiple selected moments combined`
         :`${Math.round(c.duration)}s · From ${Math.floor(c.start/60)}m ${Math.round(c.start%60)}s`;
     }
   }
-  let geminiReady=false;
+  const captureStates = {
+    queued: ['Starting capture', ''],
+    recording: ['Recording', 'live'],
+    processing: ['Finishing clips', ''],
+    done: ['Capture finished', ''],
+    failed: ['Capture failed', 'error'],
+    interrupted: ['Capture interrupted', 'error'],
+    stopping: ['Stopping capture', ''],
+    cancelled: ['Capture stopped', ''],
+  };
+  const stoppableJobStates = new Set(['queued', 'recording', 'processing', 'analyzing', 'scanning']);
+  function channelStatus(channel, jobs) {
+    if (!channel.active) return ['Paused', ''];
+    const capture = channel.last_live_id && jobs.find(job =>
+      job.channel_id === channel.id && job.stream_id === channel.last_live_id
+    );
+    if (capture?.status === 'recording') {
+      return capture.capture_started === false ? ['Connecting', ''] : captureStates.recording;
+    }
+    if (capture?.status === 'processing') return captureStates.processing;
+    if (channel.status === 'live') return captureStates[capture?.status] || ['Live detected', ''];
+    return [channel.status, channel.status === 'error' ? 'error' : ''];
+  }
+  function creatorCard(channel, jobs) {
+    const [label, state] = channelStatus(channel, jobs);
+    return `<div class="creator-card">
+      <div class="avatar">${channel.platform==='youtube'?'▶':'♜'}</div>
+      <div class="meta"><strong>${safe(channel.handle)}</strong><span>${safe(channel.platform)} · checked ${safe(channel.last_checked||'never')}</span>
+        ${channel.error?`<span style="color:#ff687b" title="${safe(channel.error)}">${safe(channel.error.slice(0,100))}</span>`:''}
+      </div>
+      <div class="status ${state}">${safe(label)}</div>
+      <div class="rowbtn">
+        <button class="ghost" onclick="act('${channel.id}','check')" title="Check live status now" aria-label="Check live status now" ${channel.active?'':'disabled'}>↻</button>
+        <button class="ghost" onclick="act('${channel.id}','toggle')" title="Pause/resume (pausing also stops active recording)">${channel.active?'Pause':'Resume'}</button>
+        <button class="ghost" onclick="act('${channel.id}','delete')" title="Remove and stop recording">Remove</button>
+      </div>
+    </div>`;
+  }
+  function jobRow(job) {
+    const connecting = job.status === 'recording' && job.capture_started === false;
+    const icon = connecting ? '↻' : {done:'✓', failed:'!', recording:'●'}[job.status] || '↻';
+    const status = connecting ? 'CONNECTING' : job.status.toUpperCase();
+    const stopLabel = connecting ? 'Stop capture' : job.status === 'recording' ? 'Stop recording' : 'Cancel processing';
+    return `<div class="job"><span style="font-size:19px">${icon}</span>
+      <strong>${safe(job.creator)}<span style="display:block;color:#8f8b99;font-size:10px;font-weight:400">${safe(job.title||'Uploaded video')}</span>
+        ${job.error?`<small title="${safe(job.error)}">${safe(job.error.slice(0,130))}</small>`:''}
+      </strong>
+      ${stoppableJobStates.has(job.status)?`<button class="ghost" type="button" onclick="stopJob('${safe(job.id)}','${safe(job.platform)}')">${stopLabel}</button>`:''}
+      <em class="${safe(job.status)}">${safe(status)}</em>
+    </div>`;
+  }
   async function refresh(){
     try{
-      const data=await (await fetch('/api/overview')).json();
-      const {channels,jobs,clips,config}=data;
+      const response = await fetch('/api/overview');
+      if (!response.ok) throw new Error('Could not load MomentRaid status');
+      const {channels,jobs,clips,config} = await response.json();
       $('watched').textContent=channels.filter(c=>c.active).length;
       $('detected').textContent=jobs.filter(j=>j.platform!=='upload').length;
       $('clipped').textContent=clips.length;
       $('engine').textContent=config.ffmpeg?'READY':'MISSING FFMPEG';
       $('engine').style.color=config.ffmpeg?'#71e1b2':'#ff687b';
-      geminiReady=!!config.gemini;
-      $('liveTiming').textContent = `YouTube checks every ${config.interval_youtube_minutes} min. Twitch checks about every ${config.interval_twitch_seconds / 60} min. Offline clip editing can start after the first completed ${config.live_segment_seconds}-second recording segment. Keep MomentRaid running.`;
-      $('aiKeyStatus').textContent=geminiReady?'Gemini key detected · API call not yet tested':'Gemini not configured · add GEMINI_API_KEY to your private .env file and restart';
-      $('features').textContent=[config.gemini?'Gemini key found':'Gemini key needed',config.youtube?'YouTube ready':'YouTube key needed',config.twitch?'Twitch ready':'Twitch keys needed'].join(' · ');
-      $('channels').innerHTML=channels.length?channels.map(c=>`<div class="creator-card">
-        <div class="avatar">${c.platform==='youtube'?'▶':'♜'}</div><div class="meta"><strong>${safe(c.handle)}</strong><span>${safe(c.platform)} · ${c.ai_consent?'Live Gemini opt-in':'Offline live clips'} · checked ${safe(c.last_checked||'never')}</span>${c.error?`<span style="color:#ff687b" title="${safe(c.error)}">${safe(c.error.slice(0,100))}</span>`:''}</div>
-        <div class="status ${safe(c.status)}">${c.active?safe(c.status):'paused'}</div><div class="rowbtn">
-        <button class="ghost" onclick="act('${c.id}','check')" title="Check live status now" aria-label="Check live status now" ${c.active?'':'disabled'}>↻</button>
-        <button class="ghost" onclick="act('${c.id}','toggle')" title="Pause/resume (pausing also stops active recording)">${c.active?'Pause':'Resume'}</button>
-        <button class="ghost" onclick="act('${c.id}','delete')" title="Remove and stop recording">Remove</button></div></div>`).join('')
+      const monitoring = [
+        config.youtube && `YouTube checks every ${config.interval_youtube_minutes} min.`,
+        config.twitch && `Twitch checks every ${config.interval_twitch_seconds} seconds.`,
+      ].filter(Boolean);
+      $('liveTiming').textContent = monitoring.length
+        ? `${monitoring.join(' ')} Clipping can start after the first completed ${config.live_segment_seconds}-second recording segment.`
+        : 'Add platform credentials to enable live monitoring.';
+      $('features').textContent=[config.ffmpeg?'Local editing ready':'FFmpeg required',config.youtube?'YouTube configured':'',config.twitch?'Twitch configured':''].filter(Boolean).join(' · ');
+      $('channels').innerHTML=channels.length?channels.map(channel=>creatorCard(channel,jobs)).join('')
         :'<div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Add a channel once you have the correct API keys.</div>';
-      $('jobs').innerHTML=jobs.length?jobs.slice(0,9).map(j=>`<div class="job"><span style="font-size:19px">${j.status==='done'?'✓':j.status==='failed'?'!':j.status==='recording'?'●':'↻'}</span><strong>${safe(j.creator)}<span style="display:block;color:#8f8b99;font-size:10px;font-weight:400">${safe(j.title||'Uploaded video')}</span>${j.error?`<small title="${safe(j.error)}">${safe(j.error.slice(0,130))}</small>`:''}</strong>${['queued','recording','analyzing','scanning','processing'].includes(j.status)?`<button class="ghost" type="button" onclick="stopJob('${safe(j.id)}','${safe(j.platform)}')" title="Stop this job">${j.platform==='upload'?'Cancel processing':'Stop recording'}</button>`:''}${['failed','interrupted'].includes(j.status)&&j.platform==='upload'&&(j.stream_id==='ai'||(!j.stream_id&&/Gemini|AI Story/.test(j.error||'')))?`<button class="ghost" type="button" onclick="retryAI('${safe(j.id)}')" title="Retry using saved upload">↻ Retry AI</button>`:''}<em class="${safe(j.status)}">${safe(j.status.toUpperCase())}</em></div>`).join('')
+      $('jobs').innerHTML=jobs.length?jobs.slice(0,9).map(jobRow).join('')
       :'<div class="empty"><b>Everything is quiet</b>Upload a video or connect a creator to start.</div>';
       // Never replace an existing <video> during polling: that resets playback on iPad Safari.
       updateClipLibrary(clips);
     }catch(error){$('engine').textContent='OFFLINE';$('engine').style.color='#ff687b';}
   }
-  async function retryAI(jobId){
-    if(!confirm('Retry AI Story Editor? Your saved video will be sent to Google Gemini again. No new upload is needed.'))return;
-    const options=new FormData();options.set('consent','true');
-    try{
-      await send('/api/jobs/'+encodeURIComponent(jobId)+'/retry-ai','POST',options);
-      notify('Retry started! Gemini will analyze the saved upload again.');
-      refresh();
-    }catch(error){notify(error.message);console.error('Retry AI failed',error)}
-  }
   async function startLiveDemo(){
     const b=$('liveDemoButton');
-    if(!confirm('Replay an already-authorized saved upload through MomentRaid live clipping? This is a local simulation; no YouTube recording or Gemini call.'))return;
+    if(!confirm('Replay a saved upload as a simulated livestream?'))return;
     b.disabled=true;
     try{
       const result=await send('/api/demo/live');
@@ -217,9 +253,9 @@
     }finally{b.disabled=false;}
   }
   async function stopJob(id,platform){
-    const message=platform==='upload'
-      ?'Cancel this video job? An active FFmpeg render or Gemini request may take extra time to stop. Finished clips stay saved.'
-      :'Stop recording and clipping this stream? The creator will also be PAUSED in the watchlist; previously finished clips stay saved.';
+    const message=platform==='youtube'||platform==='twitch'
+      ?'Stop this job and pause the creator in the watchlist?'
+      :'Stop this job?';
     if(!confirm(message))return;
     try{
       const result=await send('/api/jobs/'+encodeURIComponent(id)+'/stop');
@@ -268,9 +304,12 @@
   }
   function updateMode(){
     $('manualBox').classList.toggle('visible',manualActive());
-    const ai=document.querySelector('input[name="mode"]:checked').value==='ai';
-    $('aiNotice').style.display=ai?'block':'none';
-    $('aiConsent').required=ai;
+    const help = {
+      montage: 'Find highlights and combine them into one reel.',
+      auto: 'Save standout moments as separate clips.',
+      manual: 'Pick a start and end time to export one clip.',
+    };
+    $('modeHelp').textContent = help[document.querySelector('input[name="mode"]:checked').value];
   }
   document.querySelectorAll('input[name="mode"]').forEach(el=>el.addEventListener('change',updateMode));
   updateMode();
@@ -297,7 +336,7 @@
     $('layoutHelp').textContent=cropped
       ?'Fills the portrait frame using your selected left/right position.'
       :editLayout.value==='auto'
-        ?'Automatically samples gameplay motion and detail to choose a stable crop; may miss important scenes.'
+        ?'Samples motion and image detail to choose a stable crop.'
         :'Best when you want viewers to see the complete game and HUD.';
     const v=Number(focusRange.value);
     $('focusLabel').textContent=v<=20?'Left':v>=80?'Right':v===50?'Center':`${v}% across`;
@@ -311,6 +350,7 @@
     const selected=$('videoUpload').files[0];
     if(!selected)throw new Error('Choose a video first');
     if(selected.size>2*1024*1024*1024)throw new Error('Video exceeds the 2GB limit');
+    const options=new FormData(form);
     const chunkSize=1024*1024;
     const total=Math.ceil(selected.size/chunkSize);
     if(total<1)throw new Error('Video file is empty');
@@ -325,7 +365,6 @@
       button.textContent='UPLOADING '+Math.round((i+1)*100/total)+'%…';
     }
     button.textContent='STARTING VIDEO EDITOR…';
-    const options=new FormData(form);
     options.delete('file');
     options.set('session',session);
     options.set('total',String(total));
@@ -336,12 +375,9 @@
     e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;b.textContent='STARTING UPLOAD…';
     try{
       const mode=document.querySelector('input[name="mode"]:checked').value;
-      if(mode==='ai'&&!geminiReady)throw new Error('AI mode needs GEMINI_API_KEY in the private Codespaces .env file; restart the server after adding it.');
-      if(mode==='ai'&&!$('aiConsent').checked)throw new Error('Confirm you agree to send this footage to Google Gemini for analysis.');
-      if(manualActive()&&(!Number.isFinite(preview.duration)||preview.duration<3))throw new Error('Choose a valid video and wait for preview to load');
+      if(mode==='manual'&&(!Number.isFinite(preview.duration)||preview.duration<3))throw new Error('Choose a valid video and wait for preview to load');
       await uploadInPieces(e.target,b);
-      const chosen=document.querySelector('input[name="mode"]:checked').value;
-      notify(chosen==='ai'?'Uploaded! Gemini is finding complete story moments…':chosen==='montage'?'Uploaded! Finding moments and building your highlight reel…':chosen==='manual'?'Your selected moment is processing!':'Video uploaded. Classic highlights started!');
+      notify(mode==='montage'?'Finding moments and building your highlight reel…':mode==='manual'?'Your selected moment is processing.':'Video uploaded. Finding separate highlights…');
       refresh();
     }
     catch(error){notify(error.message);console.error('MomentRaid upload failed',error)}finally{b.disabled=false;b.textContent='GENERATE VERTICAL SHORTS →'}
