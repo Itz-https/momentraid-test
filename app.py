@@ -298,9 +298,9 @@ async def facecam_settings_field(request: Request) -> str | None:
 
 
 def safe_activity_detail(message: str) -> str:
-    """Never expose URLs, known API secrets or long raw provider logs in the Watchlist."""
+    """Keep private URLs and known API keys out of public activity messages."""
     result = str(message).replace("\r", " ").replace("\n", " ")
-    result = re.sub(r"https?://[^\\s]+", "[video URL]", result)
+    result = re.sub(r"https?://[^\s]+", "[video URL]", result)
     for secret in (YT_KEY, TWITCH_ID, TWITCH_SECRET, GEMINI_API_KEY, TELEGRAM_TOKEN):
         if secret:
             result = result.replace(secret, "[redacted]")
@@ -308,22 +308,29 @@ def safe_activity_detail(message: str) -> str:
 
 
 def record_activity(channel_id: str | None, job_id: str | None, stage: str, message: str) -> None:
-    """Persist a timestamped event; nothing here changes recording behavior."""
+    """Best-effort durable event logging must never stop recording."""
     if not channel_id:
         return
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with connect() as db:
-        db.execute("""INSERT INTO activity_events(channel_id,job_id,stage,message,created)
-                      VALUES(?,?,?,?,?)""",
-                   (channel_id, job_id or "", stage, safe_activity_detail(message), stamp))
-        db.execute("""DELETE FROM activity_events WHERE id <=
-                      (SELECT COALESCE(MAX(id),0) - 5000 FROM activity_events)""")
+    try:
+        with connect() as db:
+            db.execute("""INSERT INTO activity_events(channel_id,job_id,stage,message,created)
+                          VALUES(?,?,?,?,?)""",
+                       (channel_id, job_id or "", stage, safe_activity_detail(message), stamp))
+            db.execute("""DELETE FROM activity_events WHERE id <=
+                          (SELECT COALESCE(MAX(id),0) - 5000 FROM activity_events)""")
+    except sqlite3.Error:
+        pass  # An unavailable/locked activity table must not break capture.
 
 
 def record_job_activity(job_id: str, stage: str, message: str) -> None:
-    rows = select("SELECT channel_id FROM jobs WHERE id=?", (job_id,))
-    if rows:
-        record_activity(rows[0]["channel_id"], job_id, stage, message)
+    try:
+        rows = select("SELECT channel_id FROM jobs WHERE id=?", (job_id,))
+        if rows:
+            record_activity(rows[0]["channel_id"], job_id, stage, message)
+    except sqlite3.Error:
+        pass
+
 
 
 def notification(message: str):
