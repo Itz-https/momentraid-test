@@ -1,13 +1,10 @@
 """MomentRaid Live: local highlight selection and vertical-video rendering.
 
-This is a volume/contrast based highlight estimator, NOT semantic AI.
-An optional local Whisper model can add subtitles when installed.
+Highlight selection uses changes in audio activity.
 """
 from __future__ import annotations
 
 import math
-import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,8 +13,27 @@ from PIL import Image, ImageDraw, ImageFont
 from auto_focus import auto_focus
 
 
+FACE_CAM_PRESETS = ("top-left", "top-right", "bottom-left", "bottom-right")
+FacecamCrop = tuple[float, float, float, float]
+
+
 class ProcessingError(RuntimeError):
     pass
+
+
+def validate_facecam_crop(crop: FacecamCrop | list[float] | None) -> FacecamCrop | None:
+    """Normalize an optional rectangle given as fractions of the displayed source frame."""
+    if crop is None:
+        return None
+    if (not isinstance(crop, (list, tuple)) or len(crop) != 4
+            or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   or not 0 <= value <= 1 for value in crop)):
+        raise ValueError("Facecam crop must contain four numbers between 0 and 1.")
+    x, y, width, height = map(float, crop)
+    if (x >= 1 or y >= 1 or width <= 0 or height <= 0
+            or x + width > 1 + 1e-9 or y + height > 1 + 1e-9):
+        raise ValueError("The facecam crop must have a positive size and fit within the source frame.")
+    return x, y, min(width, 1 - x), min(height, 1 - y)
 
 
 def ffprobe_duration(path: Path) -> float:
@@ -159,12 +175,16 @@ def create_overlay(destination: Path, creator: str, headline: str):
 
 def render_short(source: Path, destination: Path, start: float, length: float,
                  creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
-                 subtitles: bool = False, layout: str = "blur", focus: float = 50) -> None:
-    """Render a 720x1280 Short with the full scene or a controllable portrait crop."""
-    if layout not in ("blur", "focus", "auto"):
+                 layout: str = "blur", focus: float = 50, facecam: str = "top-left",
+                 facecam_crop: FacecamCrop | None = None) -> None:
+    """Render a 720x1280 Short in the requested layout."""
+    if layout not in ("blur", "focus", "auto", "split"):
         raise ValueError("Unknown output layout")
     if not math.isfinite(focus) or not 0 <= focus <= 100:
         raise ValueError("Focus must be from 0 to 100")
+    facecam_crop = validate_facecam_crop(facecam_crop)
+    if layout == "split" and facecam_crop is None and facecam not in FACE_CAM_PRESETS:
+        raise ValueError("Choose a facecam corner")
     if layout == "auto":
         focus = auto_focus(source, start, length)
         layout = "focus"
@@ -173,12 +193,45 @@ def render_short(source: Path, destination: Path, start: float, length: float,
     create_overlay(overlay, creator, headline)
     if layout == "focus":
         # A true 9:16 crop; focus=0 chooses left, 50 center, 100 right.
-        # No AI tracking here — the user chooses the horizontal framing.
         offset = focus / 100.0
         filter_graph = (
             "[0:v]scale=720:1280:force_original_aspect_ratio=increase,"
             f"crop=720:1280:x='(iw-ow)*{offset:.3f}':y='(ih-oh)/2',setsar=1[composed];"
-            "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
+        )
+    elif layout == "split":
+        if facecam_crop is None:
+            # Treat roughly the selected corner's outer third as the embedded webcam.
+            x = "iw-ow" if facecam.endswith("right") else "0"
+            y = "ih-oh" if facecam.startswith("bottom") else "0"
+            webcam_filter = (
+                "crop=w='max(2,trunc(iw*0.30/2)*2)':"
+                f"h='max(2,trunc(ih*0.34/2)*2)':x={x}:y={y},"
+                "scale=720:480:force_original_aspect_ratio=increase,crop=720:480,setsar=1"
+            )
+        else:
+            left, top, width, height = facecam_crop
+            right, bottom = min(1.0, left + width), min(1.0, top + height)
+            x = f"floor(iw*{left:.17g})"
+            y = f"floor(ih*{top:.17g})"
+            # Round outward to source pixels and fit the whole crop below the title bar.
+            webcam_filter = (
+                f"crop=w='max(1,ceil(iw*{right:.17g})-{x})':"
+                f"h='max(1,ceil(ih*{bottom:.17g})-{y})':x='{x}':y='{y}':exact=1,"
+                "scale=w='max(2,trunc(min(720,344*dar)/2)*2)':"
+                "h='max(2,trunc(min(344,720/dar)/2)*2)',setsar=1,"
+                "pad=720:480:x=(ow-iw)/2:y=136+(344-ih)/2:color=0x101018"
+            )
+        filter_graph = (
+            "[0:v]split=3[corner][game_background][game_foreground];"
+            f"[corner]{webcam_filter},format=yuv420p[webcam];"
+            "[game_background]scale=180:200:force_original_aspect_ratio=increase,"
+            "crop=180:200,boxblur=10:2,eq=brightness=-0.12,"
+            "scale=720:800,setsar=1,format=yuv420p[play_backdrop];"
+            "[game_foreground]scale=720:560:force_original_aspect_ratio=decrease:"
+            "force_divisible_by=2,setsar=1[game];"
+            # Center the full scene above the branding and headline area.
+            "[play_backdrop][game]overlay=(W-w)/2:(560-h)/2[gameplay];"
+            "[webcam][gameplay]vstack=inputs=2[composed];"
         )
     else:
         # Blurred background retains HUD, facecam and the entire gameplay frame.
@@ -188,12 +241,13 @@ def render_short(source: Path, destination: Path, start: float, length: float,
             "crop=720:1280,boxblur=25:4[bg];"
             "[fg0]scale=720:720:force_original_aspect_ratio=decrease,setsar=1[fg];"
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
-            "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
         )
+    filter_graph += "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
     cmd = [
         "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
         "-ss", str(start), "-t", str(length), "-i", str(source), "-i", str(overlay),
-        "-filter_complex", filter_graph, "-map", "[out]", "-map", "0:a?",
+        "-filter_complex_threads", "2", "-filter_complex", filter_graph,
+        "-map", "[out]", "-map", "0:a?",
         "-t", str(length), "-r", "30", "-c:v", "libx264", "-preset", "veryfast",
         "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart", "-shortest", str(destination),
@@ -202,65 +256,15 @@ def render_short(source: Path, destination: Path, start: float, length: float,
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         if done.returncode:
             raise ProcessingError("Failed to render a clip: " + done.stderr[-700:])
-        if subtitles:
-            add_local_subtitles(destination)
     finally:
         overlay.unlink(missing_ok=True)
 
 
-def _ass_timestamp(seconds: float) -> str:
-    cs = round(max(seconds, 0) * 100)
-    return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
-
-
-def add_local_subtitles(clip: Path) -> bool:
-    """Optional on-device transcription using faster-whisper. Returns false if not installed."""
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError:
-        return False
-    # This feature downloads an open-source model on first use.
-    model = WhisperModel(os.getenv("WHISPER_MODEL", "tiny"), device="cpu", compute_type="int8")
-    segments, _ = model.transcribe(str(clip), beam_size=1, word_timestamps=True, vad_filter=True)
-    words = []
-    for segment in segments:
-        for word in segment.words or []:
-            if word.start is not None and word.end is not None:
-                words.append((word.start, word.end, word.word.strip()))
-    if not words:
-        return False
-    chunks = [words[i:i + 4] for i in range(0, len(words), 4)]
-    header = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\n"
-              "[V4+ Styles]\n"
-              "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-              "Style: Caption,DejaVu Sans,50,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,3,1,2,45,45,225,1\n"
-              "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
-    events = []
-    for group in chunks:
-        statement = " ".join(w[2] for w in group).upper()
-        statement = statement.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
-        events.append(f"Dialogue: 0,{_ass_timestamp(group[0][0])},{_ass_timestamp(group[-1][1])},Caption,,0,0,0,,{statement}\n")
-    ass_path = clip.with_suffix(".ass")
-    ass_path.write_text(header + "".join(events), encoding="utf-8")
-    output = clip.with_name(clip.stem + "_subtitled.mp4")
-    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-           "-i", str(clip), "-vf", f"ass={ass_path.name}",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-c:a", "copy",
-           "-movflags", "+faststart", str(output)]
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900, cwd=clip.parent)
-        if result.returncode:
-            return False
-        shutil.move(str(output), str(clip))
-        return True
-    finally:
-        output.unlink(missing_ok=True)
-        ass_path.unlink(missing_ok=True)
-
-
 def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5,
-                    subtitles: bool = False, on_clip=None, layout: str = "blur",
-                    focus: float = 50, headline: str = "LIVE HIGHLIGHT") -> list[dict]:
+                    on_clip=None, layout: str = "blur",
+                    focus: float = 50, headline: str = "LIVE HIGHLIGHT",
+                    facecam: str = "top-left", facecam_crop: FacecamCrop | None = None) -> list[dict]:
+    facecam_crop = validate_facecam_crop(facecam_crop)
     duration = ffprobe_duration(source)
     curve = energy_curve(source)
     picks = choose_highlights(curve, duration, count=count)
@@ -270,7 +274,7 @@ def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5
     for n, (start, length, score) in enumerate(picks, 1):
         destination = output_dir / f"highlight_{n:02d}.mp4"
         render_short(source, destination, start, length, creator, headline,
-                     subtitles=subtitles, layout=layout, focus=focus)
+                     layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop)
         result = {"name": destination.name, "path": str(destination), "start": round(start, 1),
                   "length": round(length, 1), "score": round(score, 5)}
         results.append(result)

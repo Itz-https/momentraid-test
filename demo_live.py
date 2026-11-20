@@ -1,7 +1,6 @@
 """Local accelerated livestream demo from a previously authorized upload.
 
-Never connects to YouTube, Twitch, Google Gemini or third-party streams.
-Replays short chunks through the same v1.7 incremental window processor.
+Replays short chunks through the same local processor as the live recorder.
 """
 from __future__ import annotations
 
@@ -11,7 +10,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from live_engine import watch_closed_segments, render_live_window
+from live_engine import render_live_segment, watch_closed_segments
 
 
 def run_demo(app, job_id: str, source: Path, creator: str) -> None:
@@ -63,18 +62,15 @@ def run_demo(app, job_id: str, source: Path, creator: str) -> None:
                     found[0] += 1
                     first_clip.set()
 
-            def on_window(files, primary_count, index, offset):
+            def on_segment(source, index, offset):
                 app.check_not_cancelled(job_id)
-                render_live_window(files, primary_count, index, offset,
-                                   app.CLIPS / job_id, creator, ai_key="",
-                                   subtitles=False, on_clip=on_clip)
+                render_live_segment(source, index, offset, app.CLIPS / job_id,
+                                    creator, on_clip=on_clip)
 
             observer = threading.Thread(
                 target=watch_closed_segments,
-                args=(published, finished, on_window),
-                kwargs={"stop": stopper, "interval": 0.2,
-                        "on_error": errors.append, "primary_size": 1,
-                        "lookahead": 0, "lookbehind": 0},
+                args=(published, finished, on_segment),
+                kwargs={"stop": stopper, "interval": 0.2, "on_error": errors.append},
                 daemon=True,
                 name=f"demo-live-observer-{job_id}",
             )

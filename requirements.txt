@@ -6,5 +6,3 @@ python-dotenv>=1.0,<2
 numpy>=2.0,<3
 Pillow>=11,<13
 streamlink>=8.6.0,<9
-# Optional AI Story Editor (Google Gemini video understanding)
-google-genai>=1.0,<3

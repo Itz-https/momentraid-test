@@ -1,7 +1,6 @@
 """MomentRaid lightweight content-aware auto-framing.
 
-Uses FFmpeg and NumPy already required by MomentRaid. This is *not* an object
-detector or semantic AI: it estimates which horizontal portion contains
+Uses FFmpeg and NumPy already required by MomentRaid. It estimates which horizontal portion contains
 visually active content, and chooses one stable framing for a clip.
 """
 from __future__ import annotations

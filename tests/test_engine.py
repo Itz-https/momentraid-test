@@ -1,7 +1,9 @@
 from pathlib import Path
 import subprocess
 
-from engine import choose_highlights, ffprobe_duration, make_highlights
+import pytest
+
+from engine import choose_highlights, ffprobe_duration, make_highlights, validate_facecam_crop
 from app import parse_creator
 
 
@@ -77,3 +79,81 @@ def test_auto_crop_end_to_end(tmp_path):
        "-show_entries","stream=width,height","-of","csv=p=0",str(dst)],
        capture_output=True,text=True,check=True)
     assert probe.stdout.strip()=="720,1280"
+
+
+def rgb_frame(path):
+    frame = subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-frames:v", "1",
+        "-c:v", "rawvideo", "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    ], capture_output=True, check=True, timeout=30).stdout
+    assert len(frame) == 720 * 1280 * 3
+    return frame
+
+
+def check_pixel(frame, x, y, expected):
+    offset = (y * 720 + x) * 3
+    actual = frame[offset:offset + 3]
+    assert len(actual) == 3
+    assert max(abs(channel - target) for channel, target in zip(actual, expected)) < 14
+
+
+def test_split_layout_uses_selected_corner_and_keeps_gameplay(tmp_path):
+    from engine import render_short
+
+    source = tmp_path / "game-with-webcams.mp4"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+        "color=blue:s=320x180:r=15:d=1,"
+        "drawbox=x=0:y=0:w=96:h=60:c=red:t=fill,"
+        "drawbox=x=224:y=0:w=96:h=60:c=magenta:t=fill,"
+        "drawbox=x=0:y=120:w=96:h=60:c=yellow:t=fill,"
+        "drawbox=x=224:y=120:w=96:h=60:c=lime:t=fill",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+    ], check=True, timeout=30)
+
+    corners = {
+        "top-left": (255, 0, 0),
+        "top-right": (255, 0, 255),
+        "bottom-left": (255, 255, 0),
+        "bottom-right": (0, 255, 0),
+    }
+    for corner, webcam_color in corners.items():
+        output = tmp_path / f"{corner}.mp4"
+        render_short(source, output, 0, 1, layout="split", facecam=corner)
+        frame = rgb_frame(output)
+        check_pixel(frame, 360, 240, webcam_color)
+        check_pixel(frame, 360, 760, (0, 0, 255))
+        check_pixel(frame, 40, 585, corners["top-left"])
+        check_pixel(frame, 680, 935, corners["bottom-right"])
+
+
+def test_split_layout_fits_entire_custom_facecam_crop(tmp_path):
+    from engine import render_short
+
+    source = tmp_path / "game-with-middle-webcam.mp4"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+        "color=blue:s=320x180:r=15:d=1,"
+        "drawbox=x=96:y=36:w=48:h=90:c=lime:t=fill,"
+        "drawbox=x=96:y=36:w=48:h=14:c=red:t=fill,"
+        "drawbox=x=96:y=110:w=48:h=16:c=magenta:t=fill",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+    ], check=True, timeout=30)
+    output = tmp_path / "selected-webcam.mp4"
+    render_short(source, output, 0, 1, layout="split", facecam="bottom-right",
+                 facecam_crop=(.3, .2, .15, .5))
+    frame = rgb_frame(output)
+    check_pixel(frame, 360, 160, (255, 0, 0))
+    check_pixel(frame, 360, 290, (0, 255, 0))
+    check_pixel(frame, 360, 457, (255, 0, 255))
+    check_pixel(frame, 230, 290, (16, 16, 24))
+    check_pixel(frame, 270, 740, (0, 255, 0))
+    check_pixel(frame, 360, 760, (0, 0, 255))
+
+
+@pytest.mark.parametrize("crop", [(.2, .3, 0, .4), (.8, .3, .3, .4),
+                                 (.2, -.1, .3, .4), (float("nan"), 0, .3, .4),
+                                 (False, .3, .3, .4), (.1, .2, .3)])
+def test_facecam_crop_rejects_invalid_rectangles(crop):
+    with pytest.raises(ValueError):
+        validate_facecam_crop(crop)

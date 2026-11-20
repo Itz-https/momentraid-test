@@ -1,352 +1,1620 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta name="theme-color" content="#0b0b10" />
-  <title>MomentRaid Live — Creator Command Center</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101116">
+  <title>MomentRaid — Clipping workspace</title>
   <style>
-    :root{color-scheme:dark;--bg:#0b0b10;--panel:#14141d;--panel2:#1d1d27;--edge:#2a2a34;--text:#f3f2ef;--muted:#9d9da9;--accent:#ff724c;--accent2:#ffb45e;--mint:#71e1b2;--red:#ff687b}
-    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;line-height:1.5}
-    body:before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 75% -10%,rgba(255,107,64,.12),transparent 39%);z-index:-1}
-    .shell{max-width:1330px;margin:0 auto;padding:25px 35px 80px}.topbar{display:flex;align-items:center;justify-content:space-between;padding-bottom:23px;border-bottom:1px solid var(--edge);gap:16px}.brand{font-weight:900;font-size:23px;letter-spacing:-1.1px;display:flex;align-items:center;gap:10px}.mark{display:inline-flex;align-items:center;justify-content:center;width:35px;height:35px;background:linear-gradient(140deg,#feaa6a,#fa4b4d);color:#0f0b12;border-radius:11px;font-weight:900}.brand span em{font-style:normal;color:#ff8663}.nav{display:flex;gap:10px;align-items:center}.nav a{color:var(--muted);text-decoration:none;padding:8px 12px;font-size:13px;font-weight:700}.nav a:hover{color:white}.alive{color:var(--mint);border:1px solid #2e5545;border-radius:99px;padding:9px 12px;font-size:11px;font-weight:800;letter-spacing:.05em;white-space:nowrap}.alive:before{content:"";display:inline-block;width:7px;height:7px;background:var(--mint);border-radius:50%;box-shadow:0 0 12px var(--mint);margin-right:8px}
-    .hero{padding:53px 0 27px;display:flex;align-items:end;justify-content:space-between;gap:25px}.eyebrow{font-size:12px;font-weight:800;letter-spacing:.15em;color:var(--accent);margin-bottom:11px}.hero h1{font-size:clamp(36px,5vw,68px);line-height:1.05;letter-spacing:-3.6px;margin:0 0 13px;font-weight:850}.hero h1 i{font-style:normal;background:linear-gradient(100deg,#ff9e58,#ff525c);-webkit-background-clip:text;background-clip:text;color:transparent}.hero p{color:var(--muted);font-size:15px;margin:0;max-width:620px}.cta{background:linear-gradient(110deg,#ffad5b,#ff6b4d);color:#1a0c0b;font-weight:900;padding:14px 20px;border:0;border-radius:12px;cursor:pointer;box-shadow:0 8px 36px rgba(250,99,64,.17);font-size:13px}.cta:hover{filter:brightness(1.1)}button{font:inherit;cursor:pointer}button:disabled{opacity:.55;cursor:wait}
-    .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin:25px 0 30px}.metric{border:1px solid var(--edge);background:linear-gradient(135deg,#191921,#12121a);border-radius:16px;padding:22px 23px;min-height:111px}.metric .label{color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.01em}.metric .value{font-size:31px;letter-spacing:-1.2px;font-weight:850;line-height:1.2;margin-top:9px}.metric .value small{font-size:14px;color:var(--mint);font-weight:700;vertical-align:middle}.metric .aux{font-size:11px;color:var(--muted);margin-top:3px}
-    .grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px}.panel{border:1px solid var(--edge);background:linear-gradient(125deg,#17171f,#121219);border-radius:20px;padding:25px;min-width:0}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:9px;margin-bottom:19px}.panel h2{font-size:18px;margin:0;font-weight:800;letter-spacing:-.4px}.tiny{color:var(--muted);font-size:11px}.pill{border:1px solid #45404a;color:#f5b38c;background:#32251f;padding:6px 10px;border-radius:30px;font-size:10px;font-weight:900;letter-spacing:.08em}.empty{background:#111119;border:1px dashed #30303e;border-radius:13px;padding:29px 20px;text-align:center;color:var(--muted);font-size:13px}.empty b{display:block;color:#f0eae4;font-size:15px;margin-bottom:7px}.empty-icon{font-size:27px;margin-bottom:10px}.creator-card{display:flex;gap:12px;align-items:center;padding:13px 6px;border-bottom:1px solid #2d2c36}.avatar{height:38px;width:38px;border-radius:13px;display:grid;place-items:center;background:#302a34;font-size:16px;font-weight:800}.meta{flex:1;min-width:0}.meta strong{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.meta span{display:block;color:var(--muted);font-size:11px}.status{font-size:10px;font-weight:900;letter-spacing:.055em;text-transform:uppercase;color:#ffca96}.status.live{color:var(--mint)}.status.error{color:var(--red)}.ghost{border:1px solid var(--edge);background:#202029;color:#e7dedd;border-radius:8px;padding:7px 9px;font-size:11px;font-weight:800}.ghost:hover{background:#38313a}.rowbtn{display:flex;gap:5px}.inline-form{display:grid;gap:12px}label{display:block;font-weight:700;font-size:11px;letter-spacing:.04em;margin-bottom:6px;color:#cfccd2}input,select{width:100%;background:#0e0e15;border:1px solid #35343f;border-radius:10px;color:white;padding:13px;outline:none;font:inherit;font-size:13px}input:focus,select:focus{border-color:#ff7853;box-shadow:0 0 0 2px rgba(255,120,83,.1)}.split{display:grid;grid-template-columns:130px 1fr;gap:11px}.checkline{display:flex;align-items:flex-start;gap:10px;color:#aaa6ad;font-size:11px;font-weight:400;letter-spacing:0;line-height:1.5}.checkline input{width:auto;margin-top:2px;accent-color:#ff7b51}.form-submit{width:100%;padding:14px;background:#ff8059;color:#160e0e;border:0;border-radius:10px;font-weight:900;font-size:12px;margin-top:2px}.form-submit:hover{background:#ffa16e}.hint{font-size:11px;color:var(--muted)}.hint b{color:#ded6da}
-    .clip-mode{display:grid;grid-template-columns:1fr 1fr;gap:10px}.clip-mode label{margin:0;cursor:pointer;padding:12px;border:1px solid #48404b;border-radius:11px;background:#191720;display:flex;align-items:center;gap:8px;color:#eee;font-size:13px}.clip-mode input{width:auto;accent-color:#ff8059}.manual-box{display:none;padding:14px;border:1px solid #483d3b;border-radius:12px;background:#17141b}.manual-box.visible{display:grid;gap:12px}.manual-box video{width:100%;max-height:290px;background:#000;border-radius:10px;object-fit:contain}.manual-times{display:grid;grid-template-columns:1fr 1fr;gap:12px}.manual-times label{font-size:12px}.manual-times input{width:100%;accent-color:#ff8059}.manual-times output{color:#ffb381}.manual-help{font-size:11px;color:var(--muted)}
-    .style-options{display:grid;gap:9px;padding:17px;border:1px solid #423943;border-radius:13px;background:#15131b}.style-options>label{margin:4px 0 0}.style-options .hint{margin:0 0 3px}.style-options input[type="range"]{padding:7px 0;accent-color:#ff8059}#focusControls{padding-top:6px}#focusControls label{display:flex;justify-content:space-between}#focusLabel{color:#ffb381}
-    .section-head{display:flex;align-items:end;justify-content:space-between;margin:33px 0 18px;gap:18px}.section-head h2{font-size:24px;letter-spacing:-.8px;margin:0 0 4px}.section-head p{font-size:13px;color:var(--muted);margin:0}.clip-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}.clip-card{background:#18171f;border:1px solid var(--edge);border-radius:16px;overflow:hidden}.clip-card video{width:100%;aspect-ratio:9/16;max-height:360px;background:#08080b;object-fit:contain;display:block}.clip-info{padding:13px}.clip-info b{font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.clip-info p{color:var(--muted);font-size:11px;margin:5px 0 12px}.download{display:block;text-align:center;padding:10px;border:1px solid #685043;border-radius:9px;color:#ffb381;font-size:11px;font-weight:900;text-decoration:none}.download:hover{background:#32251e}.jobs{display:grid;gap:8px}.job{display:flex;gap:9px;align-items:center;padding:12px;background:#111119;border-radius:11px;border:1px solid #262631;font-size:12px}.job strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.job em{color:var(--muted);font-size:10px;font-style:normal}.job em.done{color:var(--mint)}.job em.failed{color:var(--red)}.job small{display:block;color:#ff9d9c;font-size:10px;max-width:250px}.file-zone{border:1px dashed #51403e;border-radius:14px;background:#201a1d;padding:28px;text-align:center;display:grid;gap:8px}.file-zone .big{font-size:30px}.file-zone input{background:#151218;margin:4px 0}.footer{margin-top:60px;border-top:1px solid var(--edge);padding-top:18px;display:flex;gap:18px;justify-content:space-between;font-size:11px;color:var(--muted)}.notice{display:none;position:fixed;right:25px;bottom:25px;max-width:380px;z-index:15;color:white;background:#352826;border:1px solid #835445;border-radius:12px;padding:14px 18px;box-shadow:0 10px 50px #0009;font-size:13px}.notice.show{display:block}.tag{display:inline-block;padding:3px 7px;color:#ffb38b;background:#3a281e;border-radius:5px;margin-right:5px}.muted{color:var(--muted)}
-    @media(max-width:900px){.shell{padding:20px 16px 65px}.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.hero{align-items:start;flex-direction:column}.hero h1{letter-spacing:-2px}.clip-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.nav a{display:none}}@media(max-width:500px){.clip-grid{gap:10px}.clip-card video{max-height:285px}.metrics{gap:9px}.metric{padding:15px;min-height:95px}.metric .value{font-size:26px}.panel{padding:19px}.footer{display:block}.topbar .alive{font-size:9px}.split{grid-template-columns:1fr}}
+    :root {
+      color-scheme: dark;
+      --bg: #101116;
+      --panel: #17191f;
+      --input: #111318;
+      --line: #2c2f39;
+      --text: #f3f1ef;
+      --muted: #a9acb7;
+      --accent: #ff9b76;
+      --green: #86dfb2;
+      --red: #ff9ca3;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; min-width: 300px; }
+    button, input, select { font: inherit; }
+    button, summary, select { cursor: pointer; }
+    button:disabled { opacity: .58; cursor: wait; }
+    a { color: inherit; text-decoration: none; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .shell { width: min(1240px, calc(100% - 64px)); margin-inline: auto; }
+    .topbar { border-bottom: 1px solid var(--line); background: #14151b; }
+    .topbar .shell { display: flex; justify-content: space-between; align-items: center; min-height: 66px; gap: 16px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 820; letter-spacing: -.04em; }
+    .mark { display: grid; place-items: center; width: 31px; height: 31px; border-radius: 9px; background: var(--accent); color: #291410; font-size: 20px; }
+    .brand-accent { color: var(--accent); }
+    nav { display: flex; gap: 4px; }
+    nav a { padding: 7px 10px; border: 1px solid transparent; border-radius: 7px; color: var(--muted); font-size: 13px; font-weight: 650; white-space: nowrap; }
+    nav a:hover { color: var(--text); background: var(--input); }
+    nav a[aria-current="page"] { color: var(--text); border-color: var(--line); background: #23232b; }
+    #engine { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; color: var(--muted); font-size: 12px; font-weight: 650; }
+    #engine::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
+    #engine[data-status="ready"] { color: var(--green); }
+    #engine[data-status="error"] { color: var(--red); }
+    .creator-diagnostics { grid-column: 1 / -1; display: grid; gap: 7px; margin-top: 4px; padding-top: 9px; border-top: 1px solid var(--line); }
+    .creator-diagnostics .hint { margin: 0; }
+    .creator-diagnostics details summary { font-size: 12px; color: var(--accent); }
+    .creator-diagnostics ul { margin: 6px 0 0; padding-left: 18px; }
+    .creator-diagnostics li { margin-bottom: 7px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .activity-entry { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; border-left: 3px solid #716d77; }
+    .activity-entry.warning { border-left-color: var(--red); }
+    .activity-entry.clip-saved { border-left-color: var(--green); }
+    .activity-entry b { font-size: 12px; }
+    .activity-entry time { color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .activity-entry .hint { grid-column: 1 / -1; }
+
+    main { padding-block: 34px 52px; }
+    .screen { display: grid; gap: 16px; }
+    .screen-narrow { max-width: 760px; }
+    .screen-heading { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 2px; }
+    .screen-heading h1 { margin: 0; font-size: clamp(29px, 4.5vw, 47px); font-weight: 800; letter-spacing: -.06em; line-height: 1.06; }
+    .screen-heading h1:focus { outline: none; }
+    .screen-heading p { margin: 7px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+    .library-nav { margin-top: 2px; }
+    .panel { min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); }
+    .panel-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 15px; }
+    h2 { margin: 0; font-size: 18px; letter-spacing: -.035em; line-height: 1.2; }
+    .count { color: var(--muted); font-size: 12px; text-align: right; }
+    .hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+    .empty { display: grid; align-content: center; gap: 5px; min-height: 78px; padding: 15px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); text-align: center; font-size: 12px; }
+    .empty b { color: var(--text); font-size: 14px; }
+    .clips .empty { grid-column: 1 / -1; min-height: 174px; }
+    .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px; }
+    .clip-card { min-width: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--input); }
+    .clip-card video { display: block; width: 100%; aspect-ratio: 9 / 16; max-height: 315px; object-fit: contain; background: #090a0c; }
+    .clip-info { padding: 12px; }
+    .clip-info b { display: block; overflow-wrap: anywhere; font-size: 14px; line-height: 1.3; }
+    .clip-info p { margin: 4px 0 0; }
+    .clip-info .actions { margin-top: 11px; }
+    .clip-timing { display: grid; gap: 4px; margin: 9px 0 0; color: var(--muted); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
+    .clip-timing div { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 6px; }
+    .clip-timing dt { font-weight: 680; color: var(--text); }
+    .clip-timing dd { margin: 0; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .button, .download {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 31px;
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #22252d;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 670;
+      text-align: center;
+    }
+    .button:hover, .download:hover { border-color: #636776; }
+    .download { color: var(--accent); }
+    .danger { color: var(--red); }
+    .primary { min-height: 41px; border-color: transparent; background: var(--accent); color: #27140f; font-weight: 800; }
+    .primary:hover { background: #ffb596; border-color: transparent; }
+    .full-width { width: 100%; }
+    .row-list { display: grid; gap: 8px; }
+    .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 9px; min-width: 0; padding: 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--input); }
+    .row .actions { grid-column: 1 / -1; }
+    .row b { display: block; overflow-wrap: anywhere; font-size: 13px; }
+    .row .hint { margin: 3px 0 0; }
+    .state { font-size: 11px; font-weight: 750; color: var(--muted); text-align: right; }
+    .state.live { color: var(--green); }
+    .state.error, .job-error { color: var(--red); }
+    .recording-row .actions { grid-column: auto; }
+    .inline-form, .advanced-content { display: grid; gap: 12px; }
+    .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+    label > span:first-child, .field-label { display: block; margin-bottom: 5px; font-size: 12px; font-weight: 650; color: var(--text); }
+    input:not([type="checkbox"]), select { min-width: 0; width: 100%; min-height: 38px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--input); color: var(--text); font-size: 13px; }
+    input[type="range"] { padding: 0; }
+    .checkline { display: flex; align-items: start; gap: 7px; margin: 0; }
+    .checkline input { margin: 3px 0 0; accent-color: var(--accent); }
+    .checkline span { color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .checkline b { color: var(--text); }
+    .upload-zone { display: grid; gap: 7px; padding: 12px; border: 1px dashed #4a4140; border-radius: 10px; background: #1e1a1f; }
+    .upload-zone label > span:first-child { margin: 0; }
+    input[type="file"] { border-color: #433940; }
+    input[type="file"]::file-selector-button { border: 0; padding: 4px 7px; border-radius: 5px; background: #333038; color: var(--text); font: inherit; font-weight: 650; cursor: pointer; }
+    .layout-preview { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
+    .layout-icon { display: grid; width: 18px; height: 27px; flex: none; border: 1px solid #806c65; border-radius: 3px; overflow: hidden; }
+    .layout-icon::before { height: 9px; background: #976251; border-bottom: 1px solid #806c65; content: ""; }
+    .layout-icon:not(.split-preview)::before { display: none; }
+    details { min-width: 0; }
+    details summary { color: var(--text); font-size: 13px; font-weight: 680; padding: 8px 0; }
+    details:not([open]) summary { padding-bottom: 4px; }
+    .advanced-content { padding: 10px 0 1px; }
+    .divider { border-top: 1px solid var(--line); }
+    .manual-box { display: grid; gap: 8px; }
+    .manual-box video { width: 100%; max-height: 220px; background: #090a0c; border-radius: 7px; }
+    .manual-box output, #focusLabel { color: var(--accent); }
+    .crop-editor, .crop-controls { display: grid; gap: 9px; }
+    .crop-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(58px, 22%); gap: 9px; align-items: start; }
+    .crop-workspace.snapshot { grid-template-columns: minmax(0, 1fr); }
+    .crop-workspace.snapshot .crop-output { display: none; }
+    .crop-workspace.snapshot .crop-stage { cursor: default; touch-action: auto; }
+    .crop-pane-label { margin: 0 0 5px; color: var(--text); font-size: 12px; font-weight: 750; }
+    .crop-stage { position: relative; width: 100%; overflow: hidden; border-radius: 7px; background: #090a0c; touch-action: none; cursor: crosshair; }
+    .crop-stage canvas, .crop-output canvas { display: block; width: 100%; height: auto; }
+    .crop-output { color: var(--muted); text-align: center; font-size: 11px; }
+    .crop-output canvas { margin-bottom: 4px; border: 1px solid var(--line); border-radius: 6px; }
+    .crop-box { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 160vmax #090a0c44; cursor: move; }
+    .crop-box:focus-visible { outline-offset: -4px; outline-color: white; }
+    .crop-resize { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: end; width: min(32px, 44%); height: min(32px, 44%); padding: 0; border: 0; background: transparent; cursor: nwse-resize; touch-action: none; }
+    .crop-resize::after { width: min(11px, 100%); height: min(11px, 100%); border-radius: 2px 0 0; background: var(--accent); content: ""; }
+    .crop-resize:focus-visible { outline-offset: -2px; outline-color: white; }
+    .crop-stage, .crop-stage * { user-select: none; }
+    .crop-controls label > span:first-child { margin-bottom: 3px; }
+    .preview-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 7px; }
+    .preview-controls .button { min-height: 38px; }
+    .crop-editor + div { margin-top: 9px; }
+    #channelSettings { width: min(540px, calc(100vw - 24px)); }
+    .quality-note { margin-left: 19px; }
+    .quality-field { padding-top: 10px; border-top: 1px solid var(--line); }
+    .quality-status-list { display: grid; gap: 6px; margin: 10px 0 0; }
+    .quality-status-list div { display: grid; grid-template-columns: 77px minmax(0, 1fr); gap: 7px; font-size: 12px; }
+    .quality-status-list dt { font-weight: 700; }
+    .quality-status-list dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+    #qualityPanel details { margin-top: 11px; }
+    #qualityTestResult { align-self: center; }
+    .watch-actions { margin-top: 9px; }
+    .watch-actions > details + details { margin-top: 6px; }
+    #liveTiming { margin-top: 10px; }
+    dialog { width: min(430px, calc(100vw - 24px)); max-height: calc(100% - 24px); padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    dialog::backdrop { background: #07080bdc; }
+    .dialog-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 15px; }
+    .notice { position: fixed; right: 16px; bottom: 16px; width: max-content; max-width: min(430px, calc(100% - 32px)); padding: 12px; z-index: 5; border: 1px solid #6f4c41; border-radius: 8px; background: #352522; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+    @media (max-width: 920px) {
+      .shell { width: calc(100% - 32px); }
+      .panel { padding: 15px; }
+    }
+    @media (max-width: 700px) {
+      .topbar .shell { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding-block: 11px; gap: 9px; }
+      .topbar nav { grid-row: 2; grid-column: 1 / -1; gap: 3px; justify-content: space-between; }
+      .topbar nav a { flex: 1; text-align: center; padding-inline: 4px; }
+      main { padding-top: 21px; }
+      .clips { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
+    }
+    @media (max-width: 380px) {
+      .fields { grid-template-columns: 1fr; }
+      .recording-row .actions { grid-column: 1 / -1; }
+    }
   </style>
 </head>
 <body>
-<div class="shell">
-  <div class="topbar">
-    <div class="brand"><span class="mark">↯</span><span>MOMENT<em>RAID</em> <span style="font-size:11px;color:#99949d;letter-spacing:2px;font-weight:800">LIVE</span></span></div>
-    <nav class="nav"><a href="#watch">Watchlist</a><a href="#library">Clip library</a><a href="#create">Create clips</a><span class="alive">LOCAL ENGINE ONLINE</span></nav>
+<header class="topbar">
+  <div class="shell">
+    <a href="#watch" class="brand"><span class="mark" aria-hidden="true">↯</span><span>Moment<span class="brand-accent">Raid</span></span></a>
+    <nav aria-label="Workspace">
+      <a href="#watch" data-nav="watch" aria-current="page">Watchlist</a>
+      <a href="#library" data-nav="library">Clip Library</a>
+      <a href="#activity" data-nav="activity">Activity</a>
+    </nav>
+    <span id="engine">Checking engine</span>
   </div>
-  <section class="hero">
-    <div><div class="eyebrow">✦ YOUR PERSONAL CLIPPING CONTROL ROOM</div>
-      <h1>Every stream.<br><i>Every moment.</i></h1>
-      <p>Watch your approved creators, capture their lives, and turn standout moments into vertical Shorts. Powered by your own computer, not a subscription.</p>
+</header>
+<main class="shell">
+  <section class="screen" id="library" data-screen aria-labelledby="libraryTitle" hidden>
+    <div class="screen-heading">
+      <div><h1 id="libraryTitle" tabindex="-1">Clip library</h1><p id="clipped">Loading exports…</p></div>
+      <a class="button" href="#watch">Back to Watchlist</a>
     </div>
-    <a href="#create"><button class="cta">+ CREATE YOUR FIRST CLIP</button></a>
+    <nav class="library-nav" aria-label="Saved media"><a href="#library" aria-current="page">Clips</a><a href="#recordingsPanel">Source videos</a></nav>
+    <div id="clips" class="clips"><div class="empty">Loading clips…</div></div>
   </section>
-  <div class="metrics">
-    <div class="metric"><div class="label">Creators watched</div><div class="value" id="watched">0</div><div class="aux">YouTube + Twitch</div></div>
-    <div class="metric"><div class="label">Streams detected</div><div class="value" id="detected">0</div><div class="aux">Since installation</div></div>
-    <div class="metric"><div class="label">Clips generated</div><div class="value" id="clipped">0</div><div class="aux">Download-ready MP4s</div></div>
-    <div class="metric"><div class="label">Engine status</div><div class="value" style="font-size:24px" id="engine">CHECKING</div><div class="aux" id="features">FFmpeg required</div></div>
-  </div>
-  <div class="grid">
-    <section class="panel" id="watch">
-      <div class="panel-head"><h2>◎ Creator watchlist</h2><span class="pill">AUTO-MONITOR</span></div>
-      <div id="channels"><div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Connect YouTube or Twitch with API keys, then add approved channels here.</div></div>
-      <button class="form-submit" type="button" id="liveDemoButton" onclick="startLiveDemo()">▶ TRY LIVE CLIP DEMO (SAVED VIDEO)</button>
-      <p class="hint">Simulates a livestream using a video you already uploaded with permission. Shows a real clip in Clip Library without capturing anyone else's stream or calling Gemini.</p>
-      <p class="hint" id="liveTiming" style="margin-bottom:0">Keep MomentRaid running to detect streams and save clips while they are live.</p>
-    </section>
-    <section class="panel">
-      <div class="panel-head"><h2>+ Add a creator</h2><span class="tiny">PERMISSION REQUIRED</span></div>
-      <form id="addCreator" class="inline-form">
-        <div class="split">
-          <div><label for="platform">PLATFORM</label><select name="platform" id="platform"><option value="youtube">YouTube</option><option value="twitch">Twitch</option></select></div>
-          <div><label for="creator">CREATOR HANDLE OR URL</label><input name="creator" id="creator" placeholder="@creator, channel URL, or YouTube live link" required></div>
-        </div>
-        <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I have the creator's permission or other necessary rights to record and reuse the content, and platform terms allow this use.</span></label>
-        <label class="checkline"><input type="checkbox" name="ai_consent" value="true"><span><b>Optional live Gemini editing:</b> I have permission to send this creator's recorded stream excerpts to Google for AI analysis. Gemini uses API quota; free-tier submissions may be used by Google to improve its services. Leave unchecked for offline-only automatic clips.</span></label>
-        <button class="form-submit" type="submit">START MONITORING CREATOR →</button>
-        <p class="hint">Add the selected platform’s API keys to <b>.env</b> and restart MomentRaid.</p>
-      </form>
-    </section>
-    <section class="panel" id="create">
-      <div class="panel-head"><h2>✂ Instant Short maker</h2><span class="pill">WORKS WITHOUT API KEYS</span></div>
-      <form id="upload" class="inline-form">
-        <div class="clip-mode" role="group" aria-label="Clip selection mode">
-          <label><input type="radio" name="mode" value="ai"> 🧠 AI Story Editor · full event detection (Gemini)</label>
-          <label><input type="radio" name="mode" value="montage" checked> 🎬 Auto highlight reel · offline</label>
-          <label><input type="radio" name="mode" value="auto"> ✨ Classic auto clip (single moments)</label>
-          <label><input type="radio" name="mode" value="manual"> ✂ Choose exact moment</label>
-        </div>
-        <div id="aiNotice" class="style-options" style="display:none">
-          <strong>🧠 AI STORY EDITOR · EVENT COMPLETION</strong>
-          <p class="hint">For videos over 10 minutes, MomentRaid first selects a few likely interesting sections locally, then Gemini checks those excerpts for complete moments. This can miss scenes outside the shortlist.</p>
-          <p class="hint" id="aiKeyStatus">Checking Gemini connection…</p>
-          <label class="checkline"><input id="aiConsent" type="checkbox" name="ai_consent" value="true"><span>I agree to send this video to Google Gemini for AI analysis. I have the necessary rights. Free-tier input may be used by Google to improve its services.</span></label>
-        </div>
-        <div class="file-zone"><span class="big">▣</span><b>Drop in your own gameplay or recording</b><span class="hint">MP4, MOV, MKV or WebM · max 2GB</span><input id="videoUpload" type="file" name="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm" required></div>
-        <div class="manual-box" id="manualBox">
-          <video id="sourcePreview" controls playsinline preload="metadata" aria-label="Preview uploaded video"></video>
-          <div class="manual-times">
-            <label>START · <output id="startLabel">0:00</output><input id="startRange" type="range" min="0" max="1" value="0" step="0.1" aria-label="Clip start time"></label>
-            <label>END · <output id="endLabel">0:00</output><input id="endRange" type="range" min="0" max="1" value="1" step="0.1" aria-label="Clip end time"></label>
-          </div>
-          <input id="manualStart" type="hidden" name="start" value="0">
-          <input id="manualEnd" type="hidden" name="end" value="0">
-          <p class="manual-help" id="manualHelp">Choose a video, then drag the sliders to select 3–90 seconds. Move the start slider to preview that moment.</p>
-        </div>
-        <div class="style-options">
-          <label for="editLayout">VIDEO FRAME STYLE</label>
-          <select name="layout" id="editLayout">
-            <option value="auto">Smart auto crop · chooses the action area</option>
-            <option value="blur">Full gameplay · blurred background</option>
-            <option value="focus">Fill screen · crop the sides</option>
-          </select>
-          <p class="hint" id="layoutHelp">Best when you want viewers to see the complete game and HUD.</p>
-          <div id="focusControls" style="display:none">
-            <label for="focusRange">FOCUS AREA · <output id="focusLabel">Center</output></label>
-            <input type="range" name="focus" id="focusRange" min="0" max="100" value="50" step="5" aria-label="Horizontal crop focus">
-            <p class="hint">Left ↔ Right: choose where the vertical crop looks. This is not AI action tracking.</p>
-          </div>
-          <label for="editHeadline">YOUR SHORT'S HEADLINE <span class="tiny">OPTIONAL</span></label>
-          <input type="text" name="headline" id="editHeadline" maxlength="55" placeholder="INSANE GTA CHASE!" aria-label="Text shown on the finished Short">
-        </div>
-        <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I own this footage or have the necessary editing and reuse rights.</span></label>
-        <button class="form-submit" type="submit">GENERATE VERTICAL SHORTS →</button>
-      </form>
-      <p class="hint">AI Story Editor uses Google's video model to look for COMPLETE events, then makes one reel. It needs your own Gemini API key and video-upload consent. The offline Auto Highlight Reel remains available without an AI key.</p>
-    </section>
-    <section class="panel">
-      <div class="panel-head"><h2>↗ Processing activity</h2><span class="tiny">AUTOMATICALLY UPDATED</span></div>
-      <div id="jobs" class="jobs"><div class="empty"><b>Everything is quiet</b>Upload a video or connect a creator to start.</div></div>
-      <div class="hint" style="margin-top:15px">Recording saves a full stream locally before producing Shorts. Files are stored in your <b>data/</b> folder.</div>
-    </section>
-  </div>
-  <section id="library">
-    <div class="section-head"><div><h2>Your clip library</h2><p>Review the result. Download. Add your final creative touches before posting.</p></div><span class="pill">9:16 SHORTS</span></div>
-    <div id="clips" class="clip-grid"><div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Your next viral moment starts with a recording.</div></div>
+
+  <section class="screen screen-narrow" id="recordingsPanel" data-screen aria-labelledby="recordingsTitle" hidden>
+    <div class="screen-heading"><div><h1 id="recordingsTitle" tabindex="-1">Source videos</h1><p id="recordingTotal">Loading storage…</p></div></div>
+    <nav class="library-nav" aria-label="Saved media"><a href="#library">Clips</a><a href="#recordingsPanel" aria-current="page">Source videos</a></nav>
+    <div id="recordings" class="row-list"><div class="empty">Loading source videos…</div></div>
   </section>
-  <footer class="footer"><div>MOMENTRAID LIVE / V1.7.2 — SELF HOSTED</div><div>Only record and republish videos you're legally entitled to use. No automatic posting is enabled.</div></footer>
+
+  <section class="screen screen-narrow" id="activity" data-screen aria-labelledby="activityTitle" hidden>
+    <div class="screen-heading"><div><h1 id="activityTitle" tabindex="-1">Activity</h1><p>Follow recordings, exports, and Gemini reviews.</p></div></div>
+    <div class="panel" id="qualityPanel">
+      <div class="panel-heading"><h2>Gemini review</h2><span id="qualityConfigured" class="state">Checking settings</span></div>
+      <p class="hint">Gemini reviews sampled video and audio for build-up, action, and payoff. It can skip a segment if it finds no complete moment.</p>
+      <dl class="quality-status-list">
+        <div><dt>Latest job</dt><dd id="qualityLatest">Loading review history…</dd></div>
+        <div id="qualityLatestDetail" hidden><dt>Detail</dt><dd id="qualityLatestMessage"></dd></div>
+      </dl>
+      <details class="divider">
+        <summary>Connection and model</summary>
+        <div class="advanced-content">
+          <p class="hint">Model <code id="qualityModel"></code></p>
+          <p class="hint" id="qualitySetup"></p>
+          <p class="hint">Turn on Gemini in Create for one upload or in a creator’s Clip settings. The connection test checks your key and model without sending footage.</p>
+          <div class="actions">
+            <button class="button" id="qualityTest" type="button" disabled>Test connection</button>
+            <span id="qualityTestResult" class="hint" role="status"></span>
+          </div>
+        </div>
+      </details>
+    </div>
+    <div class="panel">
+      <div class="panel-heading"><h2>Recent jobs</h2></div>
+      <div id="jobs" class="row-list"><div class="empty">Loading activity…</div></div>
+    </div>
+  </section>
+
+  <!-- Keep legacy import form hidden for backwards compatibility with existing saved uploads. -->
+  <section class="screen screen-narrow" id="create" aria-labelledby="createTitle" hidden>
+    <div class="screen-heading"><div><h1 id="createTitle" tabindex="-1">Create clips</h1><p>Turn a recording into vertical MP4s.</p></div></div>
+        <form id="upload" class="panel inline-form">
+          <div class="upload-zone">
+            <label for="videoUpload"><span>Choose a recording</span></label>
+            <input id="videoUpload" type="file" name="file" accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm" required>
+            <p class="hint">MP4, MOV, MKV or WebM · up to 2 GB</p>
+          </div>
+          <div class="layout-preview"><span class="layout-icon" aria-hidden="true"></span><span id="layoutPreview">Full video with blurred background</span></div>
+          <details id="uploadAdvanced" class="divider">
+            <summary>Clip settings</summary>
+            <div class="advanced-content">
+              <label><span>Clip selection</span>
+                <select id="clipMode" name="mode">
+                  <option value="montage">Auto highlight reel</option>
+                  <option value="auto">Separate highlights</option>
+                  <option value="manual">Choose exact moment</option>
+                </select>
+              </label>
+              <p class="hint" id="modeHelp">Find highlights and combine them into one reel.</p>
+              <div class="manual-box" id="manualBox" hidden>
+                <video id="sourcePreview" controls playsinline preload="metadata" aria-label="Preview recording"></video>
+                <div class="fields">
+                  <label><span>Start · <output id="startLabel">0:00</output></span><input id="startRange" type="range" min="0" max="1" value="0" step="0.1" aria-label="Clip start time"></label>
+                  <label><span>End · <output id="endLabel">0:00</output></span><input id="endRange" type="range" min="0" max="1" value="1" step="0.1" aria-label="Clip end time"></label>
+                </div>
+                <input id="manualStart" type="hidden" name="start" value="0">
+                <input id="manualEnd" type="hidden" name="end" value="0">
+                <p class="hint" id="manualHelp">Choose a video and select 3–90 seconds.</p>
+              </div>
+              <label><span>Vertical layout</span>
+                <select name="layout" id="editLayout">
+                  <option value="blur" selected>Full video with blurred background</option>
+                  <option value="split">Facecam above gameplay</option>
+                  <option value="auto">Motion-based auto crop</option>
+                  <option value="focus">Fill screen and crop the sides</option>
+                </select>
+              </label>
+              <div id="uploadFacecamField" hidden>
+                <div id="uploadCropEditor"></div>
+              </div>
+              <div id="focusControls" hidden>
+                <label><span>Crop focus · <output id="focusLabel">Center</output></span>
+                  <input type="range" name="focus" id="focusRange" min="0" max="100" value="50" step="5">
+                </label>
+              </div>
+              <label><span>On-screen headline (optional)</span><input type="text" name="headline" id="editHeadline" maxlength="55"></label>
+            </div>
+          </details>
+          <div class="quality-field" data-quality-field>
+            <label class="checkline"><input id="uploadQuality" type="checkbox" name="quality_ai" value="true" disabled><span><b>Use Gemini to pick highlights</b></span></label>
+            <p class="hint quality-note">Sends sampled footage from this recording to Google Gemini. Enable only if you have permission to share it.</p>
+            <p class="hint quality-note" data-quality-status></p>
+          </div>
+          <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I own this footage or have permission to edit and reuse it.</span></label>
+          <button class="button primary full-width" type="submit">Generate clips</button>
+        </form>
+  </section>
+
+  <section class="screen" id="watch" data-screen aria-labelledby="watchTitle">
+    <div class="screen-heading"><div><h1 id="watchTitle" tabindex="-1">Live Control Room</h1><p id="watched">Loading creators…</p></div></div>
+    <div class="panel">
+        <div id="channels" class="row-list"><div class="empty">Loading creators…</div></div>
+        <p id="liveTiming" class="hint"></p>
+        <div class="watch-actions">
+          <details id="addCreatorPanel" class="divider">
+            <summary>Add creator</summary>
+            <form id="addCreator" class="advanced-content">
+              <div class="fields">
+                <label><span>Platform</span><select name="platform"><option value="twitch">Twitch</option><option value="youtube">YouTube</option></select></label>
+                <label><span>Handle or URL</span><input name="creator" placeholder="@creator" required></label>
+              </div>
+              <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="split">Facecam above gameplay</option></select></label>
+              <div data-facecam-field hidden>
+                <div id="addCreatorCropEditor"></div>
+                <div class="actions" style="margin-top:8px" id="addCreatorSetFacecamActions" hidden>
+                  <button class="button" id="addCreatorSetFacecam" type="button">Set facecam</button>
+                </div>
+              </div>
+              <div data-quality-field>
+                <label class="checkline"><input type="checkbox" name="quality_ai" value="true" disabled><span><b>Use Gemini to help rank highlights</b></span></label>
+                <p class="hint quality-note">Sends sampled footage from this creator’s recordings to Google Gemini. Enable only with their authorization.</p>
+                <p class="hint quality-note" data-quality-status></p>
+              </div>
+              <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I have permission to record and reuse this creator’s content.</span></label>
+              <button class="button primary full-width" type="submit">Start monitoring</button>
+            </form>
+          </details>
+
+        </div>
+    </div>
+    <div class="panel">
+      <div class="panel-heading">
+        <h2>Live activity timeline</h2>
+        <span id="watchActivityCount" class="count">Loading events…</span>
+      </div>
+      <p class="hint">Timestamped checks, recordings, edits, Gemini decisions, and errors. All times are shown in your device's local time zone. Refreshes every 12 seconds.</p>
+      <div id="watchTimeline" class="row-list" style="margin-top:12px"><div class="empty">Waiting for activity…</div></div>
+    </div>
+  </section>
+</main>
+<dialog id="channelSettings" aria-labelledby="channelSettingsTitle">
+  <div class="dialog-header">
+    <h2 id="channelSettingsTitle">Creator clip settings</h2>
+    <button class="button" id="closeSettings" type="button">Close</button>
+  </div>
+  <form id="channelSettingsForm" class="inline-form">
+    <p class="hint" id="channelSettingsCreator"></p>
+    <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="split">Facecam above gameplay</option></select></label>
+    <div data-facecam-field hidden>
+      <div id="creatorCropEditor"></div>
+    </div>
+    <div data-quality-field>
+      <label class="checkline"><input type="checkbox" name="quality_ai" value="true" disabled><span><b>Use Gemini to help rank highlights</b></span></label>
+      <p class="hint quality-note">Sends sampled footage from this creator’s recordings to Google Gemini. Enable only with their authorization.</p>
+      <p class="hint quality-note" data-quality-status></p>
+    </div>
+    <p class="hint">Saved framing applies to future clips, including upcoming segments of a running capture. Turning Gemini off stops future requests for this creator.</p>
+    <p class="hint job-error" id="settingsError" role="alert" hidden></p>
+    <button class="button primary full-width" type="submit">Save settings</button>
+  </form>
+</dialog>
+<div id="addCreatorPreviewOptions" class="crop-controls" hidden>
+  <div class="actions">
+    <button class="button" id="addCreatorLiveRefresh" type="button" hidden>Refresh live preview</button>
+  </div>
+  <p class="hint" id="addCreatorPreviewStatus" role="status"></p>
+  <label id="addCreatorReferenceField"><span>Local reference image or video</span><input type="file" id="addCreatorReference" accept="image/*,video/*,.mkv"></label>
 </div>
-<div class="notice" id="notice" role="status" aria-live="polite"></div>
+<div id="creatorPreviewOptions" class="crop-controls" hidden>
+  <div class="preview-controls">
+    <label><span>Captured frame</span>
+      <select id="creatorPreviewFrame">
+        <option value="0">Frame 1</option><option value="1">Frame 2</option><option value="2">Frame 3</option>
+        <option value="3">Frame 4</option><option value="4">Frame 5</option>
+      </select>
+    </label>
+    <button class="button" id="creatorLoadFrame" type="button">Load frame</button>
+  </div>
+  <div class="actions"><button class="button" id="creatorLiveRefresh" type="button">Refresh live preview</button></div>
+  <label><span>Local reference image or video</span><input type="file" id="creatorReference" accept="image/*,video/*,.mkv"></label>
+  <p class="hint" id="creatorPreviewStatus" role="status"></p>
+</div>
+<template id="facecamCropTemplate">
+  <div class="crop-editor">
+    <input type="hidden" name="facecam_crop" data-crop-value>
+    <div class="crop-controls">
+      <div class="crop-workspace" data-crop-workspace hidden>
+        <div>
+          <p class="crop-pane-label" data-crop-label>Draw on this image</p>
+          <div class="crop-stage" data-crop-stage>
+            <canvas role="img" aria-label="Source video frame" data-crop-source></canvas>
+            <div class="crop-box" data-crop-box role="group" tabindex="0" aria-label="Facecam crop. Use arrow keys to move." hidden>
+              <button class="crop-resize" data-crop-resize type="button" aria-label="Resize facecam crop with arrow keys"></button>
+            </div>
+          </div>
+        </div>
+        <div class="crop-output"><p class="crop-pane-label">Vertical clip preview</p><canvas width="144" height="256" role="img" aria-label="Facecam above full gameplay" data-crop-output></canvas></div>
+      </div>
+      <p class="hint" data-crop-help tabindex="-1"></p>
+      <label data-crop-seek-field hidden><span>Preview time · <output data-crop-time>0:00</output></span>
+        <input type="range" data-crop-seek min="0" max="0" value="0" step="0.1">
+      </label>
+      <div class="actions" data-crop-actions hidden>
+        <button class="button" data-crop-begin type="button">Start with rectangle</button>
+        <button class="button" data-crop-clear type="button" hidden>Clear selection</button>
+      </div>
+      <div data-crop-source-options></div>
+    </div>
+  </div>
+</template>
+<div class="notice" id="notice" role="status" hidden></div>
 <script>
-  const $ = x => document.getElementById(x);
-  function safe(x){return String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-  function notify(message){const box=$('notice');box.textContent=message;box.classList.add('show');setTimeout(()=>box.classList.remove('show'),5500)}
-  async function send(url, method='POST', body){
+  const $ = (id) => document.getElementById(id);
+  const uploadForm = $('upload');
+  const addCreator = $('addCreator');
+  const settingsDialog = $('channelSettings');
+  const settingsForm = $('channelSettingsForm');
+  const clipMode = $('clipMode');
+  const editLayout = $('editLayout');
+  const focusRange = $('focusRange');
+  const empty = (message) => `<div class="empty">${message}</div>`;
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
+  }[character]));
+  const statusNames = {
+    recording: 'Recording', queued: 'Queued', processing: 'Processing', analyzing: 'Reviewing',
+    scanning: 'Scanning', stopping: 'Stopping', done: 'Finished', failed: 'Failed',
+    interrupted: 'Interrupted', cancelled: 'Stopped', waiting: 'Waiting', offline: 'Offline',
+    error: 'Check failed',
+  };
+  const reviewLabels = {
+    waiting: 'Waiting for footage', reviewing: 'Reviewing footage', selected: 'Highlights selected',
+    no_highlight: 'No highlight selected', error: 'Review failed', paused: 'Review paused',
+  };
+  const savedDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+  const stoppable = new Set(['recording', 'queued', 'processing', 'analyzing', 'scanning']);
+  const nextCaptureTitles = {
+    recording: 'Recording', processing: 'Finishing clips', done: 'Capture finished',
+    failed: 'Capture failed', interrupted: 'Capture interrupted', stopping: 'Stopping capture',
+    cancelled: 'Capture stopped', queued: 'Starting capture',
+  };
+
+  let overview = { channels: [], jobs: [], config: {} };
+  let noticeTimer;
+  let refreshing = false;
+  let refreshQueued = false;
+  let qualityTestPending = false;
+  const savedSections = new Map();
+
+  function showScreen(moveFocus = false) {
+    const requested = document.getElementById(location.hash.slice(1));
+    const screen = requested?.matches('[data-screen]') ? requested : $('watch');
+    const activeNav = screen.id === 'recordingsPanel' ? 'library' : screen.id;
+    for (const section of document.querySelectorAll('[data-screen]')) section.hidden = section !== screen;
+    for (const link of document.querySelectorAll('[data-nav]')) {
+      if (link.dataset.nav === activeNav) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    if (moveFocus) {
+      window.scrollTo(0, 0);
+      screen.querySelector('h1').focus({ preventScroll: true });
+    }
+  }
+
+  window.addEventListener('hashchange', () => showScreen(true));
+  showScreen();
+
+  function notify(message) {
+    const notice = $('notice');
+    notice.textContent = message;
+    notice.hidden = false;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { notice.hidden = true; }, 5500);
+  }
+
+  async function send(path, method = 'POST', body) {
     let response;
-    try{response=await fetch(url,{method,body})}
-    catch(err){throw new Error('Cannot reach MomentRaid server. Check port 8000 is running and Private, then refresh. '+String(err.message||''))}
-    let result={};try{result=await response.json()}catch{}
-    if(!response.ok)throw new Error(result.detail || ('Server returned HTTP '+response.status+' (check Codespaces terminal)'));
+    try {
+      response = await fetch(path, { method, body, cache: 'no-store' });
+    } catch {
+      throw new Error('Could not reach MomentRaid. Check that the server is running.');
+    }
+    let result = {};
+    try { result = await response.json(); } catch {}
+    if (!response.ok) {
+      const message = typeof result.detail === 'string' ? result.detail : `Request failed (HTTP ${response.status}).`;
+      throw new Error(message);
+    }
     return result;
   }
-  function updateClipLibrary(clips){
-    const library=$('clips');
-    if(!clips.length){
-      if(!library.querySelector('.empty')){
-        library.innerHTML='<div class="empty" style="grid-column:1/-1"><div class="empty-icon">▱</div><b>No clips generated yet</b>Upload your own gameplay to see the engine in action.</div>';
+
+  function sizeLabel(bytes) {
+    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+    if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${Math.ceil(bytes / 1024)} KB`;
+    return `${bytes} B`;
+  }
+
+  function formatTime(seconds) {
+    const rounded = Math.floor(seconds);
+    const minutes = Math.floor(rounded / 60);
+    return `${minutes}:${String(rounded % 60).padStart(2, '0')}`;
+  }
+
+  class FacecamCropEditor {
+    constructor(root, emptyMessage) {
+      root.append($('facecamCropTemplate').content.cloneNode(true));
+      const select = (name) => root.querySelector(`[data-crop-${name}]`);
+      this.value = select('value');
+      this.sourceOptions = select('source-options');
+      this.help = select('help');
+      this.stage = select('stage');
+      this.workspace = select('workspace');
+      this.label = select('label');
+      this.sourceCanvas = select('source');
+      this.outputCanvas = select('output');
+      this.box = select('box');
+      this.resize = select('resize');
+      this.seekField = select('seek-field');
+      this.seek = select('seek');
+      this.time = select('time');
+      this.actions = select('actions');
+      this.begin = select('begin');
+      this.clear = select('clear');
+      this.emptyMessage = emptyMessage;
+      this.media = null;
+      this.crop = null;
+      this.drag = null;
+      this.drawing = true;
+      this.seek.addEventListener('input', () => {
+        if (this.media instanceof HTMLVideoElement) this.media.currentTime = Number(this.seek.value);
+      });
+      this.stage.addEventListener('pointerdown', (event) => this.startDrag(event));
+      this.stage.addEventListener('pointermove', (event) => this.moveDrag(event));
+      this.stage.addEventListener('pointerup', (event) => this.moveDrag(event));
+      this.stage.addEventListener('lostpointercapture', () => { this.drag = null; });
+      this.box.addEventListener('keydown', (event) => this.adjustWithKeyboard(event));
+      this.begin.addEventListener('click', () => {
+        this.setCrop([.25, .25, .50, .50]);
+        this.box.focus();
+      });
+      this.clear.addEventListener('click', () => {
+        this.setCrop(null);
+        (this.media ? this.begin : this.sourceOptions.querySelector('button, input'))?.focus();
+      });
+      this.drawFrame = () => this.updateFrame();
+      this.render();
+    }
+
+    setCrop(value) {
+      this.crop = Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) ? [...value] : null;
+      this.render();
+    }
+
+    setDrawing(enabled) {
+      this.drawing = enabled;
+      this.render();
+    }
+
+    setSource(media) {
+      this.media?.removeEventListener('seeked', this.drawFrame);
+      this.media = media;
+      this.mediaWidth = media.videoWidth || media.naturalWidth;
+      this.mediaHeight = media.videoHeight || media.naturalHeight;
+      if (!this.mediaWidth || !this.mediaHeight) {
+        this.clearSource('This file does not have a frame the browser can preview.');
+        return;
+      }
+      this.aspect = this.mediaWidth / this.mediaHeight;
+      const scale = Math.min(1, 1000 / Math.max(this.mediaWidth, this.mediaHeight));
+      this.sourceCanvas.width = Math.max(1, Math.round(this.mediaWidth * scale));
+      this.sourceCanvas.height = Math.max(1, Math.round(this.mediaHeight * scale));
+      this.stage.style.maxWidth = `${this.aspect * 320}px`;
+      if (media instanceof HTMLVideoElement) {
+        media.addEventListener('seeked', this.drawFrame);
+        this.seek.max = Number.isFinite(media.duration) ? String(media.duration) : '0';
+      }
+      this.updateFrame();
+      this.render();
+    }
+
+    clearSource(message = this.emptyMessage) {
+      this.media?.removeEventListener('seeked', this.drawFrame);
+      this.media = null;
+      this.drag = null;
+      this.sourceMessage = message;
+      this.render();
+    }
+
+    sourcePoint(event) {
+      const bounds = this.stage.getBoundingClientRect();
+      return [Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+              Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height))];
+    }
+
+    startDrag(event) {
+      if (!this.drawing || !this.media || !event.isPrimary || event.button !== 0) return;
+      const [x, y] = this.sourcePoint(event);
+      const draw = !this.crop || !this.box.contains(event.target);
+      this.drag = { id: event.pointerId, x, y, crop: this.crop, draw, resize: this.resize.contains(event.target) };
+      this.stage.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    }
+
+    moveDrag(event) {
+      if (!this.drag || this.drag.id !== event.pointerId) return;
+      const { crop, x, y, draw, resize } = this.drag;
+      const [endX, endY] = this.sourcePoint(event);
+      const dx = endX - x;
+      const dy = endY - y;
+      if (draw) {
+        const width = Math.abs(dx);
+        const height = Math.abs(dy);
+        if (width < 0.005 || height < 0.005) {
+          if (this.crop !== crop) this.setCrop(crop);
+          return;
+        }
+        this.setCrop([Math.min(x, endX), Math.min(y, endY), width, height]);
+      } else {
+        this.moveCrop(crop, dx, dy, resize);
+      }
+    }
+
+    moveCrop([x, y, width, height], dx, dy, resize) {
+      const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
+      this.setCrop(resize
+        ? [x, y, clamp(width + dx, Math.min(width, 0.005), 1 - x),
+                 clamp(height + dy, Math.min(height, 0.005), 1 - y)]
+        : [clamp(x + dx, 0, 1 - width), clamp(y + dy, 0, 1 - height), width, height]);
+    }
+
+    adjustWithKeyboard(event) {
+      const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      const offset = offsets[event.key];
+      if (!offset || !this.media || !this.crop) return;
+      event.preventDefault();
+      const step = event.shiftKey ? 0.05 : 0.01;
+      this.moveCrop(this.crop, offset[0] * step, offset[1] * step, event.target === this.resize);
+    }
+
+    updateFrame() {
+      if (!this.media) return;
+      const { width, height } = this.sourceCanvas;
+      this.sourceCanvas.getContext('2d').drawImage(this.media, 0, 0, width, height);
+      if (this.media instanceof HTMLVideoElement) {
+        this.seek.value = String(this.media.currentTime);
+        this.time.textContent = formatTime(this.media.currentTime);
+      }
+      this.drawOutput();
+    }
+
+    drawOutput() {
+      const frame = this.sourceCanvas;
+      const output = this.outputCanvas;
+      const context = output.getContext('2d');
+      context.fillStyle = '#101018';
+      context.fillRect(0, 0, output.width, output.height);
+      const drawFit = ([sx, sy, sw, sh], top, panelHeight) => {
+        const scale = Math.min(output.width / sw, panelHeight / sh);
+        const dw = sw * scale;
+        const dh = sh * scale;
+        context.drawImage(frame, sx, sy, sw, sh, (output.width - dw) / 2, top + (panelHeight - dh) / 2, dw, dh);
+      };
+      if (this.crop) {
+        const [x, y, width, height] = this.crop;
+        drawFit([x * frame.width, y * frame.height, width * frame.width, height * frame.height], 27, 69);
+      }
+      drawFit([0, 0, frame.width, frame.height], 96, 112);
+    }
+
+    render() {
+      this.value.value = this.crop ? JSON.stringify(this.crop) : '';
+      this.workspace.hidden = !this.media;
+      this.workspace.classList.toggle('snapshot', !this.drawing);
+      this.label.textContent = this.drawing ? 'Draw on this image' : 'Live preview';
+      this.help.hidden = !this.drawing;
+      this.seekField.hidden = !this.drawing || !(this.media instanceof HTMLVideoElement) || !Number.isFinite(this.media.duration);
+      this.actions.hidden = !this.drawing || (!this.media && !this.crop);
+      this.box.hidden = !this.drawing || !this.crop;
+      this.begin.hidden = !this.media || Boolean(this.crop);
+      this.clear.hidden = !this.crop;
+      if (!this.media) {
+        this.help.textContent = this.crop
+          ? 'Load a frame to adjust the saved crop.'
+          : this.sourceMessage || this.emptyMessage;
+        return;
+      }
+      this.help.textContent = this.crop
+        ? 'Drag inside to move the crop. Use the corner handle to resize it.'
+        : 'Drag a rectangle around the facecam in the source image.';
+      if (this.crop) {
+        const [x, y, width, height] = this.crop;
+        Object.assign(this.box.style, {
+          left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%`,
+        });
+      }
+      this.drawOutput();
+    }
+  }
+
+  const uploadCrop = new FacecamCropEditor(
+    $('uploadCropEditor'),
+    'Choose a recording to mark the facecam on a frame.',
+  );
+  const addCreatorCrop = new FacecamCropEditor(
+    $('addCreatorCropEditor'),
+    'Choose a reference from this creator’s stream to mark the facecam.',
+  );
+  const creatorCrop = new FacecamCropEditor(
+    $('creatorCropEditor'),
+    'Load a captured frame or choose a local reference.',
+  );
+  addCreatorCrop.sourceOptions.append($('addCreatorPreviewOptions'));
+  $('addCreatorPreviewOptions').hidden = false;
+  creatorCrop.sourceOptions.append($('creatorPreviewOptions'));
+  $('creatorPreviewOptions').hidden = false;
+
+  function referenceLoader(editor, status, buttons, onUpdate = () => {}) {
+    let revision = 0;
+    let currentUrl = null;
+    let controller;
+    const setLoading = (loading) => {
+      for (const button of buttons) button.disabled = loading;
+    };
+    return {
+      clear() {
+        revision += 1;
+        controller?.abort();
+        editor.clearSource();
+        if (currentUrl) URL.revokeObjectURL(currentUrl);
+        currentUrl = null;
+        status.textContent = '';
+        setLoading(false);
+        onUpdate();
+      },
+      async show(getFile, message) {
+        const request = ++revision;
+        controller?.abort();
+        controller = new AbortController();
+        const { signal } = controller;
+        setLoading(true);
+        status.textContent = 'Loading preview…';
+        let url;
+        try {
+          const source = await getFile(signal);
+          if (request !== revision) return;
+          const file = source instanceof Blob ? source : source.file;
+          url = URL.createObjectURL(file);
+          const image = file.type.startsWith('image/');
+          const media = image ? new Image() : document.createElement('video');
+          if (!image) {
+            media.preload = 'auto';
+            media.muted = true;
+            media.playsInline = true;
+          }
+          await new Promise((resolve, reject) => {
+            media.addEventListener(image ? 'load' : 'loadeddata', resolve, { once: true });
+            media.addEventListener('error', () => reject(new Error('This file cannot be previewed in your browser.')),
+                                   { once: true });
+            media.src = url;
+          });
+          if (request !== revision) return;
+          editor.setSource(media);
+          if (currentUrl) URL.revokeObjectURL(currentUrl);
+          currentUrl = url;
+          url = null;
+          status.textContent = source.message || message;
+        } catch (error) {
+          if (request === revision && error.name !== 'AbortError') status.textContent = error.message;
+        } finally {
+          if (url) URL.revokeObjectURL(url);
+          if (request === revision) {
+            setLoading(false);
+            onUpdate();
+          }
+        }
+      },
+    };
+  }
+
+  const creatorPreview = referenceLoader(creatorCrop, $('creatorPreviewStatus'), [$('creatorLoadFrame'), $('creatorLiveRefresh')]);
+  const addCreatorPreview = referenceLoader(addCreatorCrop, $('addCreatorPreviewStatus'), [$('addCreatorLiveRefresh')], updateAddPreviewVisibility);
+  let addPreviewTarget = null;
+  let addPreviewTimer;
+  let addPlatformInitialized = false;
+  let addPlatformEdited = false;
+
+  function previewTarget(platform, value) {
+    const raw = value.trim();
+    let url;
+    if (/^(?:https?:\/\/|\/\/|(?:www\.|m\.)?(?:twitch\.tv|youtube\.com|youtu\.be)\/)/i.test(raw)) {
+      try { url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/\//, '')}`); }
+      catch { return null; }
+      if (url.username || url.password) return null;
+    }
+    if (platform === 'twitch') {
+      if (url && !/^(?:(?:www|m)\.)?twitch\.tv$/i.test(url.hostname)) return null;
+      const parts = (url ? url.pathname : raw).replace(/^\/|\/$/g, '').split('/');
+      let login;
+      try { login = decodeURIComponent(parts[0]).replace(/^@/, '').toLowerCase(); }
+      catch { return null; }
+      const channelTab = parts.length === 2 && ['about', 'videos', 'clips', 'schedule', 'collections'].includes(parts[1]);
+      if (!/^[a-z0-9_]{3,25}$/.test(login) || (parts.length !== 1 && !channelTab)
+          || ['directory', 'downloads', 'drops', 'inventory', 'search', 'settings', 'subscriptions', 'turbo', 'videos', 'clips', 'login', 'signup'].includes(login)) return null;
+      return { platform, raw, key: `twitch/${login}` };
+    }
+    if (platform === 'youtube') {
+      const valid = url
+        ? /^(?:(?:www|m)\.)?(?:youtube\.com|youtu\.be)$/i.test(url.hostname) && url.pathname.length > 1
+        : /^@\S{1,30}$/.test(raw) || /^UC[\w-]{22}$/.test(raw) || /^user\/[\w.-]+$/.test(raw);
+      if (valid) return { platform, raw, key: `youtube/${raw}` };
+    }
+    return null;
+  }
+
+  async function previewBlob(path, signal) {
+    const response = await fetch(path, { cache: 'no-store', signal });
+    if (response.ok) return response.blob();
+    let message = 'Could not load a preview. Choose a local reference image or video.';
+    try { message = (await response.json()).detail || message; } catch {}
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+
+  async function livePreview(target, refresh, signal) {
+    const query = new URLSearchParams({
+      platform: target.platform, creator: target.raw, refresh: refresh ? '1' : '0',
+    });
+    const file = await previewBlob(`/api/creator-preview?${query}`, signal);
+    const message = target.platform === 'youtube'
+      ? 'YouTube preview may be a cover. Choose a screenshot if needed.'
+      : 'Live frame loaded.';
+    return { file, message };
+  }
+
+  function updateAddPreviewVisibility() {
+    const drawing = addCreator.elements.layout.value === 'split';
+    addCreator.querySelector('[data-facecam-field]').hidden = !drawing && !addPreviewTarget;
+    $('addCreatorLiveRefresh').hidden = !addPreviewTarget;
+    $('addCreatorReferenceField').hidden = !drawing;
+    $('addCreatorSetFacecamActions').hidden = drawing || !addPreviewTarget;
+    addCreatorCrop.setDrawing(drawing);
+  }
+
+  function loadAddCreatorLive(refresh = false) {
+    clearTimeout(addPreviewTimer);
+    const target = addPreviewTarget;
+    if (!target) return;
+    $('addCreatorReference').value = '';
+    addCreatorPreview.show((signal) => livePreview(target, refresh, signal));
+  }
+
+  function scheduleAddCreatorPreview() {
+    const target = previewTarget(addCreator.elements.platform.value, addCreator.elements.creator.value);
+    if (addPreviewTarget?.key === target?.key) {
+      addPreviewTarget = target;
+      return;
+    }
+    clearTimeout(addPreviewTimer);
+    addPreviewTarget = target;
+    addCreatorPreview.clear();
+    addCreatorCrop.setCrop(null);
+    $('addCreatorReference').value = '';
+    if (target?.platform === 'twitch') {
+      $('addCreatorPreviewStatus').textContent = 'Checking for a live preview…';
+      addPreviewTimer = setTimeout(loadAddCreatorLive, 650);
+    }
+  }
+
+  addCreator.elements.platform.addEventListener('change', () => {
+    addPlatformEdited = true;
+    scheduleAddCreatorPreview();
+  });
+  addCreator.elements.creator.addEventListener('input', () => {
+    const value = addCreator.elements.creator.value;
+    if (/(?:twitch\.tv|youtube\.com|youtu\.be)\//i.test(value)) {
+      if (previewTarget('twitch', value)) addCreator.elements.platform.value = 'twitch';
+      else if (previewTarget('youtube', value)) addCreator.elements.platform.value = 'youtube';
+    }
+    addPlatformEdited = true;
+    scheduleAddCreatorPreview();
+  });
+  $('addCreatorLiveRefresh').addEventListener('click', () => loadAddCreatorLive(true));
+  $('addCreatorSetFacecam').addEventListener('click', () => {
+    addCreator.elements.layout.value = 'split';
+    updateAddPreviewVisibility();
+    addCreatorCrop.help.focus();
+  });
+
+  function savedCreatorPreviewTarget() {
+    return previewTarget(settingsForm.dataset.platform || '', settingsForm.dataset.handle || '');
+  }
+
+  function loadCreatorFrame() {
+    const id = settingsForm.dataset.channelId;
+    const frame = $('creatorPreviewFrame').value;
+    if (!id) return;
+    $('creatorReference').value = '';
+    const target = savedCreatorPreviewTarget();
+    creatorPreview.show(async (signal) => {
+      try {
+        return await previewBlob(`/api/channels/${encodeURIComponent(id)}/facecam-preview?frame=${frame}`, signal);
+      } catch (error) {
+        if (error.status !== 404 || !target) throw error;
+        return livePreview(target, false, signal);
+      }
+    }, 'Frame loaded from this creator’s capture.');
+  }
+
+  $('creatorLoadFrame').addEventListener('click', loadCreatorFrame);
+  $('creatorPreviewFrame').addEventListener('change', loadCreatorFrame);
+  $('creatorLiveRefresh').addEventListener('click', () => {
+    const target = savedCreatorPreviewTarget();
+    if (!target) return;
+    $('creatorReference').value = '';
+    creatorPreview.show((signal) => livePreview(target, true, signal));
+  });
+  $('creatorReference').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    if (file) creatorPreview.show(() => file, 'Local reference loaded.');
+  });
+  $('addCreatorReference').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    clearTimeout(addPreviewTimer);
+    addCreatorPreview.clear();
+    addCreatorCrop.setCrop(null);
+    if (file) addCreatorPreview.show(() => file, 'Local reference loaded.');
+  });
+
+  function rowButton(action, id, text, { label, danger = false, disabled = false } = {}) {
+    return `<button class="button${danger ? ' danger' : ''}" type="button"
+      data-action="${action}" data-id="${escapeHtml(id)}"
+      ${label ? `aria-label="${escapeHtml(label)}"` : ''} ${disabled ? 'disabled' : ''}>${text}</button>`;
+  }
+
+  function updateRows(id, html) {
+    if (savedSections.get(id) === html) return;
+    $(id).innerHTML = html;
+    savedSections.set(id, html);
+  }
+
+  function clipCard(id) {
+    const article = document.createElement('article');
+    article.className = 'clip-card';
+    article.dataset.clipId = id;
+    const route = `/api/clips/${encodeURIComponent(id)}`;
+    article.innerHTML = `<video controls playsinline preload="metadata" src="${route}/video"></video>
+      <div class="clip-info">
+        <b></b><p class="hint clip-meta"></p>
+        <dl class="clip-timing">
+          <div data-clip-saved hidden><dt>Saved</dt><dd><time></time></dd></div>
+          <div data-clip-offset hidden><dt></dt><dd></dd></div>
+        </dl>
+        <p class="hint clip-reason" hidden></p>
+        <div class="actions">
+          <a class="download" href="${route}/download">Download MP4</a>
+          <a class="download cutlist" href="${route}/cuts" hidden>Cut list</a>
+          ${rowButton('delete-clip', id, 'Delete clip', { danger: true })}
+        </div>
+      </div>`;
+    return article;
+  }
+
+  function formatOffset(seconds) {
+    const whole = Math.max(0, Math.floor(seconds));
+    const hours = Math.floor(whole / 3600);
+    const minutes = Math.floor(whole / 60) % 60;
+    const tail = `${minutes}:${String(whole % 60).padStart(2, '0')}`;
+    return hours ? `${hours}:${tail.padStart(5, '0')}` : tail;
+  }
+
+  function updateClipTiming(card, clip) {
+    const saved = card.querySelector('[data-clip-saved]');
+    const dateText = String(clip.created || '').replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC$/, '$1T$2Z');
+    const date = new Date(dateText);
+    saved.hidden = !Number.isFinite(date.getTime());
+    if (!saved.hidden) {
+      const time = saved.querySelector('time');
+      time.dateTime = date.toISOString();
+      time.textContent = savedDateFormat.format(date);
+    }
+    const offset = card.querySelector('[data-clip-offset]');
+    offset.hidden = !Number.isFinite(clip.start);
+    if (offset.hidden) return;
+    const capture = clip.platform === 'youtube' || clip.platform === 'twitch' || clip.platform === 'demo';
+    const source = capture ? 'Capture' : 'Source';
+    const start = formatOffset(clip.start);
+    offset.querySelector('dt').textContent = clip.montage ? 'First cut' : source;
+    offset.querySelector('dd').textContent = clip.montage
+      ? `${start} from ${source.toLowerCase()} start`
+      : Number.isFinite(clip.duration) ? `${start}–${formatOffset(clip.start + clip.duration)}` : start;
+  }
+
+  function updateClipLibrary(clips) {
+    const list = $('clips');
+    if (!clips.length) {
+      if (!list.querySelector('.empty') || list.querySelector('.empty').textContent === 'Loading clips…') {
+        list.innerHTML = empty('<b>No clips yet</b>Create clips from a recording or monitor a creator from the Watchlist.');
       }
       return;
     }
-    // Reuse the SAME video DOM nodes across refreshes, even while new clips arrive.
-    library.querySelector('.empty')?.remove();
-    const existing=new Map([...library.querySelectorAll('.clip-card[data-clip-id]')]
-      .map(card=>[card.dataset.clipId,card]));
-    const wanted=new Set(clips.map(c=>String(c.id)));
-    for(const [id,card] of existing){
-      if(!wanted.has(id)){card.remove();existing.delete(id);}
-    }
-    // Add only missing cards. Never move an existing video: Safari may stop playback.
-    for(let i=clips.length-1;i>=0;i--){
-      const c=clips[i],id=String(c.id);
-      let card=existing.get(id);
-      if(!card){
-        card=document.createElement('article');
-        card.className='clip-card';
-        card.dataset.clipId=id;
-        card.innerHTML=`<video controls playsinline preload="metadata" src="/api/clips/${encodeURIComponent(id)}/video"></video><div class="clip-info"><b></b><p></p><a class="download" href="/api/clips/${encodeURIComponent(id)}/download">↓ DOWNLOAD MP4</a><a class="download cutlist" style="display:none;margin-top:7px" href="/api/clips/${encodeURIComponent(id)}/cuts">✂ DOWNLOAD SELECTED MOMENTS</a></div>`;
-        const next=clips[i+1] && existing.get(String(clips[i+1].id));
-        library.insertBefore(card,next||null);
-        existing.set(id,card);
+    list.querySelector('.empty')?.remove();
+
+    // Keep existing video elements in place across polls so Safari retains playback.
+    const cards = new Map([...list.children].map((card) => [card.dataset.clipId, card]));
+    const ids = new Set(clips.map((clip) => String(clip.id)));
+    for (const [id, card] of cards) {
+      if (!ids.has(id)) {
+        card.remove();
+        cards.delete(id);
       }
-      // Updating text doesn't interrupt the player's buffer or playback.
-      card.querySelector('.clip-info b').textContent=`${c.creator} · ${c.montage===2?'AI STORY REEL':c.montage===1?'AUTO HIGHLIGHT REEL':'HIGHLIGHT '+String(i+1).padStart(2,'0')}`;
-      card.querySelector('.cutlist').style.display=c.montage?'block':'none';
-      card.querySelector('.clip-info p').textContent=c.montage
-        ?`${Math.round(c.duration)}s · Multiple selected moments combined`
-        :`${Math.round(c.duration)}s · From ${Math.floor(c.start/60)}m ${Math.round(c.start%60)}s`;
+    }
+    for (let index = clips.length - 1; index >= 0; index--) {
+      const clip = clips[index];
+      const id = String(clip.id);
+      let card = cards.get(id);
+      if (!card) {
+        card = clipCard(id);
+        const next = clips[index + 1];
+        list.insertBefore(card, next ? cards.get(String(next.id)) : null);
+        cards.set(id, card);
+      }
+      const title = clip.title || clip.source_title || clip.creator || 'Highlight';
+      const type = clip.montage ? 'Highlight reel' : 'Highlight';
+      const metadata = [clip.creator !== title && clip.creator, type, Number.isFinite(clip.duration) && `${Math.round(clip.duration)} sec`];
+      card.querySelector('video').setAttribute('aria-label', title);
+      card.querySelector('.clip-info b').textContent = title;
+      card.querySelector('.clip-meta').textContent = metadata.filter(Boolean).join(' · ');
+      updateClipTiming(card, clip);
+      const reason = card.querySelector('.clip-reason');
+      reason.hidden = !clip.reason;
+      reason.textContent = clip.reason || '';
+      card.querySelector('.cutlist').hidden = !(clip.has_cut_list || clip.montage);
+      card.querySelector('[data-action="delete-clip"]').dataset.title = title;
     }
   }
-  let geminiReady=false;
-  async function refresh(){
-    try{
-      const data=await (await fetch('/api/overview')).json();
-      const {channels,jobs,clips,config}=data;
-      $('watched').textContent=channels.filter(c=>c.active).length;
-      $('detected').textContent=jobs.filter(j=>j.platform!=='upload').length;
-      $('clipped').textContent=clips.length;
-      $('engine').textContent=config.ffmpeg?'READY':'MISSING FFMPEG';
-      $('engine').style.color=config.ffmpeg?'#71e1b2':'#ff687b';
-      geminiReady=!!config.gemini;
-      $('liveTiming').textContent = `YouTube checks every ${config.interval_youtube_minutes} min. Twitch checks about every ${config.interval_twitch_seconds / 60} min. Offline clip editing can start after the first completed ${config.live_segment_seconds}-second recording segment. Keep MomentRaid running.`;
-      $('aiKeyStatus').textContent=geminiReady?'Gemini key detected · API call not yet tested':'Gemini not configured · add GEMINI_API_KEY to your private .env file and restart';
-      $('features').textContent=[config.gemini?'Gemini key found':'Gemini key needed',config.youtube?'YouTube ready':'YouTube key needed',config.twitch?'Twitch ready':'Twitch keys needed'].join(' · ');
-      $('channels').innerHTML=channels.length?channels.map(c=>`<div class="creator-card">
-        <div class="avatar">${c.platform==='youtube'?'▶':'♜'}</div><div class="meta"><strong>${safe(c.handle)}</strong><span>${safe(c.platform)} · ${c.ai_consent?'Live Gemini opt-in':'Offline live clips'} · checked ${safe(c.last_checked||'never')}</span>${c.error?`<span style="color:#ff687b" title="${safe(c.error)}">${safe(c.error.slice(0,100))}</span>`:''}</div>
-        <div class="status ${safe(c.status)}">${c.active?safe(c.status):'paused'}</div><div class="rowbtn">
-        <button class="ghost" onclick="act('${c.id}','check')" title="Check live status now" aria-label="Check live status now" ${c.active?'':'disabled'}>↻</button>
-        <button class="ghost" onclick="act('${c.id}','toggle')" title="Pause/resume (pausing also stops active recording)">${c.active?'Pause':'Resume'}</button>
-        <button class="ghost" onclick="act('${c.id}','delete')" title="Remove and stop recording">Remove</button></div></div>`).join('')
-        :'<div class="empty"><div class="empty-icon">◉</div><b>No creators yet</b>Add a channel once you have the correct API keys.</div>';
-      $('jobs').innerHTML=jobs.length?jobs.slice(0,9).map(j=>`<div class="job"><span style="font-size:19px">${j.status==='done'?'✓':j.status==='failed'?'!':j.status==='recording'?'●':'↻'}</span><strong>${safe(j.creator)}<span style="display:block;color:#8f8b99;font-size:10px;font-weight:400">${safe(j.title||'Uploaded video')}</span>${j.error?`<small title="${safe(j.error)}">${safe(j.error.slice(0,130))}</small>`:''}</strong>${['queued','recording','analyzing','scanning','processing'].includes(j.status)?`<button class="ghost" type="button" onclick="stopJob('${safe(j.id)}','${safe(j.platform)}')" title="Stop this job">${j.platform==='upload'?'Cancel processing':'Stop recording'}</button>`:''}${['failed','interrupted'].includes(j.status)&&j.platform==='upload'&&(j.stream_id==='ai'||(!j.stream_id&&/Gemini|AI Story/.test(j.error||'')))?`<button class="ghost" type="button" onclick="retryAI('${safe(j.id)}')" title="Retry using saved upload">↻ Retry AI</button>`:''}<em class="${safe(j.status)}">${safe(j.status.toUpperCase())}</em></div>`).join('')
-      :'<div class="empty"><b>Everything is quiet</b>Upload a video or connect a creator to start.</div>';
-      // Never replace an existing <video> during polling: that resets playback on iPad Safari.
-      updateClipLibrary(clips);
-    }catch(error){$('engine').textContent='OFFLINE';$('engine').style.color='#ff687b';}
+
+  function displayStatus(job) {
+    if (job.status === 'recording' && job.capture_started === false) return 'Connecting';
+    return statusNames[job.status] || job.status;
   }
-  async function retryAI(jobId){
-    if(!confirm('Retry AI Story Editor? Your saved video will be sent to Google Gemini again. No new upload is needed.'))return;
-    const options=new FormData();options.set('consent','true');
-    try{
-      await send('/api/jobs/'+encodeURIComponent(jobId)+'/retry-ai','POST',options);
-      notify('Retry started! Gemini will analyze the saved upload again.');
-      refresh();
-    }catch(error){notify(error.message);console.error('Retry AI failed',error)}
+
+  function jobRow(job) {
+    const active = stoppable.has(job.status);
+    const status = displayStatus(job);
+    const live = job.status === 'recording' && job.capture_started !== false;
+    const state = live ? 'live' : job.status === 'failed' ? 'error' : '';
+    const action = active ? rowButton('stop-job', job.id, job.status === 'recording' ? 'Stop capture' : 'Cancel') : '';
+    const quality = reviewLabels[job.quality_status];
+    const reviewError = job.quality_status === 'error' ? ' job-error' : '';
+    return `<div class="row">
+      <div><b>${escapeHtml(job.title || job.creator || 'Recording')}</b>
+        ${job.title && job.creator ? `<p class="hint">${escapeHtml(job.creator)}</p>` : ''}
+        ${quality ? `<p class="hint${reviewError}">Gemini · ${quality}</p>` : ''}
+        ${job.quality_message ? `<p class="hint${reviewError}">${escapeHtml(job.quality_message)}</p>` : ''}
+        ${job.error && job.error !== job.quality_message ? `<p class="hint${job.status === 'failed' ? ' job-error' : ''}">${escapeHtml(job.error)}</p>` : ''}
+      </div>
+      <span class="state ${state}">${escapeHtml(status)}</span>
+      ${action ? `<div class="actions">${action}</div>` : ''}
+    </div>`;
   }
-  async function startLiveDemo(){
-    const b=$('liveDemoButton');
-    if(!confirm('Replay an already-authorized saved upload through MomentRaid live clipping? This is a local simulation; no YouTube recording or Gemini call.'))return;
-    b.disabled=true;
-    try{
-      const result=await send('/api/demo/live');
-      notify(result.message || 'Live replay started. Follow Processing Activity.');
-      refresh();
-    }catch(error){
-      notify(error.message);
-    }finally{b.disabled=false;}
+
+  function recordingRow(job) {
+    const title = job.title || job.creator || 'Recording';
+    const metadata = [job.title && job.creator, Number.isFinite(job.recording_bytes) && sizeLabel(job.recording_bytes)];
+    return `<div class="row recording-row">
+      <div><b>${escapeHtml(title)}</b><p class="hint">${metadata.filter(Boolean).map(escapeHtml).join(' · ')}</p></div>
+      <div class="actions">${rowButton('delete-recording', job.id, 'Delete source video', { danger: true })}</div>
+    </div>`;
   }
-  async function stopJob(id,platform){
-    const message=platform==='upload'
-      ?'Cancel this video job? An active FFmpeg render or Gemini request may take extra time to stop. Finished clips stay saved.'
-      :'Stop recording and clipping this stream? The creator will also be PAUSED in the watchlist; previously finished clips stay saved.';
-    if(!confirm(message))return;
-    try{
-      const result=await send('/api/jobs/'+encodeURIComponent(id)+'/stop');
-      notify(result.message||'Stop requested');
-      refresh();
-    }catch(error){notify(error.message)}
+
+  function eventStamp(raw) {
+    if (!raw) return 'Not yet';
+    const normalized = String(raw).endsWith(' UTC')
+      ? String(raw).replace(' UTC', 'Z').replace(' ', 'T') : String(raw);
+    const parsed = new Date(normalized);
+    if (!Number.isFinite(parsed.getTime())) return String(raw);
+    return new Intl.DateTimeFormat(undefined, {
+      day:'2-digit', month:'short', year:'numeric',
+      hour:'2-digit', minute:'2-digit', second:'2-digit'
+    }).format(parsed);
   }
-  async function act(id,action){
-    try{
-      if(action==='delete'){
-        if(!confirm('Remove this creator and stop any active recording? Finished clips will remain saved.'))return;
-        await send('/api/channels/'+id,'DELETE');
-      }else if(action==='toggle'){
-        if(!confirm('Pause or resume monitoring? Pausing will also stop the current recording.'))return;
-        await send('/api/channels/'+id+'/toggle');
-      }else{
-        await send('/api/channels/'+id+'/'+action);
-      }
-      notify(action==='check'?'Live-status check requested':action==='toggle'?'Monitoring updated':'Creator removed; recording stop requested');
-      refresh();
-    }catch(error){notify(error.message)}
+
+  function activityName(stage) {
+    return ({
+      checking:'Checking live', offline:'Offline', detected:'Live detected',
+      already_handled:'Already handled', connecting:'Connecting', recording:'Recording',
+      segment_ready:'Editing segment', reviewing:'Gemini reviewing', selected:'Highlight selected',
+      no_highlight:'No highlight selected', review_paused:'Gemini paused',
+      review_error:'Gemini error', clip_saved:'Clip saved', finishing:'Finishing source',
+      finished:'Finished', fallback:'Fallback editor', failed:'Failed',
+      warning:'Processing warning', interrupted:'Interrupted', stopped:'Stopped',
+      paused:'Monitoring paused', resumed:'Monitoring resumed', stop_requested:'Stopping',
+      check_error:'Check failed'
+    })[stage] || String(stage || 'Update').replace(/_/g,' ');
   }
-  $('addCreator').addEventListener('submit',async e=>{
-    e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;
-    try{await send('/api/channels','POST',new FormData(e.target));notify('Creator added to watchlist');e.target.reset();refresh()}
-    catch(error){notify(error.message)}finally{b.disabled=false}
+
+  function activityRow(entry, channelName) {
+    const isWarning = /failed|error|warning|paused|no_highlight/.test(entry.stage);
+    const tone = isWarning ? 'warning' : entry.stage === 'clip_saved' ? 'clip-saved' : '';
+    return '<div class="row activity-entry ' + escapeHtml(tone) + '"><div><b>'
+      + escapeHtml(channelName) + ' · ' + escapeHtml(activityName(entry.stage))
+      + '</b></div><time datetime="' + escapeHtml(entry.created) + '">'
+      + escapeHtml(eventStamp(entry.created)) + '</time><p class="hint">'
+      + escapeHtml(entry.message) + '</p></div>';
+  }
+
+  function creatorDetail(channel, jobs) {
+    const events = (overview.activity_events || []).filter(event => event.channel_id === channel.id).slice(0, 6);
+    const count = (overview.clips || []).filter(clip => clip.channel_id === channel.id).length;
+    const latest = events[0];
+    const recent = events.length ? '<ul>' + events.map(event =>
+      '<li><time datetime="' + escapeHtml(event.created) + '">'
+      + escapeHtml(eventStamp(event.created)) + '</time> · <b>'
+      + escapeHtml(activityName(event.stage)) + '</b> — '
+      + escapeHtml(event.message) + '</li>').join('') + '</ul>'
+      : '<p class="hint">Events will appear after the next check.</p>';
+    const mostRecentJob = jobs.find(job => job.channel_id === channel.id);
+    const jobStatus = mostRecentJob && mostRecentJob.status === 'recording'
+      ? (mostRecentJob.capture_started === false ? 'Connecting / waiting for video'
+         : 'Capturing video; check the latest processing step below')
+      : mostRecentJob ? mostRecentJob.status : 'No recording job yet';
+    const problem = mostRecentJob && mostRecentJob.error
+      ? '<p class="hint job-error">Latest job reported a problem; see its timestamped steps or Activity for details.</p>' : '';
+    return '<div class="creator-diagnostics">'
+      + '<p class="hint"><b>' + count + ' saved clips</b> · Job: '
+      + escapeHtml(jobStatus) + ' · Last checked: ' + escapeHtml(eventStamp(channel.last_checked)) + '</p>'
+      + '<p class="hint"><b>Latest step:</b> '
+      + (latest ? escapeHtml(activityName(latest.stage)) + ' — ' + escapeHtml(latest.message)
+        + ' · ' + escapeHtml(eventStamp(latest.created)) : 'Waiting for first event') + '</p>'
+      + problem
+      + '<details><summary>Recent steps with timestamps</summary>' + recent + '</details></div>';
+  }
+
+  function creatorCard(channel, jobs) {
+    const capture = jobs.find((job) => job.channel_id === channel.id);
+    let status = statusNames[channel.status] || channel.status;
+    let tone = channel.status === 'error' ? 'error' : '';
+    if (!channel.active) {
+      status = 'Paused';
+      tone = '';
+    } else if (capture?.status === 'failed' || capture?.status === 'interrupted') {
+      status = nextCaptureTitles[capture.status] || 'Capture failed';
+      tone = 'error';
+    } else if (capture?.status === 'recording') {
+      status = displayStatus(capture);
+      tone = capture.capture_started === false ? '' : 'live';
+    } else if (capture?.status === 'done' || capture?.status === 'cancelled') {
+      status = nextCaptureTitles[capture.status] || 'Capture finished';
+    } else if (capture?.status === 'processing' || channel.status === 'live') {
+      status = nextCaptureTitles[capture?.status] || 'Live detected';
+      tone = ['failed', 'interrupted'].includes(capture?.status) ? 'error' : '';
+    }
+    const platform = channel.platform === 'youtube' ? 'YouTube' : 'Twitch';
+    const preference = channel.layout === 'split' ? 'Facecam layout' : 'Full video';
+    const gemini = channel.quality_ai ? overview.config.quality_ai ? ' · Gemini selected' : ' · Gemini key required' : '';
+    const review = reviewLabels[capture?.quality_status];
+    return `<div class="row creator-card">
+      <div><b>${escapeHtml(channel.handle)}</b>
+        <p class="hint">${platform} · ${preference}${gemini}</p>
+        ${review ? `<p class="hint">Gemini · ${review}</p>` : ''}
+        ${channel.error ? `<p class="hint job-error">${escapeHtml(channel.error)}</p>` : ''}
+      </div>
+      <span class="state status ${tone}">${escapeHtml(status)}</span>
+      <div class="actions">
+        ${rowButton('settings', channel.id, 'Clip settings', { label: `Clip settings for ${channel.handle}` })}
+        ${rowButton('check', channel.id, 'Check now', { label: `Check live status for ${channel.handle}`, disabled: !channel.active })}
+        ${rowButton('toggle', channel.id, channel.active ? 'Pause' : 'Resume')}
+        ${rowButton('remove', channel.id, 'Remove')}
+      </div>
+      ${creatorDetail(channel, jobs)}
+    </div>`;
+  }
+
+  function syncQualityOptions() {
+    const available = Boolean(overview.config.quality_ai);
+    const manual = clipMode.value === 'manual';
+    for (const field of document.querySelectorAll('[data-quality-field]')) {
+      const upload = uploadForm.contains(field);
+      const input = field.querySelector('[name="quality_ai"]');
+      field.hidden = upload && manual;
+      input.disabled = !available || (upload && manual);
+      const maximum = overview.config.quality_max_windows;
+      const message = !available ? 'Gemini key required. See Activity for setup.'
+        : !upload && Number.isFinite(maximum) ? `Reviews up to ${maximum} excerpts per stream and may skip segments.` : '';
+      const note = field.querySelector('[data-quality-status]');
+      note.textContent = message;
+      note.hidden = !message;
+    }
+    const useGemini = available && !manual && $('uploadQuality').checked;
+    const help = {
+      montage: 'Find highlights and combine them into one reel.',
+      auto: 'Save standout moments as separate clips.',
+      manual: 'Pick a start and end time to export one clip.',
+    };
+    $('modeHelp').textContent = useGemini
+      ? 'Export Gemini’s picks from the sampled footage as separate clips.'
+      : help[clipMode.value];
+  }
+
+  function updateQualityStatus(jobs, config) {
+    const available = Boolean(config.quality_ai);
+    const latest = jobs.find((job) => reviewLabels[job.quality_status]);
+    $('qualityConfigured').textContent = available ? 'Key configured' : 'Key required';
+    $('qualityModel').textContent = config.quality_model || 'Unavailable';
+    $('qualitySetup').textContent = available
+      ? 'Test whether Gemini accepts the configured key and model.'
+      : 'Add GEMINI_API_KEY to the server environment and restart MomentRaid.';
+    $('qualityTest').disabled = !available || qualityTestPending;
+    $('qualityLatest').textContent = latest
+      ? `${reviewLabels[latest.quality_status]} · ${latest.title || latest.creator || 'Recording'}`
+      : 'No Gemini reviews recorded yet.';
+    $('qualityLatestDetail').hidden = !latest?.quality_message;
+    $('qualityLatestMessage').textContent = latest?.quality_message || '';
+  }
+
+  $('qualityTest').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const result = $('qualityTestResult');
+    qualityTestPending = true;
+    button.disabled = true;
+    result.classList.remove('job-error');
+    result.textContent = 'Testing…';
+    try {
+      const check = await send('/api/quality/check');
+      result.textContent = check.model ? `Connection verified for ${check.model}.` : 'Connection verified.';
+    } catch (error) {
+      result.classList.add('job-error');
+      result.textContent = error.message;
+    } finally {
+      qualityTestPending = false;
+      button.disabled = !overview.config.quality_ai;
+    }
   });
-  // iPad-friendly manual preview. The browser keeps the video local until the user submits.
-  let previewUrl=null;
-  const preview=$('sourcePreview'), source=$('videoUpload'), startRange=$('startRange'), endRange=$('endRange');
-  const fmtTime=x=>`${Math.floor(x/60)}:${String(Math.floor(x%60)).padStart(2,'0')}`;
-  function manualActive(){return document.querySelector('input[name="mode"]:checked').value==='manual'}
-  function syncManual(which){
-    if(!Number.isFinite(preview.duration))return;
-    const duration=preview.duration;
-    let s=Number(startRange.value), e=Number(endRange.value);
-    if(which==='start' && e-s<3) e=Math.min(duration,s+3);
-    if(which==='end' && e-s<3) s=Math.max(0,e-3);
-    if(e-s>90){if(which==='start')e=s+90;else s=e-90}
-    s=Math.max(0,Math.min(s,duration-3));e=Math.min(duration,Math.max(e,s+3));
-    startRange.value=String(s);endRange.value=String(e);
-    $('manualStart').value=String(s);$('manualEnd').value=String(e);
-    $('startLabel').textContent=fmtTime(s);$('endLabel').textContent=fmtTime(e);
-    $('manualHelp').textContent=`Selected ${Math.round(e-s)} seconds of ${fmtTime(duration)} · Choose 3–90 seconds`;
-    if(which==='start'||which==='end'){try{preview.currentTime=which==='start'?s:e}catch{}}
+
+  async function refresh() {
+    if (refreshing) {
+      refreshQueued = true;
+      return;
+    }
+    refreshing = true;
+    try {
+      overview = await send('/api/overview', 'GET');
+      const { channels, jobs, clips, config } = overview;
+      if (!addPlatformInitialized) {
+        const preferred = config.twitch ? 'twitch' : 'youtube';
+        const platform = addCreator.elements.platform;
+        const value = addPlatformEdited ? platform.value : preferred;
+        for (const option of platform.options) option.defaultSelected = option.value === preferred;
+        platform.value = value;
+        addPlatformInitialized = true;
+      }
+      const recordings = overview.recordings || jobs.filter((job) => job.has_recording && !stoppable.has(job.status) && job.status !== 'stopping');
+      $('engine').textContent = config.ffmpeg ? 'Engine ready' : 'FFmpeg required';
+      $('engine').dataset.status = config.ffmpeg ? 'ready' : 'error';
+      const monitored = channels.filter((channel) => channel.active).length;
+      $('watched').textContent = monitored === 1 ? '1 creator monitored' : `${monitored} creators monitored`;
+      $('clipped').textContent = clips.length === 1 ? '1 saved clip' : `${clips.length} saved clips`;
+      const bytes = recordings.reduce((total, job) => total + (job.recording_bytes || 0), 0);
+      $('recordingTotal').textContent = recordings.length ? `${recordings.length} saved · ${sizeLabel(bytes)} on disk` : 'Delete source recordings here to free disk space.';
+      $('liveTiming').textContent = config.youtube || config.twitch
+        ? 'Highlights can appear while a stream is still recording.'
+        : 'Add YouTube or Twitch credentials to enable live monitoring.';
+      updateRows('channels', channels.length ? channels.map((channel) => creatorCard(channel, jobs)).join('')
+        : empty('<b>No creators monitored</b>Add a creator to capture approved streams.'));
+      const timeline = overview.activity_events || [];
+      $('watchActivityCount').textContent = timeline.length
+        ? timeline.length + ' recent events' : 'No events yet';
+      updateRows('watchTimeline', timeline.length ? timeline.slice(0, 60).map(entry => {
+        const channel = channels.find(channel => channel.id === entry.channel_id);
+        const job = jobs.find(job => job.id === entry.job_id);
+        return activityRow(entry, channel?.handle || job?.creator || 'Past creator');
+      }).join('') : empty('No events yet. Add an authorized channel or select Check now.'));
+      updateRows('jobs', jobs.length ? jobs.slice(0, 9).map(jobRow).join('')
+        : empty('No recent processing.'));
+      updateRows('recordings', recordings.length ? recordings.map(recordingRow).join('')
+        : empty('No saved source videos.'));
+      updateClipLibrary(clips);
+      updateQualityStatus(jobs, config);
+      syncQualityOptions();
+    } catch {
+      $('engine').textContent = 'Server offline';
+      $('engine').dataset.status = 'error';
+      $('qualityConfigured').textContent = 'Server unavailable';
+      $('qualityTest').disabled = true;
+    } finally {
+      refreshing = false;
+      if (refreshQueued) {
+        refreshQueued = false;
+        refresh();
+      }
+    }
   }
-  function updateMode(){
-    $('manualBox').classList.toggle('visible',manualActive());
-    const ai=document.querySelector('input[name="mode"]:checked').value==='ai';
-    $('aiNotice').style.display=ai?'block':'none';
-    $('aiConsent').required=ai;
+
+  function updateCreatorLayout(form) {
+    if (form === addCreator) {
+      updateAddPreviewVisibility();
+      return;
+    }
+    const split = form.elements.layout.value === 'split';
+    form.querySelector('[data-facecam-field]').hidden = !split;
+    if (split && settingsDialog.open && !creatorCrop.media && !$('creatorLoadFrame').disabled) loadCreatorFrame();
   }
-  document.querySelectorAll('input[name="mode"]').forEach(el=>el.addEventListener('change',updateMode));
-  updateMode();
-  source.addEventListener('change',()=>{
-    if(previewUrl)URL.revokeObjectURL(previewUrl);
-    if(!source.files.length)return;
-    previewUrl=URL.createObjectURL(source.files[0]);
-    preview.src=previewUrl;
+
+  const missingFacecam = 'Draw a facecam crop or choose Full video.';
+
+  for (const form of [addCreator, settingsForm]) {
+    form.elements.layout.addEventListener('change', () => updateCreatorLayout(form));
+    updateCreatorLayout(form);
+  }
+
+  function showSettings(channel) {
+    creatorPreview.clear();
+    settingsForm.dataset.channelId = channel.id;
+    settingsForm.dataset.platform = channel.platform;
+    settingsForm.dataset.handle = channel.handle;
+    settingsForm.elements.layout.value = channel.layout === 'split' ? 'split' : 'blur';
+    creatorCrop.setCrop(channel.facecam_crop);
+    const legacySplit = channel.layout === 'split' && !creatorCrop.crop;
+    settingsForm.dataset.legacySplit = String(legacySplit);
+    if (legacySplit) creatorCrop.clearSource('Saved framing is still active. Load a frame to draw a new crop.');
+    $('creatorPreviewFrame').value = '0';
+    $('creatorReference').value = '';
+    $('creatorLiveRefresh').hidden = !savedCreatorPreviewTarget();
+    settingsForm.elements.quality_ai.checked = Boolean(channel.quality_ai);
+    $('channelSettingsCreator').textContent = channel.handle;
+    $('settingsError').hidden = true;
+    updateCreatorLayout(settingsForm);
+    syncQualityOptions();
+    settingsDialog.showModal();
+    if (settingsForm.elements.layout.value === 'split') loadCreatorFrame();
+  }
+
+  $('closeSettings').addEventListener('click', () => settingsDialog.close());
+  settingsDialog.addEventListener('close', () => creatorPreview.clear());
+  settingsForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = event.submitter;
+    const channelId = settingsForm.dataset.channelId;
+    $('settingsError').hidden = true;
+    if (settingsForm.elements.layout.value === 'split' && !creatorCrop.crop && settingsForm.dataset.legacySplit !== 'true') {
+      $('settingsError').textContent = missingFacecam;
+      $('settingsError').hidden = false;
+      (creatorCrop.media ? creatorCrop.help : $('creatorReference')).focus();
+      return;
+    }
+    button.disabled = true;
+    const settings = new FormData(settingsForm);
+    if (!settingsForm.elements.quality_ai.disabled) {
+      settings.set('quality_ai', String(settingsForm.elements.quality_ai.checked));
+    }
+    try {
+      await send(`/api/channels/${encodeURIComponent(channelId)}/settings`, 'POST', settings);
+      if (settingsForm.dataset.channelId === channelId) settingsDialog.close();
+      notify('Creator clip settings saved.');
+      refresh();
+    } catch (error) {
+      $('settingsError').textContent = error.message;
+      $('settingsError').hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  addCreator.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (addCreator.elements.layout.value === 'split' && !addCreatorCrop.crop) {
+      notify(missingFacecam);
+      (addCreatorCrop.media ? addCreatorCrop.help : $('addCreatorReference')).focus();
+      return;
+    }
+    const button = event.submitter;
+    button.disabled = true;
+    try {
+      const data = new FormData(addCreator);
+      if (data.get('layout') === 'blur') data.delete('facecam_crop');
+      await send('/api/channels', 'POST', data);
+      notify('Creator added to watchlist.');
+      clearTimeout(addPreviewTimer);
+      addPreviewTarget = null;
+      addCreator.reset();
+      addCreatorPreview.clear();
+      addCreatorCrop.setCrop(null);
+      updateCreatorLayout(addCreator);
+      $('addCreatorPanel').open = false;
+      refresh();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button || button.disabled) return;
+    const { action, id, title } = button.dataset;
+    const channel = overview.channels.find((item) => String(item.id) === id);
+    const job = overview.jobs.find((item) => String(item.id) === id);
+    const encodedId = encodeURIComponent(id);
+    if (action === 'settings') {
+      if (channel) showSettings(channel);
+      return;
+    }
+
+    let path;
+    let method = 'POST';
+    let message;
+    let confirmation;
+    let video;
+    if (action === 'delete-clip') {
+      path = `/api/clips/${encodedId}`;
+      method = 'DELETE';
+      message = 'Clip deleted.';
+      confirmation = `Permanently delete the saved clip “${title}”?`;
+      video = button.closest('.clip-card').querySelector('video');
+    } else if (action === 'delete-recording') {
+      const recording = (overview.recordings || overview.jobs).find((item) => String(item.id) === id);
+      path = `/api/jobs/${encodedId}/recording`;
+      method = 'DELETE';
+      message = 'Source video deleted.';
+      const name = recording?.title || recording?.creator || 'this recording';
+      confirmation = `Permanently delete the source video “${name}” from disk?`;
+    } else if (action === 'stop-job') {
+      path = `/api/jobs/${encodedId}/stop`;
+      confirmation = job?.channel_id ? 'Stop this job and pause the creator?' : 'Stop this job?';
+      message = 'Stop requested.';
+    } else if (action === 'remove') {
+      path = `/api/channels/${encodedId}`;
+      method = 'DELETE';
+      confirmation = 'Remove this creator and stop their current capture?';
+      message = 'Creator removed.';
+    } else if (action === 'toggle' || action === 'check') {
+      path = `/api/channels/${encodedId}/${action}`;
+      if (action === 'toggle' && channel?.active) confirmation = 'Pause monitoring and stop any active capture?';
+      message = action === 'check' ? 'Live status check requested.' : 'Monitoring updated.';
+    } else {
+      return;
+    }
+
+    if (confirmation && !window.confirm(confirmation)) return;
+    button.disabled = true;
+    const videoSource = video?.getAttribute('src');
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+    try {
+      const result = await send(path, method);
+      const freed = result.bytes_freed > 0 ? ` ${sizeLabel(result.bytes_freed)} freed.` : '';
+      notify((result.message || message) + freed);
+      refresh();
+    } catch (error) {
+      if (video && videoSource) video.src = videoSource;
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  const source = $('videoUpload');
+  const preview = $('sourcePreview');
+  const startRange = $('startRange');
+  const endRange = $('endRange');
+  let previewUrl;
+
+  function syncManual(which) {
+    const duration = preview.duration;
+    if (!Number.isFinite(duration) || duration < 3) return;
+    let start = Number(startRange.value);
+    let end = Number(endRange.value);
+    if (which === 'start' && end - start < 3) end = Math.min(duration, start + 3);
+    if (which === 'end' && end - start < 3) start = Math.max(0, end - 3);
+    if (end - start > 90) {
+      if (which === 'start') end = start + 90;
+      else start = end - 90;
+    }
+    start = Math.max(0, Math.min(start, duration - 3));
+    end = Math.min(duration, Math.max(end, start + 3));
+    startRange.value = String(start);
+    endRange.value = String(end);
+    $('manualStart').value = String(start);
+    $('manualEnd').value = String(end);
+    $('startLabel').textContent = formatTime(start);
+    $('endLabel').textContent = formatTime(end);
+    $('manualHelp').textContent = `${Math.round(end - start)} seconds selected`;
+    if (which) preview.currentTime = which === 'start' ? start : end;
+  }
+
+  function updateMode() {
+    $('manualBox').hidden = clipMode.value !== 'manual';
+    syncQualityOptions();
+  }
+
+  function updateLayout() {
+    const layout = editLayout.value;
+    $('uploadFacecamField').hidden = layout !== 'split';
+    $('focusControls').hidden = layout !== 'focus';
+    document.querySelector('.layout-icon').classList.toggle('split-preview', layout === 'split');
+    $('layoutPreview').textContent = {
+      split: 'Facecam on top · gameplay below',
+      blur: 'Full video with blurred background',
+      auto: 'Motion-based auto crop',
+      focus: 'Fill screen and crop the sides',
+    }[layout];
+    const focus = Number(focusRange.value);
+    $('focusLabel').textContent = focus <= 20 ? 'Left' : focus >= 80 ? 'Right' :
+      focus === 50 ? 'Center' : `${focus}% across`;
+  }
+
+  clipMode.addEventListener('change', updateMode);
+  $('uploadQuality').addEventListener('change', syncQualityOptions);
+  editLayout.addEventListener('change', updateLayout);
+  focusRange.addEventListener('input', updateLayout);
+  startRange.addEventListener('input', () => syncManual('start'));
+  endRange.addEventListener('input', () => syncManual('end'));
+  source.addEventListener('change', () => {
+    uploadCrop.clearSource();
+    uploadCrop.setCrop(null);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+    preview.removeAttribute('src');
+    const file = source.files[0];
+    if (file) {
+      previewUrl = URL.createObjectURL(file);
+      preview.src = previewUrl;
+    }
     preview.load();
   });
-  preview.addEventListener('loadedmetadata',()=>{
-    const duration=preview.duration;
-    if(!Number.isFinite(duration)||duration<3){$('manualHelp').textContent='Video must be at least 3 seconds for manual clips.';return}
-    startRange.max=String(duration);endRange.max=String(duration);
-    startRange.value='0';endRange.value=String(Math.min(duration,32));
+  preview.preload = 'auto';
+  preview.addEventListener('loadeddata', () => uploadCrop.setSource(preview));
+  preview.addEventListener('error', () => {
+    if (source.files[0]) uploadCrop.clearSource('This video cannot be previewed in your browser. Choose a browser-playable recording or use Full video.');
+  });
+  preview.addEventListener('loadedmetadata', () => {
+    const duration = preview.duration;
+    if (!Number.isFinite(duration) || duration < 3) {
+      $('manualHelp').textContent = 'This video must be at least 3 seconds for a manual clip.';
+      return;
+    }
+    startRange.max = String(duration);
+    endRange.max = String(duration);
+    startRange.value = '0';
+    endRange.value = String(Math.min(duration, 32));
     syncManual();
   });
-  startRange.addEventListener('input',()=>syncManual('start'));
-  endRange.addEventListener('input',()=>syncManual('end'));
-  const editLayout=$('editLayout'), focusRange=$('focusRange');
-  function updateLayout(){
-    const cropped=editLayout.value==='focus';
-    $('focusControls').style.display=cropped?'block':'none';
-    $('layoutHelp').textContent=cropped
-      ?'Fills the portrait frame using your selected left/right position.'
-      :editLayout.value==='auto'
-        ?'Automatically samples gameplay motion and detail to choose a stable crop; may miss important scenes.'
-        :'Best when you want viewers to see the complete game and HUD.';
-    const v=Number(focusRange.value);
-    $('focusLabel').textContent=v<=20?'Left':v>=80?'Right':v===50?'Center':`${v}% across`;
-  }
-  editLayout.addEventListener('change',updateLayout);
-  focusRange.addEventListener('input',updateLayout);
-  updateLayout();
-  // Chunking avoids the HTTP 413 error caused by large POSTs to Codespaces.
-  // Sends the original video in 1 MiB parts; server joins them before editing.
-  async function uploadInPieces(form,button){
-    const selected=$('videoUpload').files[0];
-    if(!selected)throw new Error('Choose a video first');
-    if(selected.size>2*1024*1024*1024)throw new Error('Video exceeds the 2GB limit');
-    const chunkSize=1024*1024;
-    const total=Math.ceil(selected.size/chunkSize);
-    if(total<1)throw new Error('Video file is empty');
-    const session=crypto.randomUUID().replace(/-/g,'');
-    for(let i=0;i<total;i++){
-      const piece=new FormData();
-      piece.set('session',session);
-      piece.set('index',String(i));
-      piece.set('total',String(total));
-      piece.set('chunk',selected.slice(i*chunkSize,Math.min(selected.size,(i+1)*chunkSize)),'clip.part');
-      await send('/api/upload/chunk','POST',piece);
-      button.textContent='UPLOADING '+Math.round((i+1)*100/total)+'%…';
+
+  async function uploadInPieces(form, button) {
+    const file = source.files[0];
+    if (!file || !file.size) throw new Error('Choose a valid recording.');
+    if (file.size > 2 * 1024 ** 3) throw new Error('The recording exceeds 2 GB.');
+    const options = new FormData(form);
+    const chunkSize = 1024 ** 2;
+    const total = Math.ceil(file.size / chunkSize);
+    const session = crypto.randomUUID().replace(/-/g, '');
+    for (let index = 0; index < total; index++) {
+      const piece = new FormData();
+      piece.set('session', session);
+      piece.set('index', String(index));
+      piece.set('total', String(total));
+      piece.set('chunk', file.slice(index * chunkSize, (index + 1) * chunkSize), 'clip.part');
+      await send('/api/upload/chunk', 'POST', piece);
+      button.textContent = `Uploading ${Math.round((index + 1) * 100 / total)}%…`;
     }
-    button.textContent='STARTING VIDEO EDITOR…';
-    const options=new FormData(form);
+    button.textContent = 'Queueing clips…';
     options.delete('file');
-    options.set('session',session);
-    options.set('total',String(total));
-    options.set('filename',selected.name);
-    return send('/api/upload/complete','POST',options);
+    options.set('session', session);
+    options.set('total', String(total));
+    options.set('filename', file.name);
+    return send('/api/upload/complete', 'POST', options);
   }
-  $('upload').addEventListener('submit',async e=>{
-    e.preventDefault();const b=e.target.querySelector('button[type=submit]');b.disabled=true;b.textContent='STARTING UPLOAD…';
-    try{
-      const mode=document.querySelector('input[name="mode"]:checked').value;
-      if(mode==='ai'&&!geminiReady)throw new Error('AI mode needs GEMINI_API_KEY in the private Codespaces .env file; restart the server after adding it.');
-      if(mode==='ai'&&!$('aiConsent').checked)throw new Error('Confirm you agree to send this footage to Google Gemini for analysis.');
-      if(manualActive()&&(!Number.isFinite(preview.duration)||preview.duration<3))throw new Error('Choose a valid video and wait for preview to load');
-      await uploadInPieces(e.target,b);
-      const chosen=document.querySelector('input[name="mode"]:checked').value;
-      notify(chosen==='ai'?'Uploaded! Gemini is finding complete story moments…':chosen==='montage'?'Uploaded! Finding moments and building your highlight reel…':chosen==='manual'?'Your selected moment is processing!':'Video uploaded. Classic highlights started!');
-      refresh();
+
+  uploadForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (editLayout.value === 'split' && !uploadCrop.crop) {
+      $('uploadAdvanced').open = true;
+      notify(missingFacecam);
+      (uploadCrop.media ? uploadCrop.begin : editLayout).focus();
+      return;
     }
-    catch(error){notify(error.message);console.error('MomentRaid upload failed',error)}finally{b.disabled=false;b.textContent='GENERATE VERTICAL SHORTS →'}
+    const button = event.submitter;
+    button.disabled = true;
+    button.textContent = 'Starting upload…';
+    try {
+      if (clipMode.value === 'manual' && (!Number.isFinite(preview.duration) || preview.duration < 3)) {
+        throw new Error('Choose a video and wait for the preview to load.');
+      }
+      await uploadInPieces(uploadForm, button);
+      $('uploadQuality').checked = false;
+      syncQualityOptions();
+      notify('Recording queued.');
+      location.hash = 'activity';
+      refresh();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Generate clips';
+    }
   });
-  refresh();setInterval(refresh,12000);
+
+  updateMode();
+  updateLayout();
+  refresh();
+  setInterval(refresh, 12000);
 </script>
 </body>
 </html>
