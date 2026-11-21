@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
@@ -39,8 +39,19 @@ from provider_preview import ThumbnailError, fetch_live_thumbnail
 from quality_editor import DEFAULT_MODEL, check_quality_connection, make_quality_highlights
 from storage import StorageError, delete_clip as delete_saved_clip, delete_recording as delete_saved_recording, recording_size
 
+def twitch_credentials(env_file: Path | None) -> tuple[str, str]:
+    if env_file is not None:
+        settings = dotenv_values(env_file)
+        client_id = (settings.get("TWITCH_CLIENT_ID") or "").strip()
+        secret = (settings.get("TWITCH_CLIENT_SECRET") or "").strip()
+        if client_id and secret:
+            return client_id, secret
+    return os.getenv("TWITCH_CLIENT_ID", "").strip(), os.getenv("TWITCH_CLIENT_SECRET", "").strip()
+
+
 ROOT = Path(__file__).parent.resolve()
-load_dotenv(ROOT / ".env")
+ENV_FILE = ROOT / ".env"
+env_file_loaded = load_dotenv(ENV_FILE)
 DATA = Path(os.getenv("MOMENTRAID_DATA_DIR", str(ROOT / "data"))).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA / "momentraid.sqlite3"
@@ -51,8 +62,7 @@ for folder in (CHUNKS, UPLOADS, CLIPS):
     folder.mkdir(parents=True, exist_ok=True)
 INDEX = ROOT / "index.html"
 YT_KEY = os.getenv("YOUTUBE_API_KEY", "")
-TWITCH_ID = os.getenv("TWITCH_CLIENT_ID", "")
-TWITCH_SECRET = os.getenv("TWITCH_CLIENT_SECRET", "")
+TWITCH_ID, TWITCH_SECRET = twitch_credentials(ENV_FILE if env_file_loaded else None)
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()

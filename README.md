@@ -19,7 +19,7 @@ Open the dashboard on the host. For Safari on an iPad, follow the private Codesp
 
 Copy `.env.example` to `.env`. Set credentials for the platform and restart MomentRaid. Keep your `.env` private.
 
-- **Twitch** — Register a developer app and set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. Enter a username or channel URL. MomentRaid checks about every two minutes. [Twitch Developer Console](https://dev.twitch.tv/console/apps)
+- **Twitch** — Register a developer app and set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. When both values are set in `.env`, MomentRaid uses that pair during startup. A setup using Codespaces Secrets can leave both entries in `.env` empty. Enter a username or channel URL. MomentRaid checks about every two minutes. [Twitch Developer Console](https://dev.twitch.tv/console/apps)
 - **YouTube** — Enable YouTube Data API v3 and set `YOUTUBE_API_KEY`. Enter an `@handle`, channel ID, channel URL, or a supported YouTube video or live URL. A video link resolves to its creator. Checks run about every 20 minutes per channel, and manual checks count toward your project’s search quota. [Google Cloud Console](https://console.cloud.google.com/) · [YouTube API quota](https://developers.google.com/youtube/v3/determine_quota_cost)
 
 Open **Watchlist → Add creator**, choose the platform, confirm recording and reuse permission, and select **Start monitoring**. Use **Check now** to check a creator who is already streaming. **Recording** appears after capture receives video. Leave the server running during the stream.

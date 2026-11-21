@@ -52,6 +52,22 @@ def test_add_youtube_video_watches_its_creator(tmp_path, monkeypatch):
     assert saved == [{"handle": channel_id, "rights": 1}]
 
 
+@pytest.mark.parametrize(("file_contents", "expected"), [
+    ("TWITCH_CLIENT_ID=file-app\nTWITCH_CLIENT_SECRET=file-secret\n", ("file-app", "file-secret")),
+    ("TWITCH_CLIENT_ID=\nTWITCH_CLIENT_SECRET=\n", ("terminal-app", "terminal-secret")),
+    ("TWITCH_CLIENT_ID=other-app\nTWITCH_CLIENT_SECRET=\n", ("terminal-app", "terminal-secret")),
+    (None, ("terminal-app", "terminal-secret")),
+])
+def test_twitch_credential_pair_selection(tmp_path, monkeypatch, file_contents, expected):
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "terminal-app")
+    monkeypatch.setenv("TWITCH_CLIENT_SECRET", "terminal-secret")
+    env_file = tmp_path / ".env"
+    if file_contents is not None:
+        env_file.write_text(file_contents, encoding="utf-8")
+    loaded = service.load_dotenv(env_file)
+    assert service.twitch_credentials(env_file if loaded else None) == expected
+
+
 def test_twitch_retries_once_with_fresh_token(monkeypatch):
     monkeypatch.setattr(service, "TWITCH_ID", "test-app")
     monkeypatch.setattr(service, "TWITCH_SECRET", "test-secret")
