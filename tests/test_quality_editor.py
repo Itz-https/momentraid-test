@@ -268,9 +268,36 @@ def test_quality_review_does_not_retry_access_or_quota_errors(tmp_path, monkeypa
         return SimpleNamespace(status_code=status)
 
     monkeypatch.setattr(editor.requests, "post", denied)
+    models = editor.GeminiReviewModels(editor.DEFAULT_MODEL, editor.DEFAULT_FALLBACK_MODEL)
     with pytest.raises(ProcessingError):
-        editor._review(preview, [editor.PreviewInterval(0, 0, 35)], "test-key", editor.DEFAULT_MODEL, 1)
+        editor._review(preview, [editor.PreviewInterval(0, 0, 35)], "test-key", models, 1)
     assert calls == [status]
+
+
+def test_gemini_rechecks_primary_after_using_backup(tmp_path, monkeypatch):
+    preview = tmp_path / "preview.mp4"
+    preview.write_bytes(b"mock MP4")
+    calls = []
+    now = 100.0
+    monkeypatch.setattr(editor, "time", SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None))
+    models = editor.GeminiReviewModels(editor.DEFAULT_MODEL, editor.DEFAULT_FALLBACK_MODEL)
+
+    def review(url, *, json, **kwargs):
+        model = url.rsplit("/", 1)[-1].removesuffix(":generateContent")
+        calls.append(model)
+        if model == editor.DEFAULT_FALLBACK_MODEL:
+            assert "thinkingConfig" not in json["generationConfig"]
+        if len(calls) == 1:
+            return SimpleNamespace(status_code=503)
+        return response([])
+
+    monkeypatch.setattr(editor.requests, "post", review)
+    interval = [editor.PreviewInterval(0, 0, 10)]
+    assert editor._review(preview, interval, "test-key", models, 1) == []
+    assert editor._review(preview, interval, "test-key", models, 1) == []
+    now += 301
+    assert editor._review(preview, interval, "test-key", models, 1) == []
+    assert calls == [models.primary, models.fallback, models.fallback, models.primary]
 
 
 def test_quality_review_rechecks_permission_before_resending(tmp_path, monkeypatch):

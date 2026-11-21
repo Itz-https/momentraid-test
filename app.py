@@ -36,7 +36,8 @@ from montage import make_montage
 from live_engine import (closed_segments, watch_closed_segments, render_live_segment,
                          DEFAULT_SEGMENT_SECONDS)
 from provider_preview import ThumbnailError, fetch_live_thumbnail
-from quality_editor import DEFAULT_MODEL, check_quality_connection, make_quality_highlights
+from quality_editor import (DEFAULT_FALLBACK_MODEL, DEFAULT_MODEL, GeminiReviewModels,
+                            check_quality_connection, check_quality_video, make_quality_highlights)
 from storage import StorageError, delete_clip as delete_saved_clip, delete_recording as delete_saved_recording, recording_size
 
 def twitch_credentials(env_file: Path | None) -> tuple[str, str]:
@@ -67,6 +68,9 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 QUALITY_MODEL = os.getenv("QUALITY_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+QUALITY_FALLBACK_MODEL = os.getenv("QUALITY_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
+if QUALITY_FALLBACK_MODEL == QUALITY_MODEL:
+    QUALITY_FALLBACK_MODEL = ""
 QUALITY_MAX_WINDOWS = min(100, max(1, int(os.getenv("QUALITY_MAX_WINDOWS", "20"))))
 CLIP_COUNT = min(max(int(os.getenv("CLIPS_PER_STREAM", "5")), 1), 12)
 LIVE_SEGMENT_SECONDS = min(600, max(30, int(os.getenv("LIVE_SEGMENT_SECONDS", str(DEFAULT_SEGMENT_SECONDS)))))
@@ -831,6 +835,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
     log_lock = threading.Lock()
     quality_warning = ""
     quality_paused = False
+    review_models = GeminiReviewModels(QUALITY_MODEL, QUALITY_FALLBACK_MODEL)
 
     def check_capture_active():
         check_not_cancelled(job_id)
@@ -882,7 +887,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             record_job_activity(job_id, "review_retry", message)
 
         return make_quality_highlights(source, output_dir, name, GEMINI_API_KEY,
-                                       count=2, model=QUALITY_MODEL, live=True, check_active=check_review_active,
+                                       count=2, model=review_models, live=True, check_active=check_review_active,
                                        on_retry=report_retry, **framing)
 
     def process_segment(source, index, offset):
@@ -1338,7 +1343,7 @@ def overview():
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
                    "ffmpeg": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
                    "quality_ai": bool(GEMINI_API_KEY), "quality_max_windows": QUALITY_MAX_WINDOWS,
-                   "quality_model": QUALITY_MODEL,
+                   "quality_model": QUALITY_MODEL, "quality_fallback_model": QUALITY_FALLBACK_MODEL,
                    "interval_youtube_minutes": YOUTUBE_CHECK_SECONDS // 60,
                    "interval_twitch_seconds": TWITCH_CHECK_SECONDS,
                    "live_segment_seconds": LIVE_SEGMENT_SECONDS},
@@ -1354,6 +1359,17 @@ def test_gemini_connection():
     except ProcessingError as exc:
         raise HTTPException(502, str(exc)) from exc
     return {"ok": True, "model": QUALITY_MODEL}
+
+
+@app.post("/api/quality/check-video")
+def test_gemini_video_review():
+    if not GEMINI_API_KEY:
+        raise HTTPException(400, "Set GEMINI_API_KEY in .env and restart MomentRaid.")
+    try:
+        model = check_quality_video(GEMINI_API_KEY, GeminiReviewModels(QUALITY_MODEL, QUALITY_FALLBACK_MODEL))
+    except ProcessingError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"ok": True, "model": model}
 
 
 @app.post("/api/demo/live")

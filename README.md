@@ -43,13 +43,13 @@ Local editing can process video-only segments and use visual motion to choose cl
 
 ## Optional Gemini review
 
-Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Activity → Gemini review → Connection and model**, **Test connection** uses your key to look up the configured model. The check sends zero footage. [Get a Gemini API key](https://aistudio.google.com/api-keys)
+Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Activity → Gemini review → Connection and model**, **Test connection** checks model access. **Test video review** sends a six-second generated clip and reports which model can analyze it. The video test uses Gemini API quota. [Get a Gemini API key](https://aistudio.google.com/api-keys)
 
 Enable **Use Gemini to help rank highlights** in the creator’s clip settings only with permission to share their footage with Google. API charges and quotas can apply. **Key configured** means the server has a key. **Activity** shows the result of footage review.
 
 For live captures, MomentRaid uses local audio and motion to shortlist up to 40 seconds per completed segment. Gemini reviews those excerpts at one frame per second with audio. If it finds a candidate, it verifies the strongest one using a contiguous excerpt from the original at four frames per second. It looks for visual evidence of the outcome and a short quote when speech matters. MomentRaid renders at most one verified clip per segment on your host. A segment with no verified moment or a failed review produces zero clips.
 
-`QUALITY_MAX_WINDOWS` defaults to 20 review windows per broadcast. Each window normally uses up to two Gemini calls. MomentRaid retries a transient failure once per call, so a window can use up to four calls. The Live activity timeline shows retries and review errors. When the window cap is reached, capture continues and Gemini review pauses. Leave the Gemini option unchecked to select clips locally.
+`QUALITY_MAX_WINDOWS` defaults to 20 review windows per broadcast. Each window normally uses up to two Gemini calls. MomentRaid retries a transient failure once per call, so a window can use up to four calls. Live review uses Gemini 3.5 Flash-Lite as its default backup. When the backup succeeds, it handles the next requests for that capture for up to five minutes before MomentRaid tries the primary again. Set `QUALITY_FALLBACK_MODEL` to choose another Gemini backup, or set it to an empty value to disable the backup. The Live activity timeline shows retries and review errors. When the window cap is reached, capture continues and Gemini review pauses. Leave the Gemini option unchecked to select clips locally.
 
 ## Storage and troubleshooting
 

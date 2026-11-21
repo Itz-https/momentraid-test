@@ -7,7 +7,7 @@ import re
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -18,6 +18,7 @@ from engine import (REEL_LAYOUTS, FacecamCrop, ProcessingError, energy_curve, ff
 from montage import score_timeline, select_montage_segments, video_motion_curve
 
 DEFAULT_MODEL = "gemini-3.8-flash"
+DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 MAX_REVIEW_SECONDS = 150
 LIVE_REVIEW_EXCERPT_SECONDS = 20
 LIVE_REVIEW_EXCERPTS = 2
@@ -32,6 +33,7 @@ _VERIFY_FPS = 4
 _MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 _RETRYABLE_REVIEW_STATUS = {502, 503, 504}
 _REVIEW_RETRY_DELAY = 3
+_PRIMARY_RECHECK_SECONDS = 300
 
 _EDITOR_PROMPT = """You are reviewing stream footage for short vertical highlights.
 Find only moments that make sense on their own and have a clear outcome. A moment
@@ -83,11 +85,35 @@ class PreviewInterval:
     duration: float
 
 
-def _validate_gemini_settings(api_key: str, model: str) -> None:
+@dataclass
+class GeminiReviewModels:
+    primary: str
+    fallback: str = ""
+    _primary_retry_at: float = field(default=0, init=False, repr=False)
+
+    def order(self) -> tuple[str, str]:
+        fallback = self.fallback or self.primary
+        if time.monotonic() < self._primary_retry_at:
+            return fallback, self.primary
+        return self.primary, fallback
+
+    def accepted(self, model: str, first_model: str) -> None:
+        if model == self.primary:
+            self._primary_retry_at = 0
+        elif first_model == self.primary:
+            self._primary_retry_at = time.monotonic() + _PRIMARY_RECHECK_SECONDS
+
+    def validate(self, api_key: str) -> None:
+        _validate_gemini_settings(api_key, self.primary)
+        if self.fallback:
+            _validate_gemini_settings(api_key, self.fallback, setting="QUALITY_FALLBACK_MODEL")
+
+
+def _validate_gemini_settings(api_key: str, model: str, *, setting: str = "QUALITY_MODEL") -> None:
     if not api_key.strip():
         raise ProcessingError("Set GEMINI_API_KEY to use Gemini video review.")
     if not re.fullmatch(r"gemini-[\w.-]{1,80}", model, flags=re.ASCII):
-        raise ProcessingError("Set QUALITY_MODEL to a valid Gemini model name.")
+        raise ProcessingError(f"Set {setting} to a valid Gemini model name.")
 
 
 def _check_gemini_status(status: int, action: str) -> None:
@@ -199,10 +225,11 @@ def _make_preview(source: Path, ranges: list[tuple[float, float]],
     return joined, intervals
 
 
-def _request_review(preview: Path, api_key: str, model: str, *, instructions: str,
+def _request_review(preview: Path, api_key: str, models: GeminiReviewModels, *, instructions: str,
                     prompt: str, schema: dict, fps: int, action: str,
                     check_active: Callable[[], None] | None = None,
-                    on_retry: Callable[[str], None] | None = None) -> dict:
+                    on_retry: Callable[[str], None] | None = None,
+                    read_timeouts: tuple[int, int] = (120, 45)) -> dict:
     if preview.stat().st_size > MAX_PREVIEW_BYTES:
         raise ProcessingError("The Gemini preview exceeded the upload size limit.")
     video = base64.b64encode(preview.read_bytes()).decode("ascii")
@@ -219,15 +246,18 @@ def _request_review(preview: Path, api_key: str, model: str, *, instructions: st
             "responseJsonSchema": schema,
         },
     }
-    if model == "gemini-3.8-flash" and action == "video review":
-        payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "low"}
-    # Give the first attempt time to process video and keep any retry short
-    # so a transient provider outage does not stall the live editor indefinitely.
-    for attempt, read_timeout in enumerate((120, 45)):
+    first_model, second_model = models.order()
+    for attempt, (model, read_timeout) in enumerate(zip((first_model, second_model), read_timeouts)):
+        model_detail = f" Model attempted: {model}." if attempt and first_model != second_model else ""
+        request = payload
+        if model == "gemini-3.8-flash" and action == "video review":
+            request = {**payload, "generationConfig": {
+                **payload["generationConfig"], "thinkingConfig": {"thinkingLevel": "low"},
+            }}
         try:
             response = requests.post(
                 f"{_MODELS_URL}/{model}:generateContent",
-                headers={"x-goog-api-key": api_key.strip()}, json=payload, timeout=(10, read_timeout),
+                headers={"x-goog-api-key": api_key.strip()}, json=request, timeout=(10, read_timeout),
                 allow_redirects=False,
             )
         except requests.RequestException as exc:
@@ -236,17 +266,25 @@ def _request_review(preview: Path, api_key: str, model: str, *, instructions: st
                     or not isinstance(exc, (requests.Timeout, requests.ConnectionError))):
                 message = (f"Gemini {action} timed out." if timed_out
                            else f"Could not reach Gemini for {action}.")
-                raise ProcessingError(message) from None
+                raise ProcessingError(message + model_detail) from None
             retry_reason = "request timed out" if timed_out else "connection interrupted"
         else:
             if attempt or response.status_code not in _RETRYABLE_REVIEW_STATUS:
-                _check_gemini_status(response.status_code, action)
+                try:
+                    _check_gemini_status(response.status_code, action)
+                except ProcessingError as exc:
+                    if model_detail:
+                        raise ProcessingError(str(exc) + model_detail) from None
+                    raise
                 break
             retry_reason = f"HTTP {response.status_code}"
         if check_active:
             check_active()
         if on_retry:
-            on_retry(f"Retrying Gemini {action} once after {retry_reason}.")
+            if first_model != second_model:
+                on_retry(f"Trying {second_model} for {action} after {first_model} failed ({retry_reason}).")
+            else:
+                on_retry(f"Retrying Gemini {action} once after {retry_reason}.")
         time.sleep(_REVIEW_RETRY_DELAY)
         if check_active:
             check_active()
@@ -259,12 +297,38 @@ def _request_review(preview: Path, api_key: str, model: str, *, instructions: st
         review = json.loads(output)
         if not isinstance(review, dict):
             raise ValueError
+        models.accepted(model, first_model)
         return review
     except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         raise ProcessingError(f"Gemini did not return a complete {action}.") from None
 
 
-def _review(preview: Path, intervals: list[PreviewInterval], api_key: str, model: str,
+def check_quality_video(api_key: str, models: GeminiReviewModels) -> str:
+    """Exercise live video requests with generated media and return the responding model."""
+    models.validate(api_key)
+    with tempfile.TemporaryDirectory(prefix="momentraid-gemini-test-") as scratch:
+        sample = Path(scratch) / "test-pattern.mp4"
+        _run_ffmpeg([
+            "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=1:d=6",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=6",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(sample),
+        ])
+        result = _request_review(
+            sample, api_key, models, instructions="Identify the background color in the video.",
+            prompt="What color fills the video frame?", fps=_SCOUT_FPS, action="video review",
+            schema={
+                "type": "object",
+                "properties": {"color": {"type": "string", "enum": ["blue", "green", "red"]}},
+                "required": ["color"],
+            },
+            read_timeouts=(15, 15),
+        )
+    if result.get("color") != "blue":
+        raise ProcessingError("Gemini responded to the video test but did not identify the test frame.")
+    return models.order()[0]
+
+
+def _review(preview: Path, intervals: list[PreviewInterval], api_key: str, model: str | GeminiReviewModels,
             count: int, *, check_active: Callable[[], None] | None = None,
             on_retry: Callable[[str], None] | None = None) -> list:
     bounds = ", ".join(
@@ -285,7 +349,8 @@ def _review(preview: Path, intervals: list[PreviewInterval], api_key: str, model
         "required": ["moments"],
     }
     review = _request_review(
-        preview, api_key, model, instructions=_EDITOR_PROMPT,
+        preview, api_key, model if isinstance(model, GeminiReviewModels) else GeminiReviewModels(model),
+        instructions=_EDITOR_PROMPT,
         prompt=f"Find up to {count} highlights. Preview intervals in seconds: {bounds}.",
         schema=schema, fps=_SCOUT_FPS, action="video review", check_active=check_active, on_retry=on_retry,
     )
@@ -404,7 +469,7 @@ def _confirmed_moment(moment: dict, review: dict, length: float) -> dict | None:
     }
 
 
-def _verify_moment(source: Path, moment: dict, folder: Path, api_key: str, model: str,
+def _verify_moment(source: Path, moment: dict, folder: Path, api_key: str, models: GeminiReviewModels,
                    check_active: Callable[[], None] | None,
                    on_retry: Callable[[str], None] | None) -> dict | None:
     excerpt = folder / "verification.mp4"
@@ -435,7 +500,7 @@ def _verify_moment(source: Path, moment: dict, folder: Path, api_key: str, model
     if check_active:
         check_active()
     review = _request_review(
-        excerpt, api_key, model, instructions=_VERIFIER_PROMPT,
+        excerpt, api_key, models, instructions=_VERIFIER_PROMPT,
         prompt=f"Verify the excerpt from 0 to {length:.3f} seconds.",
         schema=schema, fps=_VERIFY_FPS, action="highlight verification", check_active=check_active, on_retry=on_retry,
     )
@@ -446,7 +511,7 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
                             *, count: int = 3, layout: str = "blur", focus: float = 50,
                             facecam: str = "top-left", facecam_crop: FacecamCrop | None = None,
                             gameplay_crop: FacecamCrop | None = None, headline: str = "", hook: str = "",
-                            model: str = DEFAULT_MODEL, live: bool = False,
+                            model: str | GeminiReviewModels = DEFAULT_MODEL, live: bool = False,
                             check_active: Callable[[], None] | None = None,
                             on_clip: Callable[[dict], None] | None = None,
                             on_render: Callable[[], None] | None = None,
@@ -454,7 +519,8 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
     """Rank highlights in a bounded preview, then verify the strongest original excerpt."""
     facecam_crop = validate_facecam_crop(facecam_crop)
     gameplay_crop = validate_gameplay_crop(gameplay_crop)
-    _validate_gemini_settings(api_key, model)
+    models = model if isinstance(model, GeminiReviewModels) else GeminiReviewModels(model)
+    models.validate(api_key)
     if not 1 <= count <= MAX_PROPOSALS:
         raise ProcessingError(f"Select between 1 and {MAX_PROPOSALS} quality clips.")
 
@@ -469,14 +535,14 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
         preview, intervals = _make_preview(source, ranges, folder)
         if check_active:
             check_active()
-        moments = _review(preview, intervals, api_key, model, count,
+        moments = _review(preview, intervals, api_key, models, count,
                           check_active=check_active, on_retry=on_retry)
         candidates = _valid_moments(moments, intervals, count)
         selected = None
         if candidates:
             if check_active:
                 check_active()
-            selected = _verify_moment(source, candidates[0], folder, api_key, model, check_active, on_retry)
+            selected = _verify_moment(source, candidates[0], folder, api_key, models, check_active, on_retry)
     if check_active:
         check_active()
     output_dir.mkdir(parents=True, exist_ok=True)

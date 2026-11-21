@@ -236,11 +236,12 @@
       <details class="divider">
         <summary>Connection and model</summary>
         <div class="advanced-content">
-          <p class="hint">Model <code id="qualityModel"></code></p>
+          <p class="hint">Model <code id="qualityModel"></code><span id="qualityBackup" hidden> · Backup <code id="qualityBackupModel"></code></span></p>
           <p class="hint" id="qualitySetup"></p>
-          <p class="hint">Turn on Gemini in a creator’s Clip settings. The connection test checks your key and model without sending footage.</p>
+          <p class="hint">Test connection checks the key and model. Test video review sends a six-second generated clip and uses Gemini API quota.</p>
           <div class="actions">
             <button class="button" id="qualityTest" type="button" disabled>Test connection</button>
+            <button class="button" id="qualityVideoTest" type="button" disabled>Test video review</button>
             <span id="qualityTestResult" class="hint" role="status"></span>
           </div>
         </div>
@@ -1314,15 +1315,19 @@
       : help[clipMode.value];
   }
 
+  const qualityTestButtons = [$('qualityTest'), $('qualityVideoTest')];
+
   function updateQualityStatus(jobs, config) {
     const available = Boolean(config.quality_ai);
     const latest = jobs.find((job) => reviewLabels[job.quality_status]);
     $('qualityConfigured').textContent = available ? 'Key configured' : 'Key required';
     $('qualityModel').textContent = config.quality_model || 'Unavailable';
+    $('qualityBackup').hidden = !config.quality_fallback_model;
+    $('qualityBackupModel').textContent = config.quality_fallback_model || '';
     $('qualitySetup').textContent = available
-      ? 'Test whether Gemini accepts the configured key and model.'
+      ? ''
       : 'Add GEMINI_API_KEY to the server environment and restart MomentRaid.';
-    $('qualityTest').disabled = !available || qualityTestPending;
+    for (const button of qualityTestButtons) button.disabled = !available || qualityTestPending;
     $('qualityLatest').textContent = latest
       ? `${reviewLabels[latest.quality_status]} · ${latest.title || latest.creator || 'Recording'}`
       : 'No Gemini reviews recorded yet.';
@@ -1330,24 +1335,29 @@
     $('qualityLatestMessage').textContent = latest?.quality_message || '';
   }
 
-  $('qualityTest').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
+  async function runQualityTest(video) {
+    if (qualityTestPending) return;
     const result = $('qualityTestResult');
     qualityTestPending = true;
-    button.disabled = true;
+    for (const button of qualityTestButtons) button.disabled = true;
     result.classList.remove('job-error');
-    result.textContent = 'Testing…';
+    result.textContent = video ? 'Sending the test clip to Gemini…' : 'Testing…';
     try {
-      const check = await send('/api/quality/check');
-      result.textContent = check.model ? `Connection verified for ${check.model}.` : 'Connection verified.';
+      const check = await send(video ? '/api/quality/check-video' : '/api/quality/check');
+      result.textContent = video
+        ? `Video review passed with ${check.model}.`
+        : `Connection verified for ${check.model}.`;
     } catch (error) {
       result.classList.add('job-error');
       result.textContent = error.message;
     } finally {
       qualityTestPending = false;
-      button.disabled = !overview.config.quality_ai;
+      for (const button of qualityTestButtons) button.disabled = !overview.config.quality_ai;
     }
-  });
+  }
+
+  $('qualityTest').addEventListener('click', () => runQualityTest(false));
+  $('qualityVideoTest').addEventListener('click', () => runQualityTest(true));
 
   async function refresh() {
     if (refreshing) {
