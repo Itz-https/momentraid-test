@@ -436,18 +436,26 @@ class PlatformAPIError(RuntimeError):
         self.status = status
 
 
-def platform_json(response: requests.Response) -> dict:
+def platform_json(response: requests.Response, *, operation: str = "Platform API") -> dict:
     try:
         payload = response.json()
     except ValueError:
         payload = None
     if response.status_code != 200:
-        message = f"Platform API returned HTTP {response.status_code}."
+        message = f"{operation} returned HTTP {response.status_code}."
         error = payload.get("error") if isinstance(payload, dict) else None
-        reasons = error.get("errors", []) if isinstance(error, dict) else []
-        if isinstance(reasons, list) and any(isinstance(item, dict) and item.get("reason") in
-                ("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded") for item in reasons):
+        entries = error.get("errors", []) if isinstance(error, dict) else []
+        reasons = [item.get("reason") for item in entries if isinstance(item, dict)] if isinstance(entries, list) else []
+        if any(reason in ("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded") for reason in reasons):
             message = "YouTube API quota was exceeded. Check quotas in Google Cloud Console."
+        elif "accessNotConfigured" in reasons:
+            message += " Enable YouTube Data API v3 in the Google Cloud project for your API key."
+        elif operation == "Twitch authentication" and response.status_code in (400, 401, 403):
+            message += " Verify that the Twitch Client ID and Secret are from the same app."
+        elif operation == "Twitch live lookup" and response.status_code == 403:
+            message += " Twitch refused the live status request. Check access from this server."
+        elif operation == "YouTube Data API" and response.status_code == 403:
+            message += " Verify that YouTube Data API v3 is enabled and the key restrictions allow this server."
         elif response.status_code in (401, 403):
             message += " Check the platform credentials and API access."
         raise PlatformAPIError(response.status_code, message)
@@ -457,12 +465,16 @@ def platform_json(response: requests.Response) -> dict:
 
 
 def json_get(url, *, params, headers=None):
+    operation = {
+        "www.googleapis.com": "YouTube Data API",
+        "api.twitch.tv": "Twitch live lookup",
+    }.get(urlsplit(url).hostname, "Platform API")
     try:
         response = requests.get(url, params=params, headers=headers, timeout=20)
     except requests.RequestException:
         # Requests exceptions can include the full URL and embedded API key.
-        raise RuntimeError("Could not contact the platform API. Check your network connection.") from None
-    return platform_json(response)
+        raise RuntimeError(f"Could not reach {operation}. Check your network connection.") from None
+    return platform_json(response, operation=operation)
 
 
 def youtube_channel_for_video(url: str) -> str:
@@ -526,7 +538,7 @@ def twitch_access_token():
         }, timeout=20)
     except requests.RequestException:
         raise RuntimeError("Could not contact Twitch to authenticate. Check your network connection.") from None
-    result = platform_json(response)
+    result = platform_json(response, operation="Twitch authentication")
     token = result.get("access_token")
     remaining = result.get("expires_in")
     if not isinstance(token, str) or not token or not isinstance(remaining, int) or remaining <= 0:

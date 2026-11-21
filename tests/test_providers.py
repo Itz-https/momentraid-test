@@ -92,3 +92,34 @@ def test_platform_connection_error_does_not_expose_credentials(monkeypatch):
         service.json_get("https://www.googleapis.com/youtube/v3/search", params={"key": secret})
     assert secret not in str(error.value)
     assert "https://" not in str(error.value)
+
+
+@pytest.mark.parametrize(("reasons", "help_text"), [
+    ([], "key restrictions allow this server"),
+    ([{"reason": "accessNotConfigured"}], "Enable YouTube Data API v3"),
+    ([{"reason": "quotaExceeded"}], "quota was exceeded"),
+])
+def test_youtube_403_distinguishes_quota_access_and_configuration(monkeypatch, reasons, help_text):
+    denied = SimpleNamespace(status_code=403, json=lambda: {"error": {"errors": reasons}})
+    monkeypatch.setattr(service.requests, "get", lambda *args, **kwargs: denied)
+    with pytest.raises(service.PlatformAPIError, match=help_text) as denial:
+        service.youtube_streams("test-channel")
+    assert denial.value.status == 403
+
+
+@pytest.mark.parametrize(("denied_method", "prefix"), [
+    ("post", "Twitch authentication returned HTTP 403."),
+    ("get", "Twitch live lookup returned HTTP 403."),
+])
+def test_twitch_403_identifies_step_without_exposing_response(monkeypatch, denied_method, prefix):
+    monkeypatch.setattr(service, "TWITCH_ID", "test-app")
+    monkeypatch.setattr(service, "TWITCH_SECRET", "test-secret")
+    monkeypatch.setattr(service, "twitch_token", {"value": "", "expires": 0})
+    token = SimpleNamespace(status_code=200, json=lambda: {"access_token": "test-token", "expires_in": 60})
+    denied = SimpleNamespace(status_code=403, json=lambda: {"message": "private response test-secret"})
+    monkeypatch.setattr(service.requests, "post", lambda *args, **kwargs: token)
+    monkeypatch.setattr(service.requests, denied_method, lambda *args, **kwargs: denied)
+    with pytest.raises(service.PlatformAPIError) as denial:
+        service.twitch_live({"handle": "somecreator"})
+    assert str(denial.value).startswith(prefix)
+    assert "test-secret" not in str(denial.value)
