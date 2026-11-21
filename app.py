@@ -882,7 +882,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             record_job_activity(job_id, "review_retry", message)
 
         return make_quality_highlights(source, output_dir, name, GEMINI_API_KEY,
-                                       count=2, model=QUALITY_MODEL, check_active=check_review_active,
+                                       count=2, model=QUALITY_MODEL, live=True, check_active=check_review_active,
                                        on_retry=report_retry, **framing)
 
     def process_segment(source, index, offset):
@@ -914,7 +914,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
                 modify("UPDATE jobs SET error=? WHERE id=?", (quality_warning, job_id))
                 set_quality_status(job_id, "paused", quality_warning)
                 return
-            set_quality_status(job_id, "reviewing", "Reviewing a recorded segment.")
+            set_quality_status(job_id, "reviewing", "Selecting short excerpts from this segment for Gemini review.")
         previous_count = live_clips[0]
         try:
             render_live_segment(source, index, offset, CLIPS / job_id, creator,

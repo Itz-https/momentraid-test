@@ -13,11 +13,14 @@ from typing import Callable
 
 import requests
 
-from engine import (REEL_LAYOUTS, FacecamCrop, ProcessingError, ffprobe_duration, render_short,
+from engine import (REEL_LAYOUTS, FacecamCrop, ProcessingError, energy_curve, ffprobe_duration, render_short,
                     validate_facecam_crop, validate_gameplay_crop)
+from montage import score_timeline, select_montage_segments, video_motion_curve
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 MAX_REVIEW_SECONDS = 150
+LIVE_REVIEW_EXCERPT_SECONDS = 20
+LIVE_REVIEW_EXCERPTS = 2
 MAX_PREVIEW_BYTES = 12 * 1024 * 1024
 MIN_CLIP_SECONDS = 5
 MAX_CLIP_SECONDS = 60
@@ -130,6 +133,25 @@ def _source_ranges(duration: float) -> list[tuple[float, float]]:
     return [(index * spacing, sample_length) for index in range(3)]
 
 
+def _live_source_ranges(source: Path, duration: float) -> list[tuple[float, float]]:
+    length = LIVE_REVIEW_EXCERPT_SECONDS
+    if duration <= length * LIVE_REVIEW_EXCERPTS:
+        return [(0.0, duration)]
+
+    # The local signals prioritize footage to review. Gemini still checks the
+    # shortlisted footage for a complete moment before any clip can be saved.
+    try:
+        scores = score_timeline(energy_curve(source), video_motion_curve(source, duration), duration)
+    except (ProcessingError, OSError, subprocess.TimeoutExpired):
+        scores = []
+    if not any(scores):
+        return [(0.0, length), (duration - length, length)]
+
+    candidates = select_montage_segments(scores, duration, max_segments=LIVE_REVIEW_EXCERPTS,
+                                         target_length=length)
+    return sorted((candidate["start"], candidate["duration"]) for candidate in candidates)
+
+
 def _run_ffmpeg(args: list[str]) -> None:
     try:
         result = subprocess.run(
@@ -155,11 +177,12 @@ def _encode_preview(source: Path, output: Path, start: float, length: float, *,
     ])
 
 
-def _make_preview(source: Path, duration: float, folder: Path) -> tuple[Path, list[PreviewInterval]]:
+def _make_preview(source: Path, ranges: list[tuple[float, float]],
+                  folder: Path) -> tuple[Path, list[PreviewInterval]]:
     files = []
     intervals = []
     preview_offset = 0.0
-    for index, (start, length) in enumerate(_source_ranges(duration)):
+    for index, (start, length) in enumerate(ranges):
         part = folder / f"review_{index}.mp4"
         _encode_preview(source, part, start, length, fps=_SCOUT_FPS, size=480)
         actual_length = ffprobe_duration(part)
@@ -423,7 +446,7 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
                             *, count: int = 3, layout: str = "blur", focus: float = 50,
                             facecam: str = "top-left", facecam_crop: FacecamCrop | None = None,
                             gameplay_crop: FacecamCrop | None = None, headline: str = "", hook: str = "",
-                            model: str = DEFAULT_MODEL,
+                            model: str = DEFAULT_MODEL, live: bool = False,
                             check_active: Callable[[], None] | None = None,
                             on_clip: Callable[[dict], None] | None = None,
                             on_render: Callable[[], None] | None = None,
@@ -438,9 +461,12 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
     duration = ffprobe_duration(source)
     if duration < MIN_CLIP_SECONDS:
         return []
+    if check_active:
+        check_active()
+    ranges = _live_source_ranges(source, duration) if live else _source_ranges(duration)
     with tempfile.TemporaryDirectory(prefix="momentraid-review-") as scratch:
         folder = Path(scratch)
-        preview, intervals = _make_preview(source, duration, folder)
+        preview, intervals = _make_preview(source, ranges, folder)
         if check_active:
             check_active()
         moments = _review(preview, intervals, api_key, model, count,

@@ -130,6 +130,38 @@ def test_quality_rejects_invalid_and_duplicate_clips_and_maps_excerpt_offsets():
     ]
 
 
+def test_live_quality_sends_two_short_excerpts_and_exports_from_source(tmp_path, monkeypatch):
+    source = tmp_path / "two-minute-segment.mp4"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-y",
+        "-f", "lavfi", "-i", "testsrc2=size=96x54:rate=4:duration=120",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+    ], check=True, timeout=30)
+    motion = [0.0] * 120
+    motion[22:42] = [1.0] * 20
+    motion[80:100] = [0.8] * 20
+    monkeypatch.setattr(editor, "video_motion_curve", lambda *_: motion)
+    uploads = []
+
+    def fake_post(url, *, json, **options):
+        part = json["contents"][0]["parts"][0]
+        upload = tmp_path / f"upload-{len(uploads)}.mp4"
+        upload.write_bytes(base64.b64decode(part["inlineData"]["data"], validate=True))
+        uploads.append(ffprobe_duration(upload))
+        if len(uploads) == 1:
+            return response([moment(23, 27.5, 30)])
+        return model_response(verification())
+
+    monkeypatch.setattr(editor.requests, "post", fake_post)
+    output = tmp_path / "clips"
+    [clip] = editor.make_quality_highlights(source, output, "Creator", "test-key", live=True)
+    assert uploads == [40, 7]
+    assert clip["start"] == 83
+    assert abs(ffprobe_duration(Path(clip["path"])) - 7) <= 0.15
+    cuts = json.loads((output / "cut_list.json").read_text())
+    assert cuts["reviewed_intervals"] == [{"start": 22, "duration": 20}, {"start": 80, "duration": 20}]
+
+
 def test_no_result_keeps_review_coverage_without_rendering(tmp_path, monkeypatch):
     preview = tmp_path / "preview.mp4"
     preview.write_bytes(b"mock MP4")
