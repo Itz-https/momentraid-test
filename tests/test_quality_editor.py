@@ -49,35 +49,45 @@ def test_quality_preview_has_audio_and_exports_original_source(tmp_path, monkeyp
     source = tmp_path / "recording.mp4"
     subprocess.run([
         "ffmpeg", "-nostdin", "-v", "error", "-y",
-        "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12:duration=8",
+        "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=12:duration=8",
         "-f", "lavfi", "-i", "sine=frequency=400:sample_rate=8000:duration=8",
         "-c:v", "libx264", "-c:a", "aac", "-shortest", str(source),
     ], check=True, timeout=30)
     posts = []
 
-    def fake_post(url, *, headers, json, timeout, allow_redirects):
+    def fake_post(url, *, headers, timeout, allow_redirects, **options):
         assert url == f"https://generativelanguage.googleapis.com/v1beta/models/{editor.DEFAULT_MODEL}:generateContent"
         assert headers["x-goog-api-key"] == "test-key"
         assert not allow_redirects
         assert timeout == (10, 120)
-        video = json["contents"][0]["parts"][0]
+        payload = options["json"]
+        video = payload["contents"][0]["parts"][0]
         assert video["inlineData"]["mimeType"] == "video/mp4"
-        assert video["videoMetadata"]["fps"] == (2 if not posts else 4)
-        assert json["generationConfig"]["responseMimeType"] == "application/json"
+        expected_fps = 1 if not posts else 4
+        assert video["videoMetadata"]["fps"] == expected_fps
+        assert payload["generationConfig"]["responseMimeType"] == "application/json"
+        if not posts:
+            assert payload["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
+        else:
+            assert "thinkingConfig" not in payload["generationConfig"]
         preview = tmp_path / "consented-preview.mp4"
         preview.write_bytes(base64.b64decode(video["inlineData"]["data"], validate=True))
         probe = subprocess.run([
-            "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
-            "-of", "csv=p=0", str(preview),
+            "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,avg_frame_rate",
+            "-of", "json", str(preview),
         ], check=True, capture_output=True, text=True, timeout=15)
-        assert set(probe.stdout.splitlines()) == {"audio", "video"}
+        streams = json.loads(probe.stdout)["streams"]
+        assert {stream["codec_type"] for stream in streams} == {"audio", "video"}
+        encoded = next(stream for stream in streams if stream["codec_type"] == "video")
+        assert encoded["avg_frame_rate"] == f"{expected_fps}/1"
+        assert encoded["width"] == (480 if not posts else 720)
         expected_duration = 8 if not posts else 6.5
         assert abs(ffprobe_duration(preview) - expected_duration) <= .2
         posts.append(url)
         if len(posts) == 1:
             return response([moment(.5, 5, 7)])
         assert len(posts) == 2
-        assert "Last-second finish" not in json["contents"][0]["parts"][1]["text"]
+        assert "Last-second finish" not in payload["contents"][0]["parts"][1]["text"]
         return model_response(verification())
 
     monkeypatch.setattr(editor.requests, "post", fake_post)

@@ -24,6 +24,8 @@ MAX_CLIP_SECONDS = 60
 MIN_SCORE = 0.75
 MAX_PROPOSALS = 12
 PAYOFF_TOLERANCE_SECONDS = 3
+_SCOUT_FPS = 1
+_VERIFY_FPS = 4
 _MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 _RETRYABLE_REVIEW_STATUS = {502, 503, 504}
 _REVIEW_RETRY_DELAY = 3
@@ -159,7 +161,7 @@ def _make_preview(source: Path, duration: float, folder: Path) -> tuple[Path, li
     preview_offset = 0.0
     for index, (start, length) in enumerate(_source_ranges(duration)):
         part = folder / f"review_{index}.mp4"
-        _encode_preview(source, part, start, length, fps=8, size=640)
+        _encode_preview(source, part, start, length, fps=_SCOUT_FPS, size=480)
         actual_length = ffprobe_duration(part)
         intervals.append(PreviewInterval(start, preview_offset, min(actual_length, length)))
         preview_offset += actual_length
@@ -194,6 +196,8 @@ def _request_review(preview: Path, api_key: str, model: str, *, instructions: st
             "responseJsonSchema": schema,
         },
     }
+    if model == "gemini-3.8-flash" and action == "video review":
+        payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "low"}
     # Give the first attempt time to process video and keep any retry short
     # so a transient provider outage does not stall the live editor indefinitely.
     for attempt, read_timeout in enumerate((120, 45)):
@@ -204,10 +208,13 @@ def _request_review(preview: Path, api_key: str, model: str, *, instructions: st
                 allow_redirects=False,
             )
         except requests.RequestException as exc:
+            timed_out = isinstance(exc, requests.Timeout)
             if (attempt or isinstance(exc, requests.exceptions.SSLError)
                     or not isinstance(exc, (requests.Timeout, requests.ConnectionError))):
-                raise ProcessingError(f"Could not reach Gemini or its {action} timed out.") from None
-            retry_reason = "connection interrupted or timed out"
+                message = (f"Gemini {action} timed out." if timed_out
+                           else f"Could not reach Gemini for {action}.")
+                raise ProcessingError(message) from None
+            retry_reason = "request timed out" if timed_out else "connection interrupted"
         else:
             if attempt or response.status_code not in _RETRYABLE_REVIEW_STATUS:
                 _check_gemini_status(response.status_code, action)
@@ -257,7 +264,7 @@ def _review(preview: Path, intervals: list[PreviewInterval], api_key: str, model
     review = _request_review(
         preview, api_key, model, instructions=_EDITOR_PROMPT,
         prompt=f"Find up to {count} highlights. Preview intervals in seconds: {bounds}.",
-        schema=schema, fps=2, action="video review", check_active=check_active, on_retry=on_retry,
+        schema=schema, fps=_SCOUT_FPS, action="video review", check_active=check_active, on_retry=on_retry,
     )
     moments = review.get("moments")
     if not isinstance(moments, list) or len(moments) > MAX_PROPOSALS:
@@ -378,7 +385,7 @@ def _verify_moment(source: Path, moment: dict, folder: Path, api_key: str, model
                    check_active: Callable[[], None] | None,
                    on_retry: Callable[[str], None] | None) -> dict | None:
     excerpt = folder / "verification.mp4"
-    _encode_preview(source, excerpt, moment["start"], moment["duration"], fps=12, size=720)
+    _encode_preview(source, excerpt, moment["start"], moment["duration"], fps=_VERIFY_FPS, size=720)
     length = min(ffprobe_duration(excerpt), moment["duration"])
     beat = {
         "type": "object",
@@ -407,7 +414,7 @@ def _verify_moment(source: Path, moment: dict, folder: Path, api_key: str, model
     review = _request_review(
         excerpt, api_key, model, instructions=_VERIFIER_PROMPT,
         prompt=f"Verify the excerpt from 0 to {length:.3f} seconds.",
-        schema=schema, fps=4, action="highlight verification", check_active=check_active, on_retry=on_retry,
+        schema=schema, fps=_VERIFY_FPS, action="highlight verification", check_active=check_active, on_retry=on_retry,
     )
     return _confirmed_moment(moment, review, length)
 

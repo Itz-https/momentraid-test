@@ -158,7 +158,7 @@ sys.stdout.buffer.write(data[boundary:])
     assert finished and finished[0]["status"] == "done", finished
     assert Path(finished[0]["recording"]).is_file()
     if quality:
-        assert reviewed == [2, 2, 4]
+        assert reviewed == [1, 1, 4]
         assert "review paused" in finished[0]["error"]
 
 
