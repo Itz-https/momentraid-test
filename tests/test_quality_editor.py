@@ -195,6 +195,68 @@ def test_quality_error_does_not_expose_provider_details(tmp_path, monkeypatch):
     assert failure.value.__suppress_context__
 
 
+def test_quality_review_retries_one_timeout_then_reports_failure(tmp_path, monkeypatch):
+    preview = tmp_path / "preview.mp4"
+    preview.write_bytes(b"mock MP4")
+    timeouts = []
+    retries = []
+
+    def slow(*args, timeout, **kwargs):
+        timeouts.append(timeout)
+        raise requests.ReadTimeout("do not expose key")
+
+    monkeypatch.setattr(editor.requests, "post", slow)
+    monkeypatch.setattr(editor, "_REVIEW_RETRY_DELAY", 0)
+    with pytest.raises(ProcessingError, match="video review timed out") as failure:
+        editor._review(preview, [editor.PreviewInterval(0, 0, 35)], "test-key",
+                       editor.DEFAULT_MODEL, 1, on_retry=retries.append)
+    assert timeouts == [(10, 120), (10, 45)]
+    assert len(retries) == 1
+    assert "do not expose key" not in str(failure.value)
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_quality_review_does_not_retry_access_or_quota_errors(tmp_path, monkeypatch, status):
+    preview = tmp_path / "preview.mp4"
+    preview.write_bytes(b"mock MP4")
+    calls = []
+
+    def denied(*args, **kwargs):
+        calls.append(status)
+        return SimpleNamespace(status_code=status)
+
+    monkeypatch.setattr(editor.requests, "post", denied)
+    with pytest.raises(ProcessingError):
+        editor._review(preview, [editor.PreviewInterval(0, 0, 35)], "test-key", editor.DEFAULT_MODEL, 1)
+    assert calls == [status]
+
+
+def test_quality_review_rechecks_permission_before_resending(tmp_path, monkeypatch):
+    preview = tmp_path / "preview.mp4"
+    preview.write_bytes(b"mock MP4")
+    calls = []
+    permitted = True
+
+    def busy(*args, **kwargs):
+        calls.append(503)
+        return SimpleNamespace(status_code=503)
+
+    def revoke_permission(message):
+        nonlocal permitted
+        permitted = False
+
+    def check_active():
+        if not permitted:
+            raise ProcessingError("Review disabled.")
+
+    monkeypatch.setattr(editor.requests, "post", busy)
+    monkeypatch.setattr(editor, "_REVIEW_RETRY_DELAY", 0)
+    with pytest.raises(ProcessingError, match="Review disabled"):
+        editor._review(preview, [editor.PreviewInterval(0, 0, 35)], "test-key",
+                       editor.DEFAULT_MODEL, 1, check_active=check_active, on_retry=revoke_permission)
+    assert calls == [503]
+
+
 def test_connection_check_requests_only_model_metadata(monkeypatch):
     calls = []
 

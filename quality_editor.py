@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -24,6 +25,8 @@ MIN_SCORE = 0.75
 MAX_PROPOSALS = 12
 PAYOFF_TOLERANCE_SECONDS = 3
 _MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+_RETRYABLE_REVIEW_STATUS = {502, 503, 504}
+_REVIEW_RETRY_DELAY = 3
 
 _EDITOR_PROMPT = """You are reviewing stream footage for short vertical highlights.
 Find only moments that make sense on their own and have a clear outcome. A moment
@@ -172,7 +175,9 @@ def _make_preview(source: Path, duration: float, folder: Path) -> tuple[Path, li
 
 
 def _request_review(preview: Path, api_key: str, model: str, *, instructions: str,
-                    prompt: str, schema: dict, fps: int, action: str) -> dict:
+                    prompt: str, schema: dict, fps: int, action: str,
+                    check_active: Callable[[], None] | None = None,
+                    on_retry: Callable[[str], None] | None = None) -> dict:
     if preview.stat().st_size > MAX_PREVIEW_BYTES:
         raise ProcessingError("The Gemini preview exceeded the upload size limit.")
     video = base64.b64encode(preview.read_bytes()).decode("ascii")
@@ -189,15 +194,32 @@ def _request_review(preview: Path, api_key: str, model: str, *, instructions: st
             "responseJsonSchema": schema,
         },
     }
-    try:
-        response = requests.post(
-            f"{_MODELS_URL}/{model}:generateContent",
-            headers={"x-goog-api-key": api_key.strip()}, json=payload, timeout=(10, 120),
-            allow_redirects=False,
-        )
-    except requests.RequestException:
-        raise ProcessingError(f"Could not reach Gemini or its {action} timed out.") from None
-    _check_gemini_status(response.status_code, action)
+    # Give the first attempt time to process video and keep any retry short
+    # so a transient provider outage does not stall the live editor indefinitely.
+    for attempt, read_timeout in enumerate((120, 45)):
+        try:
+            response = requests.post(
+                f"{_MODELS_URL}/{model}:generateContent",
+                headers={"x-goog-api-key": api_key.strip()}, json=payload, timeout=(10, read_timeout),
+                allow_redirects=False,
+            )
+        except requests.RequestException as exc:
+            if (attempt or isinstance(exc, requests.exceptions.SSLError)
+                    or not isinstance(exc, (requests.Timeout, requests.ConnectionError))):
+                raise ProcessingError(f"Could not reach Gemini or its {action} timed out.") from None
+            retry_reason = "connection interrupted or timed out"
+        else:
+            if attempt or response.status_code not in _RETRYABLE_REVIEW_STATUS:
+                _check_gemini_status(response.status_code, action)
+                break
+            retry_reason = f"HTTP {response.status_code}"
+        if check_active:
+            check_active()
+        if on_retry:
+            on_retry(f"Retrying Gemini {action} once after {retry_reason}.")
+        time.sleep(_REVIEW_RETRY_DELAY)
+        if check_active:
+            check_active()
     try:
         candidate = response.json()["candidates"][0]
         if candidate.get("finishReason") != "STOP":
@@ -213,7 +235,8 @@ def _request_review(preview: Path, api_key: str, model: str, *, instructions: st
 
 
 def _review(preview: Path, intervals: list[PreviewInterval], api_key: str, model: str,
-            count: int) -> list:
+            count: int, *, check_active: Callable[[], None] | None = None,
+            on_retry: Callable[[str], None] | None = None) -> list:
     bounds = ", ".join(
         f"{interval.preview_start:.3f} to {interval.preview_start + interval.duration:.3f}"
         for interval in intervals
@@ -234,7 +257,7 @@ def _review(preview: Path, intervals: list[PreviewInterval], api_key: str, model
     review = _request_review(
         preview, api_key, model, instructions=_EDITOR_PROMPT,
         prompt=f"Find up to {count} highlights. Preview intervals in seconds: {bounds}.",
-        schema=schema, fps=2, action="video review",
+        schema=schema, fps=2, action="video review", check_active=check_active, on_retry=on_retry,
     )
     moments = review.get("moments")
     if not isinstance(moments, list) or len(moments) > MAX_PROPOSALS:
@@ -352,7 +375,8 @@ def _confirmed_moment(moment: dict, review: dict, length: float) -> dict | None:
 
 
 def _verify_moment(source: Path, moment: dict, folder: Path, api_key: str, model: str,
-                   check_active: Callable[[], None] | None) -> dict | None:
+                   check_active: Callable[[], None] | None,
+                   on_retry: Callable[[str], None] | None) -> dict | None:
     excerpt = folder / "verification.mp4"
     _encode_preview(source, excerpt, moment["start"], moment["duration"], fps=12, size=720)
     length = min(ffprobe_duration(excerpt), moment["duration"])
@@ -383,7 +407,7 @@ def _verify_moment(source: Path, moment: dict, folder: Path, api_key: str, model
     review = _request_review(
         excerpt, api_key, model, instructions=_VERIFIER_PROMPT,
         prompt=f"Verify the excerpt from 0 to {length:.3f} seconds.",
-        schema=schema, fps=4, action="highlight verification",
+        schema=schema, fps=4, action="highlight verification", check_active=check_active, on_retry=on_retry,
     )
     return _confirmed_moment(moment, review, length)
 
@@ -395,7 +419,8 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
                             model: str = DEFAULT_MODEL,
                             check_active: Callable[[], None] | None = None,
                             on_clip: Callable[[dict], None] | None = None,
-                            on_render: Callable[[], None] | None = None) -> list[dict]:
+                            on_render: Callable[[], None] | None = None,
+                            on_retry: Callable[[str], None] | None = None) -> list[dict]:
     """Rank highlights in a bounded preview, then verify the strongest original excerpt."""
     facecam_crop = validate_facecam_crop(facecam_crop)
     gameplay_crop = validate_gameplay_crop(gameplay_crop)
@@ -411,13 +436,14 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
         preview, intervals = _make_preview(source, duration, folder)
         if check_active:
             check_active()
-        moments = _review(preview, intervals, api_key, model, count)
+        moments = _review(preview, intervals, api_key, model, count,
+                          check_active=check_active, on_retry=on_retry)
         candidates = _valid_moments(moments, intervals, count)
         selected = None
         if candidates:
             if check_active:
                 check_active()
-            selected = _verify_moment(source, candidates[0], folder, api_key, model, check_active)
+            selected = _verify_moment(source, candidates[0], folder, api_key, model, check_active, on_retry)
     if check_active:
         check_active()
     output_dir.mkdir(parents=True, exist_ok=True)

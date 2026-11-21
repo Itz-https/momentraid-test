@@ -827,10 +827,11 @@ def record_job(job_id: str, stream_url: str, creator: str):
         if stop_event.is_set():
             raise ProcessingError("App stopped while recording or processing")
 
-    def log_issue(message):
+    def log_issue(message, *, activity=True):
         if job_stop.is_set():
             return
-        record_job_activity(job_id, "warning", message)
+        if activity:
+            record_job_activity(job_id, "warning", message)
         with log_lock:
             line = f"{utcnow()} {str(message)[:650]}"
             try:
@@ -867,8 +868,12 @@ def record_job(job_id: str, stream_url: str, creator: str):
                           (job_id,)):
                 raise ProcessingError("Gemini review is disabled for this creator. Recording continues.")
 
+        def report_retry(message):
+            record_job_activity(job_id, "review_retry", message)
+
         return make_quality_highlights(source, output_dir, name, GEMINI_API_KEY,
-                                       count=2, model=QUALITY_MODEL, check_active=check_review_active, **framing)
+                                       count=2, model=QUALITY_MODEL, check_active=check_review_active,
+                                       on_retry=report_retry, **framing)
 
     def process_segment(source, index, offset):
         nonlocal quality_ai, quality_warning, quality_paused
@@ -920,7 +925,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             if job_stop.is_set():
                 return
             quality_warning = str(exc)[:500]
-            log_issue(quality_warning)
+            log_issue(quality_warning, activity=False)
             modify("UPDATE jobs SET error=? WHERE id=?", (quality_warning, job_id))
             set_quality_status(job_id, "error", quality_warning)
 

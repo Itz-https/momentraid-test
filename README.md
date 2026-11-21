@@ -49,7 +49,7 @@ Enable **Use Gemini to help rank highlights** in the creator’s clip settings o
 
 Gemini first reviews a compressed sample of the segment’s video and audio. It reviews up to 150 seconds, using three spaced 50-second excerpts for longer segments. If it finds a candidate, it checks the strongest candidate in a contiguous excerpt from the original recording. It looks for specific visual evidence of the outcome and a short quote when speech matters. MomentRaid renders at most one verified clip per segment on your host. A segment with no verified moment or a failed review produces zero clips.
 
-`QUALITY_MAX_WINDOWS` defaults to 20 review windows per broadcast. Each window uses up to two Gemini calls. When the cap is reached, capture continues and Gemini review pauses. Check Activity for quota and review errors. Leave the Gemini option unchecked to select clips locally.
+`QUALITY_MAX_WINDOWS` defaults to 20 review windows per broadcast. Each window normally uses up to two Gemini calls. MomentRaid retries a transient failure once per call, so a window can use up to four calls. The Live activity timeline shows retries and review errors. When the window cap is reached, capture continues and Gemini review pauses. Leave the Gemini option unchecked to select clips locally.
 
 ## Storage and troubleshooting
 
