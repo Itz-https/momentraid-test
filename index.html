@@ -338,6 +338,11 @@
                 <p class="hint quality-note">Sends sampled footage from this creator’s recordings to Google Gemini. Enable only with their authorization.</p>
                 <p class="hint quality-note" data-quality-status></p>
               </div>
+              <div data-chat-field hidden>
+                <label class="checkline"><input type="checkbox" name="chat_reactions" value="true"><span><b>Use Twitch chat reactions</b></span></label>
+                <p class="hint quality-note" data-chat-status></p>
+                <button class="button" type="button" data-chat-connect>Connect Twitch chat</button>
+              </div>
               <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I have permission to record and reuse this creator’s content.</span></label>
               <button class="button primary full-width" type="submit">Start monitoring</button>
             </form>
@@ -371,10 +376,29 @@
       <p class="hint quality-note">Sends sampled footage from this creator’s recordings to Google Gemini. Enable only with their authorization.</p>
       <p class="hint quality-note" data-quality-status></p>
     </div>
+    <div data-chat-field hidden>
+      <label class="checkline"><input type="checkbox" name="chat_reactions" value="true"><span><b>Use Twitch chat reactions</b></span></label>
+      <p class="hint quality-note" data-chat-status></p>
+      <button class="button" type="button" data-chat-connect>Connect Twitch chat</button>
+    </div>
     <p class="hint">Saved framing applies to future clips, including upcoming segments of a running capture. Turning Gemini off stops future requests for this creator.</p>
     <p class="hint job-error" id="settingsError" role="alert" hidden></p>
     <button class="button primary full-width" type="submit">Save settings</button>
   </form>
+</dialog>
+<dialog id="twitchChatConnection" aria-labelledby="twitchChatTitle">
+  <div class="dialog-header">
+    <h2 id="twitchChatTitle">Connect Twitch chat</h2>
+    <button class="button" id="twitchChatClose" type="button">Close</button>
+  </div>
+  <div id="twitchChatCodePanel" hidden>
+    <p>Open Twitch, enter code <strong id="twitchChatCode"></strong>, and allow MomentRaid to read chat.</p>
+    <div class="actions">
+      <a class="button" id="twitchChatLink" target="_blank" rel="noopener noreferrer">Open Twitch</a>
+      <button class="button" id="twitchChatFinish" type="button">Finish connection</button>
+    </div>
+  </div>
+  <p class="hint" id="twitchChatMessage" role="status"></p>
 </dialog>
 <div id="addCreatorPreviewOptions" class="crop-controls" hidden>
   <div class="actions">
@@ -1187,6 +1211,8 @@
       checking:'Checking live', offline:'Offline', detected:'Live detected',
       connecting:'Connecting', recording:'Recording',
       segment_ready:'Editing segment', reviewing:'Gemini reviewing', review_retry:'Retrying Gemini', selected:'Highlight selected',
+      chat_connected:'Watching Twitch chat', chat_editing:'Checking chat reactions',
+      chat_waiting:'Waiting for a chat reaction', chat_error:'Twitch chat error',
       no_highlight:'No highlight selected', review_paused:'Gemini paused',
       review_error:'Gemini error', clip_saved:'Clip saved', finishing:'Finishing source',
       finished:'Finished', fallback:'Fallback editor', failed:'Failed',
@@ -1270,10 +1296,11 @@
     const platform = channel.platform === 'youtube' ? 'YouTube' : 'Twitch';
     const preference = { stack: 'Stack', overlay: 'Overlay', split: 'Classic split' }[channel.layout] || 'Full video';
     const gemini = channel.quality_ai ? overview.config.quality_ai ? ' · Gemini selected' : ' · Gemini key required' : '';
-    const review = reviewLabels[capture?.quality_status];
+    const chat = channel.chat_reactions ? ' · Twitch chat reactions' : '';
+    const review = !channel.chat_reactions && reviewLabels[capture?.quality_status];
     return `<div class="row creator-card">
       <div><b>${escapeHtml(channel.handle)}</b>
-        <p class="hint">${platform} · ${preference}${gemini}</p>
+        <p class="hint">${platform} · ${preference}${gemini}${chat}</p>
         ${review ? `<p class="hint">Gemini · ${review}</p>` : ''}
         ${channel.error ? `<p class="hint job-error">${escapeHtml(channel.error)}</p>` : ''}
       </div>
@@ -1303,6 +1330,20 @@
       const note = field.querySelector('[data-quality-status]');
       note.textContent = message;
       note.hidden = !message;
+    }
+    for (const form of [addCreator, settingsForm]) {
+      const platform = form === addCreator ? form.elements.platform.value : form.dataset.platform;
+      const field = form.querySelector('[data-chat-field]');
+      const twitch = platform === 'twitch';
+      const connected = Boolean(overview.config.twitch_chat_connected);
+      const button = field.querySelector('[data-chat-connect]');
+      field.hidden = !twitch;
+      form.elements.chat_reactions.disabled = !twitch;
+      field.querySelector('[data-chat-status]').textContent = connected
+        ? 'Chat connected. Saves clips around bursts of reactions from different viewers.'
+        : 'Connect your Twitch account to listen for live reactions.';
+      button.textContent = connected ? 'Reconnect Twitch chat' : 'Connect Twitch chat';
+      button.disabled = !overview.config.twitch;
     }
     const useGemini = available && !manual && $('uploadQuality').checked;
     const help = {
@@ -1358,6 +1399,55 @@
 
   $('qualityTest').addEventListener('click', () => runQualityTest(false));
   $('qualityVideoTest').addEventListener('click', () => runQualityTest(true));
+
+  const twitchChatDialog = $('twitchChatConnection');
+  const twitchChatMessage = $('twitchChatMessage');
+
+  async function openTwitchChatConnection() {
+    if (twitchChatDialog.open) return;
+    $('twitchChatCodePanel').hidden = true;
+    twitchChatMessage.textContent = 'Getting a Twitch code…';
+    twitchChatDialog.showModal();
+    try {
+      const auth = await send('/api/twitch/chat/connect');
+      $('twitchChatCode').textContent = auth.user_code;
+      $('twitchChatLink').href = auth.verification_uri;
+      $('twitchChatCodePanel').hidden = false;
+      twitchChatMessage.textContent = 'After approving on Twitch, select Finish connection.';
+    } catch (error) {
+      twitchChatMessage.textContent = error.message;
+    }
+  }
+
+  for (const form of [addCreator, settingsForm]) {
+    form.querySelector('[data-chat-connect]').addEventListener('click', openTwitchChatConnection);
+    form.elements.chat_reactions.addEventListener('change', () => {
+      if (form.elements.chat_reactions.checked) form.elements.quality_ai.checked = false;
+    });
+    form.elements.quality_ai.addEventListener('change', () => {
+      if (form.elements.quality_ai.checked) form.elements.chat_reactions.checked = false;
+    });
+  }
+  addCreator.elements.platform.addEventListener('change', syncQualityOptions);
+  $('twitchChatClose').addEventListener('click', () => twitchChatDialog.close());
+  $('twitchChatFinish').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const auth = await send('/api/twitch/chat/finish');
+      if (auth.pending) {
+        twitchChatMessage.textContent = 'Twitch is still waiting for approval. Finish on Twitch and try again.';
+        return;
+      }
+      twitchChatDialog.close();
+      notify('Twitch chat connected.');
+      refresh();
+    } catch (error) {
+      twitchChatMessage.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   async function refresh() {
     if (refreshing) {
@@ -1454,6 +1544,7 @@
     $('creatorReference').value = '';
     $('creatorLiveRefresh').hidden = !savedCreatorPreviewTarget();
     settingsForm.elements.quality_ai.checked = Boolean(channel.quality_ai);
+    settingsForm.elements.chat_reactions.checked = Boolean(channel.chat_reactions);
     $('channelSettingsCreator').textContent = channel.handle;
     $('settingsError').hidden = true;
     updateCreatorLayout(settingsForm);
@@ -1481,6 +1572,9 @@
     const settings = new FormData(settingsForm);
     if (!settingsForm.elements.quality_ai.disabled) {
       settings.set('quality_ai', String(settingsForm.elements.quality_ai.checked));
+    }
+    if (!settingsForm.elements.chat_reactions.disabled) {
+      settings.set('chat_reactions', String(settingsForm.elements.chat_reactions.checked));
     }
     try {
       await send(`/api/channels/${encodeURIComponent(channelId)}/settings`, 'POST', settings);

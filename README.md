@@ -41,6 +41,14 @@ Local editing can process video-only segments and use visual motion to choose cl
 3. In **Edit crop**, choose **Facecam** and draw a rectangle around the camera. Drag the rectangle to move it or use its lower-right handle to resize. Choose **Gameplay** to optionally frame the game area. **Use full gameplay** clears that selection. Without a gameplay selection, Stack centers the source to fill its game panel and Overlay fits the full source in its main game view.
 4. Check **Vertical clip preview** and select **Start monitoring** for a new creator or **Save settings** for an existing creator. The settings apply to future clips, including upcoming segments of a running capture.
 
+## Twitch chat reactions
+
+Open a Twitch creator’s **Clip settings**, choose **Connect Twitch chat**, and enter the displayed code on Twitch. Allow the chat read permission, then select **Finish connection**. Select **Use Twitch chat reactions** and save. You can choose this mode when adding a creator too.
+
+MomentRaid looks for bursts of laughter, surprise, and requests to clip from distinct viewers. It uses the recorder’s media position to look back before the burst and keep the reaction afterward. Most exports are 35 seconds, including clips that cross a recording segment boundary. Shorter clips can be 25–35 seconds near the end of a broadcast. Exports appear in **Clip Library** with the reaction count and recording timestamp.
+
+Chat mode clips locally and uses zero Gemini calls. Switch back to **Use Gemini to help rank highlights** in a creator’s settings for video review. The chat connection uses read-only access and stores its token privately with the app data. MomentRaid keeps reaction counts for clips and live viewer IDs only in memory. [Twitch chat subscriptions](https://dev.twitch.tv/docs/eventsub/reference/chat/#channel-chat-message)
+
 ## Optional Gemini review
 
 Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Activity → Gemini review → Connection and model**, **Test connection** checks model access. **Test video review** sends a six-second generated clip and reports which model can analyze it. The video test uses Gemini API quota. [Get a Gemini API key](https://aistudio.google.com/api-keys)

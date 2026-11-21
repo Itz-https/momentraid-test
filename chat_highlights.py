@@ -1,0 +1,204 @@
+"""Detect bursts in live Twitch chat and cut the corresponding recording."""
+from __future__ import annotations
+
+import math
+import re
+import tempfile
+import threading
+import time
+from collections import deque
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import BinaryIO, Callable, Iterator
+
+from engine import ffprobe_duration, render_short
+
+_REACTION = re.compile(
+    r"😂|🤣|💀|😭|😱|🤯|\b(?:lo+l|lma+o+|lmfao+|o?megalul|lu+l|rofl|pog(?:gers|champ)?|"
+    r"omegalol|omg+|holy|no[ -]way|what just happened|wtf+|clip (?:it|that))\b",
+    re.IGNORECASE,
+)
+_BUCKET_SECONDS = 2
+_BURST_BUCKETS = 3
+_BASELINE_BUCKETS = 12
+_REACTION_LAG = 4
+_MIN_LENGTH = 25
+_CLIP_LENGTH = 35
+_LEAD_IN = 16
+
+
+class CapturePosition:
+    """The media offset FFmpeg has actually written, independent of network stalls."""
+    def __init__(self):
+        self.seconds: float | None = None
+
+    def read(self, stream: BinaryIO) -> None:
+        with stream:
+            for line in stream:
+                key, _, value = line.strip().partition(b"=")
+                if key != b"out_time_us":
+                    continue
+                try:
+                    timestamp = int(value) / 1_000_000
+                except ValueError:
+                    continue
+                self.seconds = max(self.seconds or 0.0, timestamp)
+
+
+@dataclass(frozen=True)
+class ChatBurst:
+    at: float
+    viewers: int
+
+
+@dataclass
+class ReactionBucket:
+    viewers: set[str] = field(default_factory=set)
+    position: float = 0
+
+
+class ChatReactions:
+    """Keep a short rolling window of distinct reactors and queue disjoint cuts."""
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._buckets: dict[int, ReactionBucket] = {}
+        self._pending: deque[ChatBurst] = deque(maxlen=64)
+        self._slot: int | None = None
+        self._last_at = -math.inf
+
+    def _advance(self, slot: int) -> None:
+        previous = self._slot
+        if previous is None:
+            self._slot = slot
+            return
+        if slot <= previous:
+            return
+        recent = [bucket for at, bucket in self._buckets.items()
+                  if previous - _BURST_BUCKETS < at <= previous]
+        older = sum(len(bucket.viewers) for at, bucket in self._buckets.items()
+                    if previous - _BURST_BUCKETS - _BASELINE_BUCKETS < at <= previous - _BURST_BUCKETS)
+        usual = older * _BURST_BUCKETS / _BASELINE_BUCKETS
+        threshold = max(4, math.ceil(usual * 2), math.ceil(usual + 3))
+        viewers = len(set().union(*(bucket.viewers for bucket in recent)))
+        if viewers >= threshold:
+            position = max(bucket.position for bucket in recent)
+            at = max(0.0, position - _REACTION_LAG)
+            if at - self._last_at >= _CLIP_LENGTH:
+                self._pending.append(ChatBurst(at, viewers))
+                self._last_at = at
+        oldest = slot - _BURST_BUCKETS - _BASELINE_BUCKETS
+        self._buckets = {at: bucket for at, bucket in self._buckets.items() if at > oldest}
+        self._slot = slot
+
+    def observe(self, user_id: str, message: str, position: float | None) -> None:
+        if position is None or not _REACTION.search(message):
+            return
+        with self._lock:
+            slot = int(self._clock() // _BUCKET_SECONDS)
+            self._advance(slot)
+            bucket = self._buckets.setdefault(slot, ReactionBucket())
+            if len(bucket.viewers) < 5000:
+                bucket.viewers.add(user_id)
+            bucket.position = max(bucket.position, position)
+
+    def take_ready(self, end: float, *, finished: bool) -> list[ChatBurst]:
+        with self._lock:
+            slot = int(self._clock() // _BUCKET_SECONDS)
+            self._advance(max(slot, (self._slot or 0) + 1) if finished else slot)
+            ready = []
+            while self._pending:
+                peak = self._pending[0]
+                if not finished and max(0, peak.at - _LEAD_IN) + _CLIP_LENGTH > end:
+                    break
+                ready.append(self._pending.popleft())
+            return ready
+
+    def reset(self) -> None:
+        with self._lock:
+            self._buckets.clear()
+            self._pending.clear()
+            self._last_at = -math.inf
+            self._slot = None
+
+
+@dataclass(frozen=True)
+class CapturedPart:
+    path: Path
+    offset: float
+
+
+@contextmanager
+def _source_for_cut(parts: list[CapturedPart], end: float) -> Iterator[Path]:
+    if len(parts) == 1:
+        yield parts[0].path
+        return
+
+    # Recorder names are generated locally. Keep the manifest beside them
+    # so FFmpeg can use relative names and seek across the segment seam.
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".ffconcat",
+                                     dir=parts[0].path.parent, delete=False) as manifest:
+        path = Path(manifest.name)
+        manifest.write("ffconcat version 1.0\n")
+        ends = [part.offset for part in parts[1:]] + [end]
+        for part, next_offset in zip(parts, ends):
+            manifest.write(f"file '{part.path.name}'\nduration {next_offset - part.offset:.6f}\n")
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+
+
+class ChatClipEditor:
+    def __init__(self, reactions: ChatReactions):
+        self.reactions = reactions
+        self._parts: deque[CapturedPart] = deque(maxlen=4)
+        self._last_clip_end = 0.0
+
+    def remember(self, source: Path, offset: float) -> None:
+        self._parts.append(CapturedPart(source, offset))
+
+    def render_ready(self, output: Path, creator: str, *, finished: bool,
+                     check_active: Callable[[], None], on_clip: Callable[[dict], bool],
+                     on_error: Callable[[str], None], **framing) -> None:
+        if not self._parts:
+            return
+        latest = self._parts[-1]
+        end = latest.offset + ffprobe_duration(latest.path)
+        for burst in self.reactions.take_ready(end, finished=finished):
+            start = max(self._parts[0].offset, burst.at - _LEAD_IN, 0.0)
+            stop = min(start + _CLIP_LENGTH, end)
+            if finished and stop - start < _MIN_LENGTH:
+                start = max(self._parts[0].offset, stop - _CLIP_LENGTH)
+            if burst.at < self._last_clip_end or not start <= burst.at < stop or stop - start < _MIN_LENGTH:
+                continue
+            parts = list(self._parts)
+            next_offsets = [part.offset for part in parts[1:]] + [end]
+            relevant = [(part, next_offset) for part, next_offset in zip(parts, next_offsets)
+                        if part.offset < stop and next_offset > start]
+            if not relevant:
+                continue
+            check_active()
+            length = round(stop - start, 3)
+            destination = output / f"chat_{round(start * 1000):010d}.mp4"
+            try:
+                with _source_for_cut([part for part, _ in relevant], relevant[-1][1]) as source:
+                    render_short(source, destination, start - relevant[0][0].offset, length,
+                                 creator, "CHAT REACTION", **framing)
+            except (OSError, RuntimeError) as exc:
+                on_error(f"Twitch chat clip at {start:.0f}s could not render. {exc}")
+                continue
+            published = False
+            try:
+                check_active()
+                published = on_clip({
+                    "path": str(destination), "start": round(start, 3), "length": length,
+                    "score": min(1.0, burst.viewers / 20), "title": "Twitch chat reaction",
+                    "reason": f"{burst.viewers} different viewers reacted in six seconds of Twitch chat.",
+                })
+            finally:
+                if not published:
+                    destination.unlink(missing_ok=True)
+            if published:
+                self._last_clip_end = stop

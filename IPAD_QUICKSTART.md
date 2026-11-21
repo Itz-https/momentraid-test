@@ -18,6 +18,8 @@ YouTube playback in Codespaces can return `LOGIN_REQUIRED` even if the channel s
 
 In **Watchlist**, check **Live activity timeline** and wait for the first completed segment. Allow about two minutes from when recording begins, plus time to review and export. Use **Clip Library → Clips** to preview and download highlights or **Source videos** to remove a saved recording and keep its clips. Check `recorder.log` or `live_processing.log` in the job’s recording folder if it fails.
 
+For Twitch chat clips, open a creator’s **Clip settings** and tap **Connect Twitch chat**. Enter the code on Twitch, approve chat access, then tap **Finish connection**. Select **Use Twitch chat reactions** and save. [Chat clipping setup](README.md#twitch-chat-reactions)
+
 Gemini review is optional. Set your key in `.env`, restart, and use **Activity → Gemini review → Test connection**. Enable review in the creator’s settings if you have permission to share their footage with Google. Gemini looks for a candidate, then checks that moment in a separate excerpt. A segment can yield one verified clip or no clip. [Gemini setup](README.md#optional-gemini-review)
 
 Closing Safari leaves the server running. Use **Stop capture** in the dashboard when needed. After downloading your clips, stop the server with Ctrl+C and stop the Codespace to avoid ongoing usage.

@@ -29,6 +29,7 @@ from dotenv import dotenv_values, load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
+from chat_highlights import CapturePosition, ChatClipEditor, ChatReactions
 from engine import (FACE_CAM_PRESETS, REEL_LAYOUTS, FacecamCrop, ProcessingError, ffprobe_duration,
                     make_highlights, render_short, validate_facecam_crop, validate_gameplay_crop)
 from facecam_preview import PreviewError, channel_facecam_preview
@@ -40,6 +41,7 @@ from quality_editor import (DEFAULT_FALLBACK_MODEL, DEFAULT_MODEL, GeminiReviewM
                             LIVE_MAX_CLIP_SECONDS, LIVE_MIN_CLIP_SECONDS, check_quality_connection,
                             check_quality_video, make_quality_highlights)
 from storage import StorageError, delete_clip as delete_saved_clip, delete_recording as delete_saved_recording, recording_size
+from twitch_chat import TwitchChatAuth, TwitchChatError, read_twitch_chat
 
 def twitch_credentials(env_file: Path | None) -> tuple[str, str]:
     if env_file is not None:
@@ -65,6 +67,7 @@ for folder in (CHUNKS, UPLOADS, CLIPS):
 INDEX = ROOT / "index.html"
 YT_KEY = os.getenv("YOUTUBE_API_KEY", "")
 TWITCH_ID, TWITCH_SECRET = twitch_credentials(ENV_FILE if env_file_loaded else None)
+twitch_chat_auth = TwitchChatAuth(TWITCH_ID, TWITCH_SECRET, DATA / "twitch_chat_auth.json")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
@@ -234,6 +237,7 @@ def setup_db():
             ("facecam_crop", "TEXT NOT NULL DEFAULT ''"),
             ("gameplay_crop", "TEXT NOT NULL DEFAULT ''"),
             ("quality_ai", "INTEGER NOT NULL DEFAULT 0"),
+            ("chat_reactions", "INTEGER NOT NULL DEFAULT 0"),
         )
         for table, definitions in (
             ("channels", (*settings_columns, ("next_restart_check", "REAL NOT NULL DEFAULT 0"))),
@@ -827,10 +831,12 @@ def record_job(job_id: str, stream_url: str, creator: str):
                (utcnow(), job_id))
         record_job_activity(job_id, "failed", "FFmpeg/ffprobe not found; cannot start recording.")
         return
-    settings = select("SELECT quality_ai FROM jobs WHERE id=?", (job_id,))
+    settings = select("SELECT platform,quality_ai,chat_reactions FROM jobs WHERE id=?", (job_id,))
     if not settings:
         return
     quality_ai = bool(settings[0]["quality_ai"])
+    chat_reactions = bool(settings[0]["chat_reactions"])
+    twitch_capture = settings[0]["platform"] == "twitch"
     folder = CHUNKS / job_id
     log_path = folder / "recorder.log"
     live_log = folder / "live_processing.log"
@@ -838,6 +844,11 @@ def record_job(job_id: str, stream_url: str, creator: str):
     proc_ffmpeg = None
     writer_done = threading.Event()
     job_stop = cancel_event_for(job_id)
+    chat_stop = threading.Event()
+    chat_thread = None
+    capture_position = CapturePosition()
+    reactions = ChatReactions()
+    chat_editor = ChatClipEditor(reactions)
     live_clips = [0]
     log_lock = threading.Lock()
     quality_warning = ""
@@ -863,9 +874,53 @@ def record_job(job_id: str, stream_url: str, creator: str):
                 print(line, file=sys.stderr)
 
     def add_live_clip(item):
-        if not stop_event.is_set() and save_clip_if_running(job_id, item):
-            live_clips[0] += 1
-            notification(f"✂️ MomentRaid: a live highlight is ready for {creator}.")
+        if stop_event.is_set() or not save_clip_if_running(job_id, item):
+            return False
+        live_clips[0] += 1
+        notification(f"✂️ MomentRaid: a live highlight is ready for {creator}.")
+        return True
+
+    def watch_chat():
+        next_settings_check = 0.0
+        enabled = False
+        last_message = ""
+
+        def should_listen():
+            nonlocal enabled, next_settings_check
+            if chat_stop.is_set() or job_stop.is_set() or stop_event.is_set():
+                return False
+            now = time.monotonic()
+            if now >= next_settings_check:
+                next_settings_check = now + 2
+                selected = bool(select("""SELECT 1 FROM channels JOIN jobs ON channels.id=jobs.channel_id
+                                          WHERE jobs.id=? AND channels.active=1 AND channels.rights=1
+                                            AND channels.chat_reactions=1 AND channels.quality_ai=0""", (job_id,)))
+                if enabled and not selected:
+                    reactions.reset()
+                enabled = selected
+            return enabled
+
+        def connected():
+            nonlocal last_message
+            last_message = ""
+            record_job_activity(job_id, "chat_connected", "Watching Twitch chat for bursts of viewer reactions.")
+
+        def message(user_id, content):
+            reactions.observe(user_id, content, capture_position.seconds)
+
+        while not (chat_stop.is_set() or job_stop.is_set() or stop_event.is_set()):
+            delay = 2
+            try:
+                if should_listen():
+                    read_twitch_chat(twitch_chat_auth, creator, keep_running=should_listen,
+                                     on_connected=connected, on_message=message)
+            except (TwitchChatError, OSError, sqlite3.Error) as exc:
+                delay = 8
+                detail = str(exc) if isinstance(exc, TwitchChatError) else "Twitch chat could not continue. Recording is still running."
+                if detail != last_message and not chat_stop.is_set() and not job_stop.is_set():
+                    record_job_activity(job_id, "chat_error", detail)
+                    last_message = detail
+            chat_stop.wait(delay)
 
     def current_editor_settings():
         # The next segment uses the current creator settings, without restarting capture.
@@ -873,7 +928,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
                                    COALESCE(channels.facecam,jobs.facecam) AS facecam,
                                    COALESCE(channels.facecam_crop,jobs.facecam_crop) AS facecam_crop,
                                    COALESCE(channels.gameplay_crop,jobs.gameplay_crop) AS gameplay_crop,
-                                   COALESCE(channels.quality_ai,jobs.quality_ai) AS quality_ai
+                                   COALESCE(channels.quality_ai,jobs.quality_ai) AS quality_ai,
+                                   COALESCE(channels.chat_reactions,jobs.chat_reactions) AS chat_reactions
                             FROM jobs LEFT JOIN channels ON channels.id=jobs.channel_id
                             WHERE jobs.id=?""", (job_id,))[0]
         framing["facecam_crop"] = parse_facecam_crop(framing["facecam_crop"])
@@ -898,19 +954,38 @@ def record_job(job_id: str, stream_url: str, creator: str):
                                        on_retry=report_retry, **framing)
 
     def process_segment(source, index, offset):
-        nonlocal quality_ai, quality_warning, quality_paused
+        nonlocal quality_ai, chat_reactions, quality_warning, quality_paused
         check_capture_active()
+        if twitch_capture:
+            chat_editor.remember(source, offset)
         framing = current_editor_settings()
         use_quality = bool(framing.pop("quality_ai"))
+        chat_requested = bool(framing.pop("chat_reactions"))
+        use_chat = twitch_capture and chat_requested and not use_quality
         if use_quality != quality_ai:
             if not use_quality:
-                set_quality_status(job_id, "paused", "Gemini is off. Upcoming segments use local editing.")
+                editor = "Twitch chat reactions" if use_chat else "local editing"
+                set_quality_status(job_id, "paused", f"Gemini is off. Upcoming segments use {editor}.")
                 if quality_warning:
                     modify("UPDATE jobs SET error='' WHERE id=? AND error=?", (job_id, quality_warning))
             modify("UPDATE jobs SET quality_ai=? WHERE id=?", (int(use_quality), job_id))
             quality_ai = use_quality
             quality_warning = ""
             quality_paused = False
+        if use_chat != chat_reactions:
+            modify("UPDATE jobs SET chat_reactions=? WHERE id=?", (int(use_chat), job_id))
+            chat_reactions = use_chat
+        if chat_reactions:
+            record_job_activity(job_id, "chat_editing",
+                                f"Segment {index + 1} finished. Matching Twitch reactions to the recording.")
+            previous_count = live_clips[0]
+            chat_editor.render_ready(CLIPS / job_id / "chat", creator, finished=writer_done.is_set(),
+                                     check_active=check_capture_active, on_clip=add_live_clip,
+                                     on_error=log_issue, **framing)
+            if live_clips[0] == previous_count:
+                record_job_activity(job_id, "chat_waiting",
+                                    "Waiting for a strong chat burst and enough footage around it.")
+            return
         record_job_activity(job_id, "segment_ready",
                             f"Segment {index + 1} finished; starting {'Gemini review' if quality_ai else 'local editing'}.")
         if quality_ai:
@@ -969,10 +1044,16 @@ def record_job(job_id: str, stream_url: str, creator: str):
                     "ffmpeg", "-nostdin", "-hide_banner", "-v", "warning", "-i", "pipe:0",
                     "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "segment",
                     "-segment_time", str(LIVE_SEGMENT_SECONDS), "-reset_timestamps", "1",
+                    *(["-progress", "pipe:1"] if twitch_capture else []),
                     str(folder / "part_%04d.mkv"),
-                ], stdin=proc_stream.stdout, stderr=log)
+                ], stdin=proc_stream.stdout, stderr=log, stdout=subprocess.PIPE if twitch_capture else None)
             register_recorder_process(job_id, proc_ffmpeg)
             check_capture_active()
+            if twitch_capture:
+                threading.Thread(target=capture_position.read, args=(proc_ffmpeg.stdout,),
+                                 daemon=True, name=f"capture-position-{job_id}").start()
+                chat_thread = threading.Thread(target=watch_chat, daemon=True, name=f"twitch-chat-{job_id}")
+                chat_thread.start()
             worker = threading.Thread(target=watch_closed_segments,
                                       args=(folder, writer_done, process_segment),
                                       kwargs={"stop": job_stop, "shutdown": stop_event,
@@ -1005,6 +1086,9 @@ def record_job(job_id: str, stream_url: str, creator: str):
         modify("UPDATE jobs SET status='processing' WHERE id=? AND status='recording'", (job_id,))
         record_job_activity(job_id, "finishing",
                             "Stream ended. Finishing the last segment and saving the source recording.")
+        chat_stop.set()
+        if chat_thread is not None:
+            chat_thread.join(timeout=1.5)
         writer_done.set()
         while worker.is_alive():
             worker.join(timeout=1)
@@ -1025,11 +1109,13 @@ def record_job(job_id: str, stream_url: str, creator: str):
         target = folder / "full_stream.mkv"
         merge_segments(parts, target)
         check_capture_active()
-        if live_clips[0] or quality_ai:
+        if live_clips[0] or quality_ai or chat_reactions:
             if quality_ai:
                 issue = " ".join(filter(None, (issue, quality_warning)))
                 if not live_clips[0] and not issue:
                     issue = LIVE_REEL_NOT_FOUND
+            elif chat_reactions and not live_clips[0] and not issue:
+                issue = "No qualifying Twitch chat reactions produced a clip."
             modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=? AND status='processing'",
                    (utcnow(), str(target), issue, job_id))
             record_job_activity(job_id, "finished",
@@ -1043,6 +1129,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
                                 "No live clips produced. Trying local clipping on the complete saved recording.")
             framing = current_editor_settings()
             framing.pop("quality_ai")
+            framing.pop("chat_reactions")
             safe_process_job(job_id, target, creator, **framing)
     except Exception as exc:
         if cancelled(job_id):
@@ -1064,6 +1151,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             record_job_activity(job_id, "failed",
                                 "Capture/processing failed; see job details or the recorder log.")
     finally:
+        chat_stop.set()
         for proc in (proc_ffmpeg, proc_stream):
             if proc is not None:
                 terminate_capture(proc)
@@ -1177,11 +1265,12 @@ def record_detected_stream(channel: dict, live: dict, *, restart: bool = False) 
         if capture_block_reason(previous, restart=restart):
             return None
         job_id = uuid.uuid4().hex[:16]
-        options = db.execute("SELECT layout,facecam,quality_ai,facecam_crop,gameplay_crop FROM channels WHERE id=?",
+        options = db.execute("SELECT layout,facecam,quality_ai,facecam_crop,gameplay_crop,chat_reactions FROM channels WHERE id=?",
                              (channel_id,)).fetchone()
         db.execute("""INSERT INTO jobs(id,channel_id,creator,platform,stream_id,stream_url,title,status,started,
-                                       layout,facecam,quality_ai,facecam_crop,gameplay_crop,quality_status,quality_message)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                       layout,facecam,quality_ai,facecam_crop,gameplay_crop,chat_reactions,
+                                       quality_status,quality_message)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (job_id, channel_id, channel["handle"], channel["platform"],
                     live["id"], live["url"], live["title"], "recording", utcnow(), *options,
                     "waiting" if options["quality_ai"] else "",
@@ -1315,7 +1404,8 @@ def overview():
             except OSError:
                 job["capture_started"] = False
     channels = select("""SELECT id,platform,handle,channel_id,active,rights,last_checked,
-                                status,error,last_live_id,next_check,layout,facecam,quality_ai,facecam_crop,gameplay_crop
+                                status,error,last_live_id,next_check,layout,facecam,quality_ai,
+                                facecam_crop,gameplay_crop,chat_reactions
                          FROM channels ORDER BY rowid DESC""")
     for channel in channels:
         channel["facecam_crop"] = parse_facecam_crop(channel["facecam_crop"])
@@ -1347,6 +1437,7 @@ def overview():
                                    clips.path LIKE '%quality_%.mp4' AS has_cut_list
                             FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC"""),
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
+                   "twitch_chat_connected": twitch_chat_auth.connected,
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
                    "ffmpeg": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
                    "quality_ai": bool(GEMINI_API_KEY), "quality_max_windows": QUALITY_MAX_WINDOWS,
@@ -1355,6 +1446,22 @@ def overview():
                    "interval_twitch_seconds": TWITCH_CHECK_SECONDS,
                    "live_segment_seconds": LIVE_SEGMENT_SECONDS},
     }
+
+
+@app.post("/api/twitch/chat/connect")
+def connect_twitch_chat():
+    try:
+        return twitch_chat_auth.start()
+    except TwitchChatError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@app.post("/api/twitch/chat/finish")
+def finish_twitch_chat():
+    try:
+        return twitch_chat_auth.poll()
+    except TwitchChatError as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 @app.post("/api/quality/check")
@@ -1422,9 +1529,12 @@ def demo_live_from_saved_upload():
 def add_channel(platform: str = Form(...), creator: str = Form(...),
                 rights: bool = Form(False), layout: str = Form("blur"),
                 facecam: str = Form(DEFAULT_FACECAM), quality_ai: bool = Form(False),
-                facecam_crop: str = Form(""), gameplay_crop: str = Form("")):
+                facecam_crop: str = Form(""), gameplay_crop: str = Form(""),
+                chat_reactions: bool = Form(False)):
     if not rights:
         raise HTTPException(400, "Confirm you have permission to record and reuse this creator's content")
+    if chat_reactions and (platform != "twitch" or quality_ai):
+        raise HTTPException(400, "Choose Twitch and turn Gemini off to use chat reactions.")
     validate_clip_settings(layout, facecam, quality_ai)
     crop = encode_facecam_crop(parse_facecam_crop(facecam_crop))
     require_reel_facecam(layout, crop)
@@ -1443,9 +1553,11 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
         except RuntimeError as exc:
             raise HTTPException(400, str(exc)) from exc
     try:
-        modify("""INSERT INTO channels(id,platform,handle,rights,layout,facecam,quality_ai,facecam_crop,gameplay_crop)
-                  VALUES(?,?,?,1,?,?,?,?,?)""",
-               (uuid.uuid4().hex[:16], platform, handle, layout, facecam, int(quality_ai), crop, game))
+        modify("""INSERT INTO channels(id,platform,handle,rights,layout,facecam,quality_ai,facecam_crop,
+                                       gameplay_crop,chat_reactions)
+                  VALUES(?,?,?,1,?,?,?,?,?,?)""",
+               (uuid.uuid4().hex[:16], platform, handle, layout, facecam, int(quality_ai), crop, game,
+                int(chat_reactions)))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This creator is already being monitored") from None
     return {"ok": True, "creator": handle}
@@ -1454,6 +1566,7 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
 @app.post("/api/channels/{channel_id}/settings")
 def update_channel_settings(channel_id: str, layout: str | None = Form(None),
                             facecam: str | None = Form(None), quality_ai: bool | None = Form(None),
+                            chat_reactions: bool | None = Form(None),
                             facecam_crop: str | None = Depends(facecam_settings_field),
                             gameplay_crop: str | None = Depends(gameplay_settings_field)):
     validate_clip_settings(layout if layout is not None else "blur",
@@ -1462,15 +1575,21 @@ def update_channel_settings(channel_id: str, layout: str | None = Form(None),
     game = None if gameplay_crop is None else encode_facecam_crop(parse_facecam_crop(gameplay_crop, gameplay=True))
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        saved = db.execute("SELECT layout,facecam_crop FROM channels WHERE id=?", (channel_id,)).fetchone()
+        saved = db.execute("SELECT platform,layout,facecam_crop FROM channels WHERE id=?", (channel_id,)).fetchone()
         if not saved:
             raise HTTPException(404, "Creator not found")
         require_reel_facecam(layout if layout is not None else saved["layout"],
                             crop if crop is not None else saved["facecam_crop"])
+        if chat_reactions and (saved["platform"] != "twitch" or quality_ai is True):
+            raise HTTPException(400, "Choose Twitch and turn Gemini off to use chat reactions.")
+        if chat_reactions:
+            quality_ai = False
+        elif quality_ai:
+            chat_reactions = False
         db.execute("""UPDATE channels SET layout=COALESCE(?,layout),facecam=COALESCE(?,facecam),
                       facecam_crop=COALESCE(?,facecam_crop),gameplay_crop=COALESCE(?,gameplay_crop),
-                      quality_ai=COALESCE(?,quality_ai) WHERE id=?""",
-                   (layout, facecam, crop, game, None if quality_ai is None else int(quality_ai), channel_id))
+                      quality_ai=COALESCE(?,quality_ai),chat_reactions=COALESCE(?,chat_reactions) WHERE id=?""",
+                   (layout, facecam, crop, game, quality_ai, chat_reactions, channel_id))
     return {"ok": True}
 
 
