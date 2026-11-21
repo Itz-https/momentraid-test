@@ -130,7 +130,7 @@ def test_quality_rejects_invalid_and_duplicate_clips_and_maps_excerpt_offsets():
     ]
 
 
-def test_live_quality_sends_two_short_excerpts_and_exports_from_source(tmp_path, monkeypatch):
+def test_live_quality_expands_short_preview_into_a_35_second_reel(tmp_path, monkeypatch):
     source = tmp_path / "two-minute-segment.mp4"
     subprocess.run([
         "ffmpeg", "-nostdin", "-v", "error", "-y",
@@ -150,16 +150,41 @@ def test_live_quality_sends_two_short_excerpts_and_exports_from_source(tmp_path,
         uploads.append(ffprobe_duration(upload))
         if len(uploads) == 1:
             return response([moment(23, 27.5, 30)])
-        return model_response(verification())
+        assert part["videoMetadata"]["fps"] == 2
+        assert "30.000 seconds" in json["contents"][0]["parts"][1]["text"]
+        review = {**verification(), "clip_start": 8.5, "clip_end": 43.5}
+        for name, timestamp in (("setup", 9.5), ("action", 30), ("payoff", 40.5)):
+            review[name]["at"] = timestamp
+        return model_response(review)
 
     monkeypatch.setattr(editor.requests, "post", fake_post)
     output = tmp_path / "clips"
     [clip] = editor.make_quality_highlights(source, output, "Creator", "test-key", live=True)
-    assert uploads == [40, 7]
-    assert clip["start"] == 83
-    assert abs(ffprobe_duration(Path(clip["path"])) - 7) <= 0.15
+    assert uploads == [40, 55]
+    assert clip["start"] == 66
+    assert clip["length"] == 35
+    assert abs(ffprobe_duration(Path(clip["path"])) - 35) <= 0.15
     cuts = json.loads((output / "cut_list.json").read_text())
     assert cuts["reviewed_intervals"] == [{"start": 22, "duration": 20}, {"start": 80, "duration": 20}]
+    [segment] = cuts["segments"]
+    assert segment["verification"]["setup"]["at"] == 67
+    assert segment["verification"]["payoff"]["at"] == 98
+
+
+@pytest.mark.parametrize(("cut_start", "cut_end"), [(5, 29), (5, 51), (18, 45)])
+def test_live_quality_rejects_short_long_or_unrelated_cuts(cut_start, cut_end):
+    [candidate] = editor._valid_moments(
+        [moment(10, 17, 19)], [editor.PreviewInterval(52, 0, 20)], 1,
+    )
+    review = {**verification(), "clip_start": 5, "clip_end": 40}
+    for name, timestamp in (("setup", 6), ("action", 16), ("payoff", 20)):
+        review[name]["at"] = timestamp
+    accepted = editor._confirmed_moment(candidate, review, 55, context_start=52)
+    assert accepted["start"] == 57
+    assert accepted["duration"] == 35
+    assert editor._confirmed_moment(
+        candidate, {**review, "clip_start": cut_start, "clip_end": cut_end}, 55, context_start=52,
+    ) is None
 
 
 def test_no_result_keeps_review_coverage_without_rendering(tmp_path, monkeypatch):

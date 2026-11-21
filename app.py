@@ -37,7 +37,8 @@ from live_engine import (closed_segments, watch_closed_segments, render_live_seg
                          DEFAULT_SEGMENT_SECONDS)
 from provider_preview import ThumbnailError, fetch_live_thumbnail
 from quality_editor import (DEFAULT_FALLBACK_MODEL, DEFAULT_MODEL, GeminiReviewModels,
-                            check_quality_connection, check_quality_video, make_quality_highlights)
+                            LIVE_MAX_CLIP_SECONDS, LIVE_MIN_CLIP_SECONDS, check_quality_connection,
+                            check_quality_video, make_quality_highlights)
 from storage import StorageError, delete_clip as delete_saved_clip, delete_recording as delete_saved_recording, recording_size
 
 def twitch_credentials(env_file: Path | None) -> tuple[str, str]:
@@ -281,12 +282,18 @@ def set_quality_status(job_id: str, status: str, message: str) -> None:
         record_job_activity(job_id, event_stage, message)
 
 
-def set_quality_selection(job_id: str, count: int) -> None:
+LIVE_REEL_NOT_FOUND = (
+    f"No complete {LIVE_MIN_CLIP_SECONDS}–{LIVE_MAX_CLIP_SECONDS} second Reel found in the reviewed footage."
+)
+
+
+def set_quality_selection(job_id: str, count: int, *, live: bool = False) -> None:
     if count > 0:
         message = "1 highlight selected." if count == 1 else f"{count} highlights selected."
         set_quality_status(job_id, "selected", message)
     else:
-        set_quality_status(job_id, "no_highlight", "No complete highlights found in the reviewed footage.")
+        message = LIVE_REEL_NOT_FOUND if live else "No complete highlights found in the reviewed footage."
+        set_quality_status(job_id, "no_highlight", message)
 
 
 def validate_clip_settings(layout: str, facecam: str, quality_ai: bool, *, upload=False) -> None:
@@ -930,7 +937,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
                 if quality_warning:
                     modify("UPDATE jobs SET error='' WHERE id=? AND error=?", (job_id, quality_warning))
                     quality_warning = ""
-                set_quality_selection(job_id, live_clips[0] - previous_count)
+                set_quality_selection(job_id, live_clips[0] - previous_count, live=True)
             elif live_clips[0] == previous_count:
                 record_job_activity(job_id, "no_highlight",
                                     f"Local editor produced no clip from segment {index + 1}.")
@@ -1022,7 +1029,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
             if quality_ai:
                 issue = " ".join(filter(None, (issue, quality_warning)))
                 if not live_clips[0] and not issue:
-                    issue = "No complete highlights were selected from the reviewed footage."
+                    issue = LIVE_REEL_NOT_FOUND
             modify("UPDATE jobs SET status='done',ended=?,recording=?,error=? WHERE id=? AND status='processing'",
                    (utcnow(), str(target), issue, job_id))
             record_job_activity(job_id, "finished",
