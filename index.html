@@ -1212,7 +1212,7 @@
       connecting:'Connecting', recording:'Recording',
       segment_ready:'Editing segment', reviewing:'Gemini reviewing', review_retry:'Retrying Gemini', selected:'Highlight selected',
       chat_connected:'Watching Twitch chat', chat_editing:'Checking chat reactions',
-      chat_waiting:'Waiting for a chat reaction', chat_error:'Twitch chat error',
+      chat_waiting:'Chat clipping status', chat_error:'Twitch chat error',
       no_highlight:'No highlight selected', review_paused:'Gemini paused',
       review_error:'Gemini error', clip_saved:'Clip saved', finishing:'Finishing source',
       finished:'Finished', fallback:'Fallback editor', failed:'Failed',
@@ -1246,6 +1246,19 @@
         (channel.status === 'live' && channel.last_live_id && job.stream_id === channel.last_live_id)));
   }
 
+  function chatStatusText(chat) {
+    if (chat.state === 'error') return chat.detail || 'Connection interrupted. Reconnect in Clip settings.';
+    if (chat.state !== 'listening') return 'Connecting to live chat…';
+    if (!chat.messages) return 'Connected. Waiting for the first chat message.';
+    const count = chat.messages.toLocaleString() + ' messages received';
+    if (chat.pending) return count + ' · Reaction matched. Waiting for surrounding footage.';
+    if (!chat.video_clock) return count + ' · Waiting for the recorder’s video timestamp.';
+    const age = chat.last_message_seconds >= 60
+      ? ' · Last message ' + formatTime(chat.last_message_seconds) + ' ago' : '';
+    return count + ' · ' + chat.reaction_messages.toLocaleString() + ' reaction messages'
+      + ' · Last window ' + chat.viewers + '/' + chat.required_viewers + ' reacting viewers' + age;
+  }
+
   function creatorDetail(channel, jobs, capture, timeline) {
     const isCurrentJob = (record) => Boolean(channel.capture_job_id && record.job_id === channel.capture_job_id);
     const events = timeline.filter((event) => event.channel_id === channel.id || isCurrentJob(event)).slice(0, 6);
@@ -1265,9 +1278,12 @@
       : mostRecentJob ? displayStatus(mostRecentJob) : captureReason || 'No recording job yet';
     const problem = mostRecentJob?.status !== 'cancelled' && mostRecentJob?.error
       ? '<p class="hint job-error">Latest job reported a problem; see its timestamped steps or Activity for details.</p>' : '';
+    const chat = channel.chat_reactions ? capture?.chat : null;
     return '<div class="creator-diagnostics">'
       + '<p class="hint"><b>' + count + ' saved clips</b> · Job: '
       + escapeHtml(jobStatus) + ' · Last checked: ' + escapeHtml(eventStamp(channel.last_checked)) + '</p>'
+      + (chat ? '<p class="hint' + (chat.state === 'error' ? ' job-error' : '') + '"><b>Twitch chat</b> · '
+        + escapeHtml(chatStatusText(chat)) + '</p>' : '')
       + '<p class="hint"><b>Latest step:</b> '
       + (latest ? escapeHtml(activityName(latest.stage)) + ' — ' + escapeHtml(latest.message)
         + ' · ' + escapeHtml(eventStamp(latest.created)) : escapeHtml(captureReason || 'Waiting for first event')) + '</p>'
@@ -1340,7 +1356,7 @@
       field.hidden = !twitch;
       form.elements.chat_reactions.disabled = !twitch;
       field.querySelector('[data-chat-status]').textContent = connected
-        ? 'Chat connected. Saves clips around bursts of reactions from different viewers.'
+        ? 'Chat connected. Looks for laughter, surprise, or several viewers asking to clip the moment.'
         : 'Connect your Twitch account to listen for live reactions.';
       button.textContent = connected ? 'Reconnect Twitch chat' : 'Connect Twitch chat';
       button.disabled = !overview.config.twitch;

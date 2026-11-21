@@ -121,6 +121,9 @@ def test_eventsub_delivers_requested_channel_and_uses_reconnect_session(monkeypa
 def test_reaction_burst_requires_distinct_viewers_and_waits_for_recorded_context():
     now = 10.0
     reactions = ChatReactions(lambda: now)
+    reactions.set_connection("listening")
+    reactions.observe("early", "hello everyone", None)
+    assert reactions.snapshot()["messages"] == 1 and not reactions.snapshot()["video_clock"]
     for _ in range(15):
         reactions.observe("same-user", "LUL 😂", 46)
     reactions.observe("unrelated", "hello everyone", 46)
@@ -134,6 +137,41 @@ def test_reaction_burst_requires_distinct_viewers_and_waits_for_recorded_context
     assert burst.at == 44
     assert burst.viewers == 5
     assert reactions.take_ready(90, finished=False) == []
+    status = reactions.snapshot()
+    assert status["messages"] == 21 and status["reaction_messages"] == 19
+    assert status["viewers"] == 5 and status["required_viewers"] == 4
+
+
+def test_busy_chat_compares_distinct_viewers_with_its_own_baseline():
+    now = 10
+    reactions = ChatReactions(lambda: now)
+    # The same 20 viewers often send the same emote over successive buckets.
+    # They should count as 20 distinct viewers, even in a busy six-second window.
+    for _ in range(17):
+        for user in range(20):
+            reactions.observe(str(user), "KEKW", now)
+        now += 2
+    reactions.take_ready(100, finished=False)
+    assert reactions.snapshot()["required_viewers"] == 30
+    for user in range(32):
+        reactions.observe(str(user), "hahahaha 😂", 90)
+    now += 2
+    [burst] = reactions.take_ready(130, finished=False)
+    assert burst.viewers == 32
+
+
+def test_explicit_clip_requests_from_three_people_trigger_even_in_a_quiet_chat():
+    now = 10
+    reactions = ChatReactions(lambda: now)
+    for _ in range(6):
+        reactions.observe("1", "clip it", 32)
+    now += 2
+    assert reactions.take_ready(80, finished=False) == []
+    reactions.observe("2", "clip that!", 34)
+    reactions.observe("3", "Someone clip this", 34)
+    now += 2
+    [burst] = reactions.take_ready(80, finished=False)
+    assert burst.viewers == 3
 
 
 def wait_for(check, seconds=20):
@@ -235,6 +273,10 @@ sys.stdout.buffer.write(data[second:])
         job_id = job["id"]
         assert not job["quality_ai"]
         assert reacted.wait(timeout=12), f"Recording position {position.seconds!r} did not reach chat"
+        [running] = client.get("/api/overview").json()["jobs"]
+        assert running["chat"]["state"] == "listening"
+        assert running["chat"]["messages"] == running["chat"]["reaction_messages"] == 5
+        assert running["chat"]["video_clock"]
         send_more.touch()
         clips = wait_for(lambda: client.get("/api/overview").json()["clips"])
         assert clips, service.select("SELECT stage,message FROM activity_events ORDER BY id DESC LIMIT 8")

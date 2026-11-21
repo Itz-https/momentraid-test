@@ -103,6 +103,7 @@ control_lock = threading.RLock()
 cancel_events: dict[str, threading.Event] = {}
 recorder_processes: dict[str, list[subprocess.Popen]] = {}
 capture_threads: dict[str, threading.Thread] = {}
+chat_sessions: dict[str, ChatReactions] = {}
 
 
 def cancel_event_for(job_id: str) -> threading.Event:
@@ -903,6 +904,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
         def connected():
             nonlocal last_message
             last_message = ""
+            reactions.set_connection("listening")
             record_job_activity(job_id, "chat_connected", "Watching Twitch chat for bursts of viewer reactions.")
 
         def message(user_id, content):
@@ -912,14 +914,18 @@ def record_job(job_id: str, stream_url: str, creator: str):
             delay = 2
             try:
                 if should_listen():
+                    if not last_message:
+                        reactions.set_connection("connecting")
                     read_twitch_chat(twitch_chat_auth, creator, keep_running=should_listen,
                                      on_connected=connected, on_message=message)
             except (TwitchChatError, OSError, sqlite3.Error) as exc:
                 delay = 8
                 detail = str(exc) if isinstance(exc, TwitchChatError) else "Twitch chat could not continue. Recording is still running."
-                if detail != last_message and not chat_stop.is_set() and not job_stop.is_set():
-                    record_job_activity(job_id, "chat_error", detail)
-                    last_message = detail
+                if not chat_stop.is_set() and not job_stop.is_set():
+                    reactions.set_connection("error", detail)
+                    if detail != last_message:
+                        record_job_activity(job_id, "chat_error", detail)
+                        last_message = detail
             chat_stop.wait(delay)
 
     def current_editor_settings():
@@ -976,15 +982,26 @@ def record_job(job_id: str, stream_url: str, creator: str):
             modify("UPDATE jobs SET chat_reactions=? WHERE id=?", (int(use_chat), job_id))
             chat_reactions = use_chat
         if chat_reactions:
-            record_job_activity(job_id, "chat_editing",
-                                f"Segment {index + 1} finished. Matching Twitch reactions to the recording.")
+            if reactions.snapshot()["state"] == "listening":
+                record_job_activity(job_id, "chat_editing",
+                                    f"Segment {index + 1} finished. Matching Twitch reactions to the recording.")
             previous_count = live_clips[0]
             chat_editor.render_ready(CLIPS / job_id / "chat", creator, finished=writer_done.is_set(),
                                      check_active=check_capture_active, on_clip=add_live_clip,
                                      on_error=log_issue, **framing)
             if live_clips[0] == previous_count:
-                record_job_activity(job_id, "chat_waiting",
-                                    "Waiting for a strong chat burst and enough footage around it.")
+                status = reactions.snapshot()
+                if status["state"] == "listening":
+                    if status["pending"]:
+                        message = "A chat burst matched. Waiting for the recording around it to finish."
+                    elif not status["messages"]:
+                        message = "Connected to Twitch chat. Waiting for the first viewer message."
+                    elif not status["video_clock"]:
+                        message = "Chat is arriving. Waiting for the recorder’s video timestamp."
+                    else:
+                        message = (f"Received {status['messages']} chat messages. Most recent reaction window "
+                                   f"had {status['viewers']} viewers. The burst threshold was {status['required_viewers']}.")
+                    record_job_activity(job_id, "chat_waiting", message)
             return
         record_job_activity(job_id, "segment_ready",
                             f"Segment {index + 1} finished; starting {'Gemini review' if quality_ai else 'local editing'}.")
@@ -1028,6 +1045,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
 
     with control_lock:
         capture_threads[job_id] = threading.current_thread()
+        if twitch_capture:
+            chat_sessions[job_id] = reactions
     record_job_activity(job_id, "connecting",
                         "Starting Streamlink and FFmpeg; waiting for playable video.")
     try:
@@ -1159,6 +1178,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
         with control_lock:
             recorder_processes.pop(job_id, None)
             capture_threads.pop(job_id, None)
+            chat_sessions.pop(job_id, None)
         if cancelled(job_id):
             finish_stopped_job(job_id)
 
@@ -1392,11 +1412,15 @@ def overview():
         recording["has_recording"] = recording["recording_bytes"] > 0
     recordings = [recording for recording in recordings if recording["has_recording"]]
     recordings_by_job = {recording["id"]: recording["recording_bytes"] for recording in recordings}
+    with control_lock:
+        active_chat = chat_sessions.copy()
     for job in jobs:
         job["facecam_crop"] = parse_facecam_crop(job["facecam_crop"])
         job["gameplay_crop"] = parse_facecam_crop(job["gameplay_crop"], gameplay=True)
         job["recording_bytes"] = recordings_by_job.get(job["id"], 0)
         job["has_recording"] = job["recording_bytes"] > 0
+        if job["id"] in active_chat and job["status"] in ("recording", "processing"):
+            job["chat"] = active_chat[job["id"]].snapshot()
         if job["platform"] in ("twitch", "youtube") and job["status"] == "recording":
             first_segment = CHUNKS / job["id"] / "part_0000.mkv"
             try:
