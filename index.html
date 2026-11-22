@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101116">
+  <meta name="momentraid-csrf" content="__MOMENTRAID_CSRF__">
   <title>MomentRaid — Clipping workspace</title>
   <style>
     :root {
@@ -621,8 +622,12 @@
 
   async function send(path, method = 'POST', body, headers) {
     let response;
+    const requestHeaders = new Headers(headers);
+    if (method !== 'GET') {
+      requestHeaders.set('X-MomentRaid-CSRF', document.querySelector('meta[name="momentraid-csrf"]').content);
+    }
     try {
-      response = await fetch(path, { method, body, headers, cache: 'no-store' });
+      response = await fetch(path, { method, body, headers: requestHeaders, mode: 'same-origin', cache: 'no-store' });
     } catch {
       throw new Error('Could not reach MomentRaid. Check that the server is running.');
     }

@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -1600,6 +1601,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="MomentRaid Live", docs_url="/api/docs", lifespan=lifespan)
+DASHBOARD_CSRF_TOKEN = secrets.token_urlsafe(32)
 
 
 def http_origin(value: str) -> tuple[str, str, int] | None:
@@ -1625,20 +1627,32 @@ def public_origins() -> set[tuple[str, str, int]]:
 
 @app.middleware("http")
 async def protect_browser_writes(request: Request, call_next):
-    if request.method not in {"GET", "HEAD", "OPTIONS"}:
-        origins = request.headers.getlist("origin")
-        target = http_origin(f"{request.scope.get('scheme', 'http')}://{request.headers.get('host', '')}")
-        origin = http_origin(origins[0]) if len(origins) == 1 else None
-        if (request.headers.get("sec-fetch-site") == "cross-site"
-                or (origins and (origin is None or origin not in {target, *public_origins()}))
-                or (not origins and request.headers.get("sec-fetch-site") == "same-site")):
-            return JSONResponse({"detail": "Open MomentRaid directly to make this change."}, status_code=403)
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return await call_next(request)
+    origins = request.headers.getlist("origin")
+    site = request.headers.get("sec-fetch-site")
+    if not origins and site not in {"same-site", "cross-site"}:
+        return await call_next(request)
+
+    target = http_origin(f"{request.scope.get('scheme', 'http')}://{request.headers.get('host', '')}")
+    origin = http_origin(origins[0]) if len(origins) == 1 else None
+    matching_origin = origin is not None and (origin == target or origin in public_origins())
+
+    # Codespaces and other proxies can rewrite the scheme or host seen by the app.
+    # The dashboard sends the token from its HTML with each write.
+    token = request.headers.get("x-momentraid-csrf", "")
+    from_dashboard = (len(origins) == 1 and site in {None, "same-origin"} and token.isascii()
+                      and secrets.compare_digest(token, DASHBOARD_CSRF_TOKEN))
+    if site == "cross-site" or not (matching_origin or from_dashboard):
+        return JSONResponse({"detail": "Refresh the MomentRaid dashboard in its own tab, then try again."},
+                            status_code=403)
     return await call_next(request)
 
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return INDEX.read_text(encoding="utf-8")
+    html = INDEX.read_text(encoding="utf-8").replace("__MOMENTRAID_CSRF__", DASHBOARD_CSRF_TOKEN, 1)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/overview")

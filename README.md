@@ -91,7 +91,7 @@ Set `DELETE_SOURCE_AFTER_EXPORT=true` in `.env` to automatically remove the sour
 
 Activity keeps up to 5,000 recent events in the local SQLite database. The timeline may omit older events or steps recorded while the database was unavailable.
 
-Keep Codespaces port 8000 **Private**. Codespaces can suspend and incur charges. MomentRaid has no login system, so use an authenticated private connection for remote access. Browser write requests check their origin. For a custom authenticated proxy that rewrites the Host header, set `MOMENTRAID_PUBLIC_ORIGIN` to its exact external origin.
+Keep Codespaces port 8000 **Private**. Codespaces can suspend and incur charges. MomentRaid has no login system, so use an authenticated private connection for remote access. The dashboard includes a request token so controls work through forwarded ports. Reload the dashboard after restarting the server. If you use another browser client through a custom authenticated proxy, set `MOMENTRAID_PUBLIC_ORIGIN` to the proxy's exact external origin.
 
 ## Development
 
