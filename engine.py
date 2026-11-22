@@ -333,6 +333,32 @@ def _render_failure(diagnostics: BinaryIO, reason: str) -> ProcessingError:
     return ProcessingError(f"Failed to render a clip. {reason} {detail}")
 
 
+def run_clip_render(command: list[str], output: Path) -> None:
+    with tempfile.TemporaryFile(dir=output.parent) as diagnostics:
+        try:
+            done = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=diagnostics,
+                                  timeout=RENDER_TIMEOUT_SECONDS, cwd=output.parent)
+        except subprocess.TimeoutExpired as exc:
+            reason = f"FFmpeg timed out after {RENDER_TIMEOUT_SECONDS} seconds."
+            raise _render_failure(diagnostics, reason) from exc
+        except FileNotFoundError as exc:
+            raise ProcessingError("Failed to render a clip. Install FFmpeg and make sure it is on PATH.") from exc
+        except OSError as exc:
+            raise ProcessingError(f"Failed to render a clip. Could not start FFmpeg. {exc}") from exc
+        if done.returncode:
+            reason = f"FFmpeg exited with code {done.returncode}."
+            if done.returncode < 0 and os.name == "posix":
+                number = -done.returncode
+                try:
+                    label = f"{number} ({signal.Signals(number).name})"
+                except ValueError:
+                    label = str(number)
+                reason = f"FFmpeg was terminated by signal {label}."
+            raise _render_failure(diagnostics, reason)
+    if not output.is_file() or output.stat().st_size == 0:
+        raise ProcessingError("Failed to render a clip. FFmpeg produced no output file.")
+
+
 def render_short(source: Path, destination: Path, start: float, length: float,
                  creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
                  layout: str = "blur", focus: float = 50, facecam: str = "top-left",
@@ -381,37 +407,15 @@ def render_short(source: Path, destination: Path, start: float, length: float,
         output = temp / "clip.mp4"
         cmd = [
             "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-            "-ss", str(start), "-t", str(length), "-threads:v", "2", "-i", str(source),
-            *(arg for path in inputs for arg in ("-i", str(path))),
+            "-ss", str(start), "-t", str(length), "-threads:v", "2", "-i", str(source.absolute()),
+            *(arg for path in inputs for arg in ("-i", str(path.absolute()))),
             "-filter_complex_threads", "2", "-filter_complex", filter_graph,
             "-map", "[out]", "-map", "0:a?",
             "-t", str(length), "-r", "30", "-c:v", "libx264", "-threads:v", "4", "-preset", "veryfast",
             "-crf", "22" if reel else "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart", "-shortest", "-abort_on", "empty_output", str(output),
+            "-movflags", "+faststart", "-shortest", "-abort_on", "empty_output", str(output.absolute()),
         ]
-        with tempfile.TemporaryFile(dir=temp) as diagnostics:
-            try:
-                done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=diagnostics,
-                                      timeout=RENDER_TIMEOUT_SECONDS)
-            except subprocess.TimeoutExpired as exc:
-                reason = f"FFmpeg timed out after {RENDER_TIMEOUT_SECONDS} seconds."
-                raise _render_failure(diagnostics, reason) from exc
-            except FileNotFoundError as exc:
-                raise ProcessingError("Failed to render a clip. Install FFmpeg and make sure it is on PATH.") from exc
-            except OSError as exc:
-                raise ProcessingError(f"Failed to render a clip. Could not start FFmpeg. {exc}") from exc
-            if done.returncode:
-                reason = f"FFmpeg exited with code {done.returncode}."
-                if done.returncode < 0 and os.name == "posix":
-                    number = -done.returncode
-                    try:
-                        label = f"{number} ({signal.Signals(number).name})"
-                    except ValueError:
-                        label = str(number)
-                    reason = f"FFmpeg was terminated by signal {label}."
-                raise _render_failure(diagnostics, reason)
-        if not output.is_file() or output.stat().st_size == 0:
-            raise ProcessingError("Failed to render a clip. FFmpeg produced no output file.")
+        run_clip_render(cmd, output)
         output.replace(destination)
 
 

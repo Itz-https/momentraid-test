@@ -81,21 +81,26 @@ def _remove_file(path: Path, root: Path) -> int:
 
 
 def delete_clip(connect, clips_root: Path, clip_id: str) -> dict:
-    """Delete a published clip and its cut list when the folder has no other clips."""
+    """Delete a clip, its edited export, and its cut list when unshared."""
     try:
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT job_id,path FROM clips WHERE id=?", (clip_id,)).fetchone()
+            row = db.execute("SELECT job_id,path,edited_path FROM clips WHERE id=?", (clip_id,)).fetchone()
             if row is None:
                 raise StorageError(404, "Clip not found.")
             job_folder = _job_folder(clips_root, row[0])
             clip = _owned_path(row[1], job_folder)
-            if clip.suffix.lower() != ".mp4":
-                raise StorageError(409, "The clip path is not an exported video.")
-            _regular_size(clip)
+            exports = {clip}
+            if row[2]:
+                exports.add(_owned_path(row[2], job_folder))
+            for path in exports:
+                if path.suffix.lower() != ".mp4":
+                    raise StorageError(409, "The clip path is not an exported video.")
+                _regular_size(path)
             other_clips = {
-                _reference(other[0])
-                for other in db.execute("SELECT path FROM clips WHERE id!=?", (clip_id,))
+                _reference(path)
+                for other in db.execute("SELECT path,edited_path FROM clips WHERE id!=?", (clip_id,))
+                for path in other if path
             }
             other_folders = {path.parent for path in other_clips if path is not None}
 
@@ -103,8 +108,8 @@ def delete_clip(connect, clips_root: Path, clip_id: str) -> dict:
             manifest = clip.parent / "cut_list.json"
             if clip.parent not in other_folders and not manifest.is_symlink() and manifest.is_file():
                 freed += _remove_file(manifest, job_folder)
-            if clip not in other_clips:
-                freed += _remove_file(clip, job_folder)
+            for path in exports - other_clips:
+                freed += _remove_file(path, job_folder)
             db.execute("DELETE FROM clips WHERE id=?", (clip_id,))
     except OSError as exc:
         raise StorageError(500, "The clip could not be removed from storage. Try again.") from exc

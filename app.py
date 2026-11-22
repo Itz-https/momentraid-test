@@ -19,17 +19,20 @@ import time
 import unicodedata
 import uuid
 from collections import OrderedDict
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing, suppress
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
 from dotenv import dotenv_values, load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel, Field
 
 from chat_highlights import CapturePosition, ChatClipEditor, ChatReactions
+from clip_editor import ClipEdit, render_clip_edit, transcribe_clip
 from engine import (FACE_CAM_PRESETS, REEL_LAYOUTS, FacecamCrop, ProcessingError, ffprobe_duration,
                     make_highlights, render_short, validate_facecam_crop, validate_gameplay_crop)
 from facecam_preview import PreviewError, channel_facecam_preview
@@ -104,6 +107,8 @@ cancel_events: dict[str, threading.Event] = {}
 recorder_processes: dict[str, list[subprocess.Popen]] = {}
 capture_threads: dict[str, threading.Thread] = {}
 chat_sessions: dict[str, ChatReactions] = {}
+clip_tasks_lock = threading.Lock()
+clip_tasks: OrderedDict[str, dict] = OrderedDict()
 
 
 def cancel_event_for(job_id: str) -> threading.Event:
@@ -246,7 +251,9 @@ def setup_db():
                       ("quality_status", "TEXT NOT NULL DEFAULT ''"),
                       ("quality_message", "TEXT NOT NULL DEFAULT ''"),
                       ("clips_published", "INTEGER NOT NULL DEFAULT 0"))),
-            ("clips", (("title", "TEXT NOT NULL DEFAULT ''"), ("reason", "TEXT NOT NULL DEFAULT ''"))),
+            ("clips", (("title", "TEXT NOT NULL DEFAULT ''"), ("reason", "TEXT NOT NULL DEFAULT ''"),
+                       ("saved", "INTEGER NOT NULL DEFAULT 0"), ("edited_path", "TEXT NOT NULL DEFAULT ''"),
+                       ("edit_settings", "TEXT NOT NULL DEFAULT ''"))),
         ):
             existing = {column[1] for column in db.execute(f"PRAGMA table_info({table})")}
             for column, definition in definitions:
@@ -1446,15 +1453,21 @@ def overview():
             channel["can_restart_capture"] = bool(
                 channel["active"] and channel["rights"] and can_restart_capture(attempts)
             )
+    try:
+        disk_free = shutil.disk_usage(DATA).free
+    except OSError:
+        disk_free = None
     return {
         "channels": channels,
         "activity_events": select("""SELECT id,channel_id,job_id,stage,message,created
                                       FROM activity_events ORDER BY id DESC LIMIT 120"""),
         "jobs": jobs,
         "recordings": recordings,
+        "disk_free_bytes": disk_free,
         "clips": select("""SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,
                                    clips.created,jobs.creator,jobs.platform,jobs.channel_id AS channel_id,jobs.title AS source_title,
-                                   clips.title,clips.reason,
+                                   clips.title,clips.reason,clips.saved,
+                                   SUBSTR(clips.edited_path,-20,16) AS edit_version,
                                    CASE WHEN clips.path LIKE '%ai_story_reel.mp4' THEN 2
                                         WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1
                                         ELSE 0 END AS montage,
@@ -1842,6 +1855,141 @@ def upload_complete(session: str = Form(...), total: int = Form(...),
         shutil.rmtree(folder, ignore_errors=True)
 
 
+class ClipSelection(BaseModel):
+    ids: list[str] = Field(min_length=1)
+    action: Literal["save", "unsave", "delete"]
+
+
+@app.post("/api/clips/selection")
+def update_clip_selection(selection: ClipSelection):
+    ids = list(dict.fromkeys(selection.ids))
+    completed = []
+    errors = {}
+    bytes_freed = 0
+    if selection.action == "delete":
+        for clip_id in ids:
+            try:
+                bytes_freed += delete_saved_clip(connect, CLIPS, clip_id)["bytes_freed"]
+            except StorageError as exc:
+                if exc.status != 404:
+                    errors[clip_id] = str(exc)
+                    continue
+            completed.append(clip_id)
+    else:
+        saved = int(selection.action == "save")
+        with closing(connect()) as db, db:
+            for clip_id in ids:
+                changed = db.execute("UPDATE clips SET saved=? WHERE id=?", (saved, clip_id)).rowcount
+                if changed:
+                    completed.append(clip_id)
+                else:
+                    errors[clip_id] = "Clip not found."
+    return {"completed": completed, "errors": errors, "bytes_freed": bytes_freed}
+
+
+def library_clip(clip_id: str) -> dict:
+    rows = select("SELECT id,job_id,path,edited_path,edit_settings FROM clips WHERE id=?", (clip_id,))
+    if not rows:
+        raise HTTPException(404, "Clip not found.")
+    return rows[0]
+
+
+def library_clip_file(clip: dict, *, original: bool = False) -> Path:
+    root = CLIPS.resolve()
+    choices = (clip["path"],) if original else (clip["edited_path"], clip["path"])
+    for value in choices:
+        if value:
+            path = Path(value).resolve()
+            if path.is_relative_to(root) and path.is_file():
+                return path
+    raise HTTPException(404, "Clip file is missing.")
+
+
+def start_clip_task(clip_id: str, action: str, work) -> dict:
+    with clip_tasks_lock:
+        if any(task["status"] == "working" for task in clip_tasks.values()):
+            raise HTTPException(409, "MomentRaid is already editing a clip. Try again when it finishes.")
+        task = {"action": action, "status": "working"}
+        clip_tasks[clip_id] = task
+        clip_tasks.move_to_end(clip_id)
+        if len(clip_tasks) > 64:
+            clip_tasks.popitem(last=False)
+
+    def run():
+        try:
+            result = {**task, "status": "done", **work()}
+        except ProcessingError as exc:
+            result = {**task, "status": "error", "detail": str(exc)}
+        except Exception as exc:
+            print(f"Clip editor failed ({type(exc).__name__}).", file=sys.stderr)
+            result = {**task, "status": "error", "detail": "The clip could not be processed. Check available disk space and try again."}
+        with clip_tasks_lock:
+            clip_tasks[clip_id] = result
+
+    try:
+        threading.Thread(target=run, daemon=True, name=f"clip-editor-{action}").start()
+    except RuntimeError:
+        with clip_tasks_lock:
+            clip_tasks.pop(clip_id, None)
+        raise HTTPException(503, "Could not start the clip editor. Try again.") from None
+    return {"task": task}
+
+
+@app.get("/api/clips/{clip_id}/editor")
+def clip_editor_details(clip_id: str):
+    with clip_tasks_lock:
+        task = clip_tasks.get(clip_id)
+    clip = library_clip(clip_id)
+    return {"settings": json.loads(clip["edit_settings"]) if clip["edit_settings"] else ClipEdit(),
+            "task": task}
+
+
+@app.post("/api/clips/{clip_id}/subtitles", status_code=202)
+def generate_clip_subtitles(clip_id: str):
+    source = library_clip_file(library_clip(clip_id), original=True)
+
+    def generate():
+        subtitles = transcribe_clip(source, DATA / "speech_models")
+        return {"subtitles": [cue.model_dump() for cue in subtitles]}
+
+    return start_clip_task(clip_id, "subtitles", generate)
+
+
+def publish_clip_edit(clip: dict, source: Path, edit: ClipEdit) -> dict:
+    output = source.with_name(f"edited-{uuid.uuid4().hex}.mp4") if edit.changes_video() else None
+    saved = False
+    try:
+        if output is not None:
+            render_clip_edit(source, output, edit)
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT path,edited_path FROM clips WHERE id=?", (clip["id"],)).fetchone()
+            if not row or row["path"] != clip["path"]:
+                raise ProcessingError("The clip was removed before the edit finished.")
+            db.execute("UPDATE clips SET edited_path=?, edit_settings=? WHERE id=?",
+                       (str(output) if output else "", edit.model_dump_json(), clip["id"]))
+        saved = True
+    finally:
+        if output is not None and not saved:
+            with suppress(OSError):
+                output.unlink(missing_ok=True)
+    if row["edited_path"]:
+        previous = Path(row["edited_path"])
+        if previous.parent == source.parent and re.fullmatch(r"edited-[0-9a-f]{32}\.mp4", previous.name):
+            with suppress(OSError):
+                previous.unlink(missing_ok=True)
+    return {}
+
+
+@app.post("/api/clips/{clip_id}/editor", status_code=202)
+def save_clip_edit(clip_id: str, edit: ClipEdit):
+    clip = library_clip(clip_id)
+    source = library_clip_file(clip, original=True)
+    if not source.is_relative_to(CLIPS.resolve() / clip["job_id"]):
+        raise HTTPException(409, "The clip is outside its job's storage folder.")
+    return start_clip_task(clip_id, "save", lambda: publish_clip_edit(clip, source, edit))
+
+
 @app.delete("/api/clips/{clip_id}")
 def remove_clip(clip_id: str):
     try:
@@ -1879,26 +2027,17 @@ def download_cut_list(clip_id: str):
 
 
 @app.get("/api/clips/{clip_id}/video")
-def clip_video(clip_id: str):
-    rows = select("SELECT path FROM clips WHERE id=?", (clip_id,))
-    if not rows:
-        raise HTTPException(404, "Clip not found")
-    path = Path(rows[0]["path"]).resolve()
-    if not path.is_relative_to(CLIPS.resolve()) or not path.is_file():
-        raise HTTPException(404, "Clip file is missing")
+def clip_video(clip_id: str, original: bool = False):
+    path = library_clip_file(library_clip(clip_id), original=original)
     return FileResponse(path, media_type="video/mp4", filename=path.name,
                         content_disposition_type="inline")
 
 
 @app.get("/api/clips/{clip_id}/download")
 def clip_download(clip_id: str):
-    rows = select("SELECT path FROM clips WHERE id=?", (clip_id,))
-    if not rows:
-        raise HTTPException(404, "Clip not found")
-    path = Path(rows[0]["path"]).resolve()
-    if not path.is_relative_to(CLIPS.resolve()) or not path.is_file():
-        raise HTTPException(404, "Clip file is missing")
-    return FileResponse(path, filename=path.name, media_type="video/mp4")
+    clip = library_clip(clip_id)
+    path = library_clip_file(clip)
+    return FileResponse(path, filename=Path(clip["path"]).name, media_type="video/mp4")
 
 
 if __name__ == "__main__":

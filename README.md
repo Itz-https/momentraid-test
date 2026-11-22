@@ -34,12 +34,20 @@ MomentRaid uses Streamlink and FFmpeg for capture. YouTube may return `LOGIN_REQ
 
 Local editing can process video-only segments and use visual motion to choose clips when a recording has no audio track. This also lets the local fallback edit a saved video-only recording after capture.
 
+## Save and edit clips
+
+Select **Save** on a clip to find it later in **Clip Library → Saved**. Use **Select clips** to save, clear saved marks, or delete several clips at once.
+
+Use **Edit clip** to play the vertical preview, zoom, and drag the video into place. Select **Generate subtitles** to transcribe the clip locally with Whisper, or import an SRT with timestamps relative to the clip. The first transcription downloads the speech model. Play the clip to check timing, edit the subtitle text, and drag the subtitles up or down to position them.
+
+Select **Save edited MP4** to render the preview. Subtitle export requires FFmpeg with the `ass` filter. **Download MP4** serves the saved edit, and **Edit clip** opens the original export with its saved settings. To return to the original, reset the framing, clear the subtitles, and save again.
+
 ## Frame the facecam and gameplay
 
 1. In **Watchlist → Add creator**, enter a Twitch handle or link. If the creator is live, you can open the drawing area with **Set facecam** on the snapshot. **Refresh live preview** can load a newer snapshot or a YouTube thumbnail, which may show the stream’s cover. You can also choose a **Local reference image or video** with matching framing. For an existing creator, open **Clip settings** and use **Captured frame → Load frame** to sample a saved capture.
 2. Under **Vertical layout**, choose **Stack · large facecam** to fill the top with the facecam and the lower panel with gameplay. **Overlay · small facecam** places the camera in the upper right above a larger game view, with softened gameplay behind both. Use **Full video** for footage without a facecam.
 3. In **Edit crop**, choose **Facecam** and draw a rectangle around the camera. Drag the rectangle to move it or use its lower-right handle to resize. Choose **Gameplay** to optionally frame the game area. **Use full gameplay** clears that selection. Without a gameplay selection, Stack centers the source to fill its game panel and Overlay fits the full source in its main game view.
-4. Check **Vertical clip preview** and select **Start monitoring** for a new creator or **Save settings** for an existing creator. The settings apply to future clips, including upcoming segments of a running capture.
+4. Check **Vertical clip preview**. Use its zoom controls to resize the selected facecam or gameplay area around its center. Select **Start monitoring** for a new creator or **Save settings** for an existing creator. The settings apply to future clips, including upcoming segments of a running capture.
 
 ## Twitch chat reactions
 
@@ -62,6 +70,8 @@ For live captures, MomentRaid uses local audio and motion to shortlist up to 40 
 ## Storage and troubleshooting
 
 Exports are in `data/clips/`. The saved live video and logs are under `data/recordings/<job_id>/`. Capture starts after detection, so the saved video can begin partway through a broadcast. Check `recorder.log` for capture failures and `live_processing.log` for editing or review errors. Adjust the segment target with `LIVE_SEGMENT_SECONDS` (30–600 seconds) and the storage location with `MOMENTRAID_DATA_DIR`. Optional Telegram alerts require both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+
+Clip Library shows available disk space. The library can hold as many clips as the disk can store. Twitch chat mode can export throughout a broadcast and spaces accepted moments at least 35 seconds apart. Classic auto jobs target up to five clips by default, configurable from one to twelve with `CLIPS_PER_STREAM`. Finished source recordings usually take the most space. Delete them under **Source videos** to free space and keep your exports. An edited clip uses storage for its original and its latest rendered edit. Clips and recordings are retained until you delete them.
 
 Activity keeps up to 5,000 recent events in the local SQLite database. The timeline may omit older events or steps recorded while the database was unavailable.
 
