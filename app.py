@@ -1477,7 +1477,7 @@ def connect_twitch_chat():
     try:
         return twitch_chat_auth.start()
     except TwitchChatError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(424, str(exc)) from exc
 
 
 @app.post("/api/twitch/chat/finish")
@@ -1485,7 +1485,7 @@ def finish_twitch_chat():
     try:
         return twitch_chat_auth.poll()
     except TwitchChatError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(424, str(exc)) from exc
 
 
 @app.post("/api/quality/check")

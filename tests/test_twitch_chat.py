@@ -60,6 +60,66 @@ def test_device_authorization_validates_scope_and_saves_private_tokens(tmp_path,
     assert not twitch_chat.TwitchChatAuth("different-app", "secret", path).connected
 
 
+def test_chat_finish_retries_exchange_and_recovers_saved_approval(tmp_path, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(twitch_chat, "time", SimpleNamespace(monotonic=lambda: now))
+    requests = []
+
+    def request(method, url, **options):
+        stage = url.rsplit("/", 1)[-1]
+        requests.append(stage)
+        if stage == "device":
+            return SimpleNamespace(status_code=200, json=lambda: {
+                "device_code": "server-only", "user_code": "ABCD1234", "expires_in": 300,
+                "interval": 5, "verification_uri": "https://www.twitch.tv/activate",
+            })
+        if stage == "token":
+            assert options["data"]["device_code"] == "server-only"
+            if requests.count("token") == 1:
+                return SimpleNamespace(status_code=502)
+            return SimpleNamespace(status_code=200, json=lambda: {
+                "access_token": "private-access", "refresh_token": "private-refresh",
+            })
+        assert options["headers"] == {"Authorization": "OAuth private-access"}
+        if requests.count("validate") == 1:
+            return SimpleNamespace(status_code=503)
+        return SimpleNamespace(status_code=200, json=lambda: {
+            "client_id": "app", "scopes": ["user:read:chat"], "user_id": "42", "expires_in": 1200,
+        })
+
+    monkeypatch.setattr(twitch_chat, "_request", request)
+    path = tmp_path / "chat_tokens.json"
+    auth = twitch_chat.TwitchChatAuth("app", "secret", path)
+    monkeypatch.setattr(service, "twitch_chat_auth", auth)
+    client = TestClient(service.app)
+    assert client.post("/api/twitch/chat/connect").json()["user_code"] == "ABCD1234"
+
+    failure = client.post("/api/twitch/chat/finish")
+    assert failure.status_code == 424
+    assert "exchange the chat code (HTTP 502)" in failure.json()["detail"]
+    assert client.post("/api/twitch/chat/connect").json()["user_code"] == "ABCD1234"
+    now += 5
+
+    failure = client.post("/api/twitch/chat/finish")
+    assert failure.status_code == 424
+    assert "Twitch has issued the chat token" in failure.json()["detail"]
+    assert "private-" not in failure.text
+    assert not auth.connected
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+
+    restarted = twitch_chat.TwitchChatAuth("app", "secret", path)
+    monkeypatch.setattr(service, "twitch_chat_auth", restarted)
+    assert not restarted.connected
+    assert client.post("/api/twitch/chat/connect").json() == {"needs_finish": True}
+    assert client.post("/api/twitch/chat/finish").json() == {"connected": True}
+    assert client.post("/api/twitch/chat/finish").json() == {"connected": True}
+    assert restarted.token().user_id == "42"
+    assert requests == ["device", "token", "token", "validate", "validate"]
+    assert client.post("/api/twitch/chat/connect").json()["user_code"] == "ABCD1234"
+    assert requests[-1] == "device"
+
+
 def test_eventsub_delivers_requested_channel_and_uses_reconnect_session(monkeypatch):
     def envelope(kind, payload):
         return json.dumps({"metadata": {"message_type": kind}, "payload": payload})

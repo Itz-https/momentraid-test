@@ -24,6 +24,10 @@ class TwitchChatError(RuntimeError):
     pass
 
 
+class _InvalidChatToken(TwitchChatError):
+    pass
+
+
 def _request(method: str, url: str, **kwargs) -> requests.Response:
     try:
         return requests.request(method, url, timeout=(5, 10), allow_redirects=False, **kwargs)
@@ -82,14 +86,17 @@ class TwitchChatAuth:
 
     @property
     def connected(self) -> bool:
-        return self._token is not None
+        token = self._token
+        return token is not None and bool(token.user_id)
 
     def _load(self) -> ChatToken | None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
+            user_id = data["user_id"]
             if (self.client_id and data["client_id"] == self.client_id
-                    and all(isinstance(data[key], str) and data[key] for key in ("access", "refresh", "user_id"))):
-                return ChatToken(data["access"], data["refresh"], data["user_id"], 0)
+                    and isinstance(user_id, str) and (not user_id or user_id.isdecimal())
+                    and all(isinstance(data[key], str) and data[key] for key in ("access", "refresh"))):
+                return ChatToken(data["access"], data["refresh"], user_id, 0)
         except (OSError, ValueError, KeyError, TypeError):
             pass
         return None
@@ -107,13 +114,25 @@ class TwitchChatAuth:
             raise TwitchChatError("Could not save the Twitch chat connection on this server.") from None
         finally:
             if pending is not None:
-                pending.unlink(missing_ok=True)
+                try:
+                    pending.unlink(missing_ok=True)
+                except OSError:
+                    pass
         self._token = token
+
+    def _clear_token(self) -> None:
+        self._token = None
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def start(self) -> dict:
         if not self.client_id or not self.secret:
             raise TwitchChatError("Set the Twitch Client ID and Secret before connecting chat.")
         with self._lock:
+            if self._token is not None and not self._token.user_id:
+                return {"needs_finish": True}
             if self._device and time.monotonic() < self._device.expires_at:
                 return self._device.instructions()
             response = _request("POST", f"{_IDENTITY}/device", data={"client_id": self.client_id, "scopes": _SCOPE})
@@ -134,10 +153,16 @@ class TwitchChatAuth:
 
     def poll(self) -> dict:
         with self._lock:
+            token = self._token
+            if token is not None and not token.user_id:
+                self._finish_token(token)
+                return {"connected": True}
             device = self._device
+            if device is None and token is not None:
+                return {"connected": True}
             if device is None or time.monotonic() >= device.expires_at:
                 self._device = None
-                raise TwitchChatError("Start a new Twitch chat connection to get a fresh code.")
+                raise TwitchChatError("Close this window and select Connect Twitch chat to get a fresh code.")
             if time.monotonic() < device.next_poll:
                 return {"pending": True}
             device.next_poll = time.monotonic() + device.interval
@@ -148,17 +173,39 @@ class TwitchChatAuth:
             if response.status_code == 429:
                 device.next_poll += 5
                 return {"pending": True}
+            if response.status_code >= 500:
+                raise TwitchChatError(f"Twitch could not exchange the chat code (HTTP {response.status_code}). "
+                                      "Try Finish connection again.")
             data = _json(response)
-            if response.status_code == 400 and data.get("message") in ("authorization_pending", "slow_down"):
-                if data["message"] == "slow_down":
+            status = data.get("error") or data.get("message")
+            if response.status_code == 400 and status in ("authorization_pending", "slow_down"):
+                if status == "slow_down":
                     device.interval += 5
                     device.next_poll = time.monotonic() + device.interval
                 return {"pending": True}
             self._device = None
             if response.status_code != 200:
-                raise TwitchChatError(f"Twitch chat authorization did not complete (HTTP {response.status_code}). Start a new code.")
-            self._accept_tokens(data)
+                raise TwitchChatError(f"Twitch chat authorization did not complete (HTTP {response.status_code}). "
+                                      "Close this window and select Connect Twitch chat for a new code.")
+            token = self._read_tokens(data, user_id="")
+            # The device code is single-use. Save the grant before validating it.
+            self._token = token
+            self._save(token)
+            self._finish_token(token)
             return {"connected": True}
+
+    def _finish_token(self, token: ChatToken) -> None:
+        try:
+            validated = self._validate(token.access, token.refresh)
+        except _InvalidChatToken:
+            self._clear_token()
+            raise
+        except TwitchChatError as exc:
+            raise TwitchChatError(f"{exc} Twitch has issued the chat token. Try Finish connection again.") from None
+        if validated is None:
+            self._clear_token()
+            raise TwitchChatError("The Twitch chat token expired. Close this window and select Connect Twitch chat again.")
+        self._save(validated)
 
     def _validate(self, access: str, refresh: str) -> ChatToken | None:
         response = _request("GET", f"{_IDENTITY}/validate", headers={"Authorization": f"OAuth {access}"})
@@ -170,31 +217,22 @@ class TwitchChatAuth:
         scopes, user_id, lifetime = data.get("scopes"), data.get("user_id"), data.get("expires_in")
         if (data.get("client_id") != self.client_id or not isinstance(scopes, list) or _SCOPE not in scopes
                 or not isinstance(user_id, str) or not user_id.isdecimal()):
-            raise TwitchChatError("Reconnect Twitch chat to grant permission to read chat.")
+            raise _InvalidChatToken("Reconnect Twitch chat to grant permission to read chat.")
         if type(lifetime) is not int or lifetime <= 15:
             return None
         return ChatToken(access, refresh, user_id, time.monotonic() + min(3600, lifetime - 15))
 
-    def _accept_tokens(self, data: dict, *, previous_user: str | None = None) -> ChatToken:
+    @staticmethod
+    def _read_tokens(data: dict, *, user_id: str) -> ChatToken:
         access, refresh = data.get("access_token"), data.get("refresh_token")
         if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh:
             raise TwitchChatError("Twitch did not provide a renewable chat connection.")
-        if previous_user is not None:
-            # Persist the rotated refresh token before another request can fail.
-            self._save(ChatToken(access, refresh, previous_user, 0))
-        token = self._validate(access, refresh)
-        if token is None:
-            raise TwitchChatError("The new Twitch chat connection has already expired.")
-        if previous_user is None:
-            self._save(token)
-        else:
-            self._token = token
-        return token
+        return ChatToken(access, refresh, user_id, 0)
 
     def token(self) -> ChatToken:
         with self._lock:
             token = self._token
-            if token is None:
+            if token is None or not token.user_id:
                 raise TwitchChatError("Connect Twitch chat in Watchlist to enable reaction clips.")
             if time.monotonic() < token.validated_until:
                 return token
@@ -207,15 +245,18 @@ class TwitchChatAuth:
                 "grant_type": "refresh_token", "refresh_token": token.refresh,
             })
             if response.status_code in (400, 401, 403):
-                self._token = None
-                try:
-                    self.path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                self._clear_token()
                 raise TwitchChatError("Twitch chat authorization expired. Connect Twitch chat again in Watchlist.")
             if response.status_code != 200:
                 raise TwitchChatError(f"Twitch could not renew chat authorization (HTTP {response.status_code}).")
-            return self._accept_tokens(_json(response), previous_user=token.user_id)
+            renewed = self._read_tokens(_json(response), user_id=token.user_id)
+            # Persist the rotated refresh token before another request can fail.
+            self._save(renewed)
+            validated = self._validate(renewed.access, renewed.refresh)
+            if validated is None:
+                raise TwitchChatError("The new Twitch chat connection has already expired.")
+            self._token = validated
+            return validated
 
     def revalidate(self, token: ChatToken) -> None:
         with self._lock:

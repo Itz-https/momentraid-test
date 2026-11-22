@@ -392,13 +392,14 @@
     <button class="button" id="twitchChatClose" type="button">Close</button>
   </div>
   <div id="twitchChatCodePanel" hidden>
-    <p>Open Twitch, enter code <strong id="twitchChatCode"></strong>, and allow MomentRaid to read chat.</p>
+    <p id="twitchChatCodeInstructions">Open Twitch, enter code <strong id="twitchChatCode"></strong>, and allow MomentRaid to read chat.</p>
     <div class="actions">
       <a class="button" id="twitchChatLink" target="_blank" rel="noopener noreferrer">Open Twitch</a>
       <button class="button" id="twitchChatFinish" type="button">Finish connection</button>
     </div>
   </div>
   <p class="hint" id="twitchChatMessage" role="status"></p>
+  <button class="button" id="twitchChatRetry" type="button" hidden>Try again</button>
 </dialog>
 <div id="addCreatorPreviewOptions" class="crop-controls" hidden>
   <div class="actions">
@@ -534,8 +535,11 @@
     let result = {};
     try { result = await response.json(); } catch {}
     if (!response.ok) {
-      const message = typeof result.detail === 'string' ? result.detail : `Request failed (HTTP ${response.status}).`;
-      throw new Error(message);
+      if (typeof result?.detail === 'string') throw new Error(result.detail);
+      if (path.startsWith('/api/twitch/chat/') && [502, 504].includes(response.status)) {
+        throw new Error(`The app server connection failed (HTTP ${response.status}). Check that MomentRaid is running, then try again.`);
+      }
+      throw new Error(`Request failed (HTTP ${response.status}).`);
     }
     return result;
   }
@@ -1418,21 +1422,42 @@
 
   const twitchChatDialog = $('twitchChatConnection');
   const twitchChatMessage = $('twitchChatMessage');
+  const twitchChatRetry = $('twitchChatRetry');
 
-  async function openTwitchChatConnection() {
-    if (twitchChatDialog.open) return;
+  function showTwitchChatConnected() {
+    twitchChatDialog.close();
+    notify('Twitch chat connected.');
+    refresh();
+  }
+
+  async function requestTwitchChatConnection() {
     $('twitchChatCodePanel').hidden = true;
-    twitchChatMessage.textContent = 'Getting a Twitch code…';
-    twitchChatDialog.showModal();
+    twitchChatRetry.hidden = true;
+    twitchChatMessage.textContent = 'Checking Twitch chat connection…';
     try {
       const auth = await send('/api/twitch/chat/connect');
-      $('twitchChatCode').textContent = auth.user_code;
-      $('twitchChatLink').href = auth.verification_uri;
+      const showCode = !auth.needs_finish;
+      if (showCode) {
+        if (!auth.user_code || !auth.verification_uri) throw new Error('Could not get a Twitch code. Try again.');
+        $('twitchChatCode').textContent = auth.user_code;
+        $('twitchChatLink').href = auth.verification_uri;
+      }
+      $('twitchChatCodeInstructions').hidden = !showCode;
+      $('twitchChatLink').hidden = !showCode;
       $('twitchChatCodePanel').hidden = false;
-      twitchChatMessage.textContent = 'After approving on Twitch, select Finish connection.';
+      twitchChatMessage.textContent = showCode
+        ? 'After approving on Twitch, select Finish connection.'
+        : 'Twitch approved chat access. Select Finish connection to complete setup.';
     } catch (error) {
       twitchChatMessage.textContent = error.message;
+      twitchChatRetry.hidden = false;
     }
+  }
+
+  function openTwitchChatConnection() {
+    if (twitchChatDialog.open) return;
+    twitchChatDialog.showModal();
+    requestTwitchChatConnection();
   }
 
   for (const form of [addCreator, settingsForm]) {
@@ -1446,18 +1471,19 @@
   }
   addCreator.elements.platform.addEventListener('change', syncQualityOptions);
   $('twitchChatClose').addEventListener('click', () => twitchChatDialog.close());
+  twitchChatRetry.addEventListener('click', requestTwitchChatConnection);
   $('twitchChatFinish').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
+    twitchChatMessage.textContent = 'Finishing Twitch chat connection…';
     try {
       const auth = await send('/api/twitch/chat/finish');
       if (auth.pending) {
-        twitchChatMessage.textContent = 'Twitch is still waiting for approval. Finish on Twitch and try again.';
+        twitchChatMessage.textContent = 'Twitch is still processing. After approving on Twitch, wait a few seconds and try again.';
         return;
       }
-      twitchChatDialog.close();
-      notify('Twitch chat connected.');
-      refresh();
+      if (!auth.connected) throw new Error('Could not confirm the Twitch chat connection. Try Finish connection again.');
+      showTwitchChatConnected();
     } catch (error) {
       twitchChatMessage.textContent = error.message;
     } finally {
