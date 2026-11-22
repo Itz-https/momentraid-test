@@ -63,6 +63,14 @@ def editor_done(client, clip, action):
     pytest.fail("The clip editor task timed out.")
 
 
+def rgb_frame(path, timestamp):
+    data = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-ss", str(timestamp), "-i", str(path), "-frames:v", "1",
+        "-threads:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+    ], timeout=15)
+    return np.frombuffer(data, dtype=np.uint8).reshape(1280, 720, 3)
+
+
 def test_clip_preview_settings_burn_subtitles_and_delete_both_exports(library, monkeypatch):
     client, add = library
     source = add("edit")
@@ -71,28 +79,35 @@ def test_clip_preview_settings_burn_subtitles_and_delete_both_exports(library, m
         "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:v", "libx264", "-threads:v", "2",
         "-c:a", "aac", "-shortest", str(source),
     ], check=True, timeout=15)
-    cue = SubtitleCue(start=.25, end=1.5, text="Final race starts now")
+    cue = SubtitleCue(start=.25, end=.8, text="Final race starts now")
     monkeypatch.setattr(service, "transcribe_clip", lambda path, _: [cue])
     assert client.post("/api/clips/edit/subtitles").status_code == 202
     assert editor_done(client, "edit", "subtitles")["task"]["subtitles"] == [cue.model_dump()]
 
-    edit = {"zoom": .8, "x": 0, "y": 0, "subtitle_position": .30, "subtitles": [cue.model_dump()]}
+    legacy_cue = cue.model_dump(exclude={"color"})
+    colored_cues = [
+        {"start": .8, "end": 1.2, "text": "Ready to race?", "color": "#ffe066"},
+        {"start": 1.2, "end": 1.85, "text": "Let's go!", "color": "#67e8f9"},
+    ]
+    edit = {"zoom": .8, "x": 0, "y": 0, "subtitle_position": .30, "subtitles": [legacy_cue, *colored_cues]}
+    invalid_color = {**edit, "subtitles": [{**legacy_cue, "color": "transparent"}]}
+    assert client.post("/api/clips/edit/editor", json=invalid_color).status_code == 422
     assert client.post("/api/clips/edit/editor", json=edit).status_code == 202
-    assert editor_done(client, "edit", "save")["settings"] == edit
+    assert editor_done(client, "edit", "save")["settings"] == {**edit, "subtitles": [cue.model_dump(), *colored_cues]}
     first = Path(service.library_clip("edit")["edited_path"])
     assert first.is_file()
     assert client.get("/api/clips/edit/video?original=true").content == source.read_bytes()
     assert client.get("/api/clips/edit/download").content == first.read_bytes()
-    data = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-ss", "0.6", "-i", str(first), "-frames:v", "1",
-        "-threads:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
-    ], timeout=15)
-    frame = np.frombuffer(data, dtype=np.uint8).reshape(1280, 720, 3)
+    frame = rgb_frame(first, .6)
     assert frame[640, 10].max() < 50
     assert frame[640, 360, 2] > 190
     white = np.min(frame, axis=2) > 225
     assert white[350:425].sum() > 100
     assert not white[850:].any()
+    red, green, blue = rgb_frame(first, 1.0)[350:425].transpose(2, 0, 1)
+    assert ((red > 215) & (green > 175) & (blue < 155)).sum() > 100
+    red, green, blue = rgb_frame(first, 1.4)[350:425].transpose(2, 0, 1)
+    assert ((red < 165) & (green > 180) & (blue > 185)).sum() > 100
 
     assert client.post("/api/clips/edit/editor", json={"zoom": 1.2}).status_code == 202
     editor_done(client, "edit", "save")

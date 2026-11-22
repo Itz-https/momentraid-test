@@ -200,7 +200,9 @@
     .clip-edit-controls label > span { display: flex; justify-content: space-between; gap: 6px; }
     .clip-edit-player { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center; }
     .subtitle-cues { display: grid; gap: 6px; max-height: 160px; overflow-y: auto; padding-top: 7px; }
-    .subtitle-cues > label { grid-template-columns: 52px minmax(0, 1fr); display: grid; align-items: start; gap: 6px; }
+    .subtitle-cue { display: grid; grid-template-columns: 52px minmax(0, 1fr) 82px; align-items: start; gap: 6px; }
+    .subtitle-cue .button, .subtitle-cue select { min-height: 44px; }
+    .subtitle-cue select { padding-inline: 7px; font-size: 12px; font-weight: 650; }
     .subtitle-cues textarea { min-height: 44px; width: 100%; padding: 5px; resize: vertical; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--text); font: inherit; font-size: 12px; }
     .notice { position: fixed; right: 16px; bottom: 16px; width: max-content; max-width: min(430px, calc(100% - 32px)); padding: 12px; z-index: 5; border: 1px solid #6f4c41; border-radius: 8px; background: #352522; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
     @media (max-width: 920px) {
@@ -465,7 +467,7 @@
         <small class="hint">Drag the subtitle up or down in the preview.</small>
       </label>
       <details id="subtitleTextEditor" hidden>
-        <summary>Edit subtitle text</summary>
+        <summary>Subtitle text and colors</summary>
         <div class="subtitle-cues" id="subtitleCues"></div>
       </details>
       <button class="button primary" type="button" id="saveClipEdit">Save edited MP4</button>
@@ -1421,6 +1423,13 @@
   const editZoom = $('clipEditZoom');
   const editSeek = $('clipEditSeek');
   const editPlay = $('clipEditPlay');
+  const subtitleColors = [
+    ['White', '#ffffff'],
+    ['Yellow', '#ffe066'],
+    ['Cyan', '#67e8f9'],
+    ['Pink', '#f9a8d4'],
+    ['Green', '#86efac'],
+  ];
   let editingClip = '';
   let clipEdit = {};
   let editorSession = 0;
@@ -1436,6 +1445,7 @@
     const cue = clipEdit.subtitles.find(item => item.start <= editVideo.currentTime && editVideo.currentTime < item.end);
     const text = cue?.text || (editVideo.paused && clipEdit.subtitles.length ? 'Subtitle position' : '');
     editCaption.textContent = text;
+    editCaption.style.color = cue?.color || '';
     editCaption.hidden = !text;
   }
 
@@ -1444,7 +1454,8 @@
     const list = $('subtitleCues');
     list.replaceChildren();
     for (const cue of cues) {
-      const row = document.createElement('label');
+      const row = document.createElement('div');
+      row.className = 'subtitle-cue';
       const seek = document.createElement('button');
       seek.className = 'button';
       seek.type = 'button';
@@ -1460,10 +1471,27 @@
         cue.text = text.value;
         drawClipPreview();
       });
-      row.append(seek, text);
+      const color = document.createElement('select');
+      color.setAttribute('aria-label', 'Subtitle color at ' + seek.textContent);
+      for (const [name, value] of subtitleColors) {
+        const option = new Option(name, value);
+        option.style.color = value;
+        color.add(option);
+      }
+      color.value = cue.color || '#ffffff';
+      color.style.color = color.value;
+      color.addEventListener('change', () => {
+        cue.color = color.value;
+        color.style.color = cue.color;
+        editVideo.pause();
+        editVideo.currentTime = cue.start;
+        drawClipPreview();
+      });
+      row.append(seek, text, color);
       list.append(row);
     }
     for (const id of ['subtitleTextEditor', 'subtitlePositionField', 'clearSubtitles']) $(id).hidden = !cues.length;
+    $('subtitleTextEditor').open = cues.length > 0;
     drawClipPreview();
   }
 
@@ -1514,7 +1542,6 @@
     editingClip = clip.id;
     clipEdit = { zoom: 1, x: 0, y: 0, subtitle_position: .76, subtitles: [] };
     $('clipEditName').textContent = clip.title || clip.source_title || clip.creator || 'Highlight';
-    $('subtitleTextEditor').open = false;
     editControls.disabled = true;
     editPlay.disabled = true;
     editSeek.disabled = true;
