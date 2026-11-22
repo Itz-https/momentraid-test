@@ -10,10 +10,12 @@ import app as service
 
 @pytest.mark.parametrize(("platform", "creator", "expected"), [
     ("youtube", "youtube.com/@SomeCreator/live", "@SomeCreator"),
+    ("youtube", "HTTPS://WWW.YOUTUBE.COM/@SomeCreator", "@SomeCreator"),
     ("youtube", "https://www.youtube.com/@%E7%8C%AB%E3%81%AE%E5%AE%B6", "@猫の家"),
     ("youtube", "https://youtu.be/abcdefghijk?t=3", "https://www.youtube.com/watch?v=abcdefghijk"),
     ("youtube", "https://youtube.com/live/abcdefghijk", "https://www.youtube.com/watch?v=abcdefghijk"),
     ("twitch", "twitch.tv/SomeCreator", "somecreator"),
+    ("twitch", "HTTPS://TWITCH.TV/SomeCreator", "somecreator"),
 ])
 def test_parse_supported_creator_links(platform, creator, expected):
     assert service.parse_creator(platform, creator) == expected
@@ -59,6 +61,7 @@ def test_add_youtube_video_watches_its_creator(tmp_path, monkeypatch):
     (None, ("terminal-app", "terminal-secret")),
 ])
 def test_twitch_credential_pair_selection(tmp_path, monkeypatch, file_contents, expected):
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
     monkeypatch.setenv("TWITCH_CLIENT_ID", "terminal-app")
     monkeypatch.setenv("TWITCH_CLIENT_SECRET", "terminal-secret")
     env_file = tmp_path / ".env"

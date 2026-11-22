@@ -2,6 +2,8 @@
 
 Watch Twitch and YouTube creators you have permission to record. MomentRaid opens to **Watchlist** and captures supported broadcasts when it detects them. Preview and download saved vertical highlights in **Clip Library** to post yourself.
 
+![MomentRaid Watchlist showing a sample Twitch capture and its activity timeline](docs/watchlist.jpg)
+
 ## Install
 
 Use Python 3.11 or newer and FFmpeg with `ffprobe` and `libx264`. Install FFmpeg with `brew install ffmpeg` on macOS, `winget install Gyan.FFmpeg` on Windows, or `sudo apt install ffmpeg` on Debian or Ubuntu.
@@ -15,12 +17,22 @@ python app.py
 
 Open the dashboard on the host. For Safari on an iPad, follow the private Codespaces setup. [Local dashboard](http://127.0.0.1:8000) · [iPad quick start](IPAD_QUICKSTART.md)
 
+### Run with Docker
+
+After configuring `.env`, build the image and use a named volume for your watchlist, recordings, and clips.
+
+```sh
+docker build -t momentraid .
+docker run --rm --env-file .env -e MOMENTRAID_HOST=0.0.0.0 -e PORT=8000 \
+  -e MOMENTRAID_DATA_DIR=/data -p 127.0.0.1:8000:8000 -v momentraid-data:/data momentraid
+```
+
 ## Monitor a creator
 
 Copy `.env.example` to `.env`. Set credentials for the platform and restart MomentRaid. Keep your `.env` private.
 
 - **Twitch** — Register a developer app and set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. When both values are set in `.env`, MomentRaid uses that pair during startup. A setup using Codespaces Secrets can leave both entries in `.env` empty. Enter a username or channel URL. MomentRaid checks about every two minutes. [Twitch Developer Console](https://dev.twitch.tv/console/apps)
-- **YouTube** — Enable YouTube Data API v3 and set `YOUTUBE_API_KEY`. Enter an `@handle`, channel ID, channel URL, or a supported YouTube video or live URL. A video link resolves to its creator. Checks run about every 20 minutes per channel, and manual checks count toward your project’s search quota. [Google Cloud Console](https://console.cloud.google.com/) · [YouTube API quota](https://developers.google.com/youtube/v3/determine_quota_cost)
+- **YouTube** — Enable YouTube Data API v3 and set `YOUTUBE_API_KEY`. Enter an `@handle`, channel ID, channel URL, or a supported YouTube video or live URL. A video link resolves to its creator. Google’s default quota is 100 `search.list` calls per project per day in a dedicated quota bucket. At the 20-minute interval, one continuously monitored channel can use about 72 searches a day. Manual checks share that quota. [Google Cloud Console](https://console.cloud.google.com/) · [YouTube API quota](https://developers.google.com/youtube/data/determine_quota_cost)
 
 Open **Watchlist → Add creator**, choose the platform, confirm recording and reuse permission, and select **Start monitoring**. Use **Check now** to check a creator who is already streaming. **Recording** appears after capture receives video. Leave the server running during the stream.
 
@@ -71,14 +83,22 @@ For live captures, MomentRaid uses local audio and motion to shortlist up to 40 
 
 Exports are in `data/clips/`. The saved live video and logs are under `data/recordings/<job_id>/`. Capture starts after detection, so the saved video can begin partway through a broadcast. Check `recorder.log` for capture failures and `live_processing.log` for editing or review errors. Adjust the segment target with `LIVE_SEGMENT_SECONDS` (30–600 seconds) and the storage location with `MOMENTRAID_DATA_DIR`. Optional Telegram alerts require both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 
-Clip Library shows available disk space. The library can hold as many clips as the disk can store. Twitch chat mode can export throughout a broadcast and spaces accepted moments at least 35 seconds apart. Classic auto jobs target up to five clips by default, configurable from one to twelve with `CLIPS_PER_STREAM`. Finished source recordings usually take the most space. Delete them under **Source videos** to free space and keep your exports. An edited clip uses storage for its original and its latest rendered edit. Clips and recordings are retained until you delete them.
+Clip Library shows available disk space. The library can hold as many clips as the disk can store. Twitch chat mode spaces accepted moments at least 35 seconds apart. Classic auto jobs target up to five clips by default, configurable from one to twelve with `CLIPS_PER_STREAM`. Uploads wait in a queue while an upload is being edited. Recording continues while exports wait for the shared render slot.
+
+Finished source recordings usually take the most space. Delete them under **Source videos** to free space and keep your exports. An edited clip stores its original and its latest rendered edit. `MIN_FREE_DISK_MB` defaults to 256 MiB and is checked before uploads, before and during capture, and before joining segments. On startup MomentRaid recovers playable segments from interrupted captures when space permits. It can also recover clips for local-mode jobs with zero prior exports.
+
+Set `DELETE_SOURCE_AFTER_EXPORT=true` in `.env` to automatically remove the source of a completed job once it has a saved clip. The default keeps source recordings.
 
 Activity keeps up to 5,000 recent events in the local SQLite database. The timeline may omit older events or steps recorded while the database was unavailable.
 
-Keep Codespaces port 8000 **Private**. Codespaces can suspend and incur charges. MomentRaid has no login system, so use an authenticated private connection for remote access.
+Keep Codespaces port 8000 **Private**. Codespaces can suspend and incur charges. MomentRaid has no login system, so use an authenticated private connection for remote access. Browser write requests check their origin. For a custom authenticated proxy that rewrites the Host header, set `MOMENTRAID_PUBLIC_ORIGIN` to its exact external origin.
+
+## Development
+
+The test suite stores application data in a temporary directory. GitHub Actions installs FFmpeg and runs the same suite.
 
 ```sh
-python -m pip install -r requirements.txt pytest httpx
+python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 

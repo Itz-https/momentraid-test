@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import BinaryIO
 
@@ -21,6 +22,7 @@ FACE_CAM_PRESETS = ("top-left", "top-right", "bottom-left", "bottom-right")
 REEL_LAYOUTS = ("stack", "overlay")
 FacecamCrop = tuple[float, float, float, float]
 RENDER_TIMEOUT_SECONDS = 900
+RENDER_LOCK = threading.Lock()
 
 
 class ProcessingError(RuntimeError):
@@ -138,11 +140,11 @@ def choose_highlights(energy: list[float], duration: float, count: int = 5,
         candidates.append((start, clip_length, score))
 
     selected = []
-    for start, length, score in sorted(candidates, key=lambda c: c[2], reverse=True):
-        if any(max(0, min(start + length, s + l) - max(start, s)) > .20 * min(length, l)
-               for s, l, _ in selected):
+    for start, seconds, score in sorted(candidates, key=lambda c: c[2], reverse=True):
+        if any(max(0, min(start + seconds, other_start + other_length) - max(start, other_start))
+               > .20 * min(seconds, other_length) for other_start, other_length, _ in selected):
             continue
-        selected.append((round(start, 1), round(length, 1), float(score)))
+        selected.append((round(start, 1), round(seconds, 1), float(score)))
         if len(selected) == count:
             break
     return selected
@@ -334,7 +336,7 @@ def _render_failure(diagnostics: BinaryIO, reason: str) -> ProcessingError:
 
 
 def run_clip_render(command: list[str], output: Path) -> None:
-    with tempfile.TemporaryFile(dir=output.parent) as diagnostics:
+    with RENDER_LOCK, tempfile.TemporaryFile(dir=output.parent) as diagnostics:
         try:
             done = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=diagnostics,
                                   timeout=RENDER_TIMEOUT_SECONDS, cwd=output.parent)

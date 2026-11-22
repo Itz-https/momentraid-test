@@ -1320,7 +1320,7 @@
         cards.set(id, card);
       }
       const title = clip.title || clip.source_title || clip.creator || 'Highlight';
-      const type = clip.montage ? 'Highlight reel' : 'Highlight';
+      const type = clip.montage ? 'Highlight reel' : clip.ordinal ? 'Clip ' + clip.ordinal : 'Highlight';
       const version = clip.edit_version || '';
       const metadata = [clip.creator !== title && clip.creator, type, Number.isFinite(clip.duration) && `${Math.round(clip.duration)} sec`, version && 'Edited'];
       const video = card.querySelector('video');
@@ -1722,6 +1722,7 @@
       no_highlight:'No highlight selected', review_paused:'Gemini paused',
       review_error:'Gemini error', clip_saved:'Clip saved', finishing:'Finishing source',
       finished:'Finished', fallback:'Fallback editor', failed:'Failed',
+      source_recovered:'Source recovered', source_retained_clips:'Source removed',
       warning:'Processing warning', interrupted:'Interrupted', stopped:'Stopped',
       capture_stopped:'Capture stopped', capture_interrupted:'Capture interrupted',
       capture_failed:'Capture failed', capture_active:'Capture in progress',
@@ -1786,7 +1787,7 @@
       ? '<p class="hint job-error">Latest job reported a problem; see its timestamped steps or Activity for details.</p>' : '';
     const chat = channel.chat_reactions ? capture?.chat : null;
     return '<div class="creator-diagnostics">'
-      + '<p class="hint"><b>' + count + ' saved clips</b> · Job: '
+      + '<p class="hint"><b>' + count + (count === 1 ? ' clip exported' : ' clips exported') + '</b> · Job: '
       + escapeHtml(jobStatus) + ' · Last checked: ' + escapeHtml(eventStamp(channel.last_checked)) + '</p>'
       + (chat ? '<p class="hint' + (chat.state === 'error' ? ' job-error' : '') + '"><b>Twitch chat</b> · '
         + escapeHtml(chatStatusText(chat)) + '</p>' : '')

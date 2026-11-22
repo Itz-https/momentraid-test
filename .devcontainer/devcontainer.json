@@ -11,5 +11,5 @@
   "containerEnv": {
     "MOMENTRAID_HOST": "0.0.0.0"
   },
-  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y ffmpeg && pip install -r requirements.txt && pip install pytest httpx"
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y ffmpeg && pip install -r requirements-dev.txt"
 }

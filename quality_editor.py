@@ -13,7 +13,7 @@ from typing import Callable
 
 import requests
 
-from engine import (REEL_LAYOUTS, FacecamCrop, ProcessingError, energy_curve, ffprobe_duration, render_short,
+from engine import (REEL_LAYOUTS, RENDER_LOCK, FacecamCrop, ProcessingError, energy_curve, ffprobe_duration, render_short,
                     validate_facecam_crop, validate_gameplay_crop)
 from montage import score_timeline, select_montage_segments, video_motion_curve
 
@@ -214,10 +214,11 @@ def _live_source_ranges(source: Path, duration: float) -> list[tuple[float, floa
 
 def _run_ffmpeg(args: list[str]) -> None:
     try:
-        result = subprocess.run(
-            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args],
-            capture_output=True, timeout=180,
-        )
+        with RENDER_LOCK:
+            result = subprocess.run(
+                ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args],
+                capture_output=True, timeout=180,
+            )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ProcessingError("Could not prepare the video preview for Gemini.") from exc
     if result.returncode:

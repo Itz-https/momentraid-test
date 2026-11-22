@@ -153,7 +153,7 @@ def recording_size(job, uploads_root: Path, recordings_root: Path) -> int:
 
 
 def delete_recording(connect, uploads_root: Path, recordings_root: Path, job_id: str,
-                     *, capture_active=None) -> dict:
+                     *, capture_active=None, only_with_clips: bool = False) -> dict:
     """Delete the source or partial segments without changing job history or exports."""
     try:
         with closing(connect()) as db, db:
@@ -162,6 +162,12 @@ def delete_recording(connect, uploads_root: Path, recordings_root: Path, job_id:
             if row is None:
                 raise StorageError(404, "Job not found.")
             job = dict(zip(("id", "platform", "status", "recording"), row))
+            if only_with_clips:
+                exports = db.execute("SELECT path,edited_path FROM clips WHERE job_id=?", (job_id,))
+                if job["status"] != "done" or not any(
+                    value and Path(value).is_file() for row in exports for value in row
+                ):
+                    return {"ok": True, "job_id": job_id, "bytes_freed": 0}
             if job["status"] not in TERMINAL_STATUSES or (capture_active and capture_active(job_id)):
                 raise StorageError(409, "Wait for this job to finish before removing the recording.")
             files = set(_recording_files(job, uploads_root, recordings_root))
