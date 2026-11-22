@@ -87,6 +87,9 @@ UPLOAD_PARTS.mkdir(parents=True, exist_ok=True)
 CHUNK_SIZE_LIMIT = 1024 * 1024  # Smaller pieces avoid Codespaces proxy 413
 check_lock = threading.Lock()
 checking_channels: set[str] = set()
+check_workers: dict[str, threading.Thread] = {}
+watcher_wakeup = threading.Event()
+MAX_PARALLEL_CHECKS = 4
 YOUTUBE_CHECK_SECONDS = 20 * 60
 TWITCH_CHECK_SECONDS = 120
 MANUAL_CHECK_SECONDS = 60
@@ -1193,6 +1196,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
 def claim_channel_check(channel_id: str, *, manual: bool, restart: bool = False) -> dict | None:
     """Reserve a fresh check before contacting the provider or starting a worker."""
     with check_lock, connect() as db:
+        if not manual and len(checking_channels) >= MAX_PARALLEL_CHECKS:
+            return None
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM channels WHERE id=?", (channel_id,)).fetchone()
         if row is None:
@@ -1309,9 +1314,11 @@ def perform_channel_check(channel: dict, *, restart: bool = False) -> None:
     channel_id = channel["id"]
     reservation = (channel_id, channel["next_check"])
     show_check = channel.get("manual_check") or not channel.get("last_checked")
-    if show_check:
-        record_activity(channel_id, None, "checking", f"Checking {channel['platform'].title()} for a live broadcast.")
     try:
+        if stop_event.is_set():
+            return
+        if show_check:
+            record_activity(channel_id, None, "checking", f"Checking {channel['platform'].title()} for a live broadcast.")
         live = check_channel(channel)
         if stop_event.is_set():
             return
@@ -1356,23 +1363,56 @@ def perform_channel_check(channel: dict, *, restart: bool = False) -> None:
     finally:
         with check_lock:
             checking_channels.discard(channel_id)
+            check_workers.pop(channel_id, None)
+        watcher_wakeup.set()
 
 
-def run_channel_check(channel_id: str, *, manual: bool = False) -> None:
-    channel = claim_channel_check(channel_id, manual=manual)
-    if channel is not None:
-        perform_channel_check(channel)
+def run_channel_check(channel_id: str, *, manual: bool = False,
+                      restart: bool = False, background: bool = False) -> None:
+    channel = claim_channel_check(channel_id, manual=manual, restart=restart)
+    if channel is None:
+        return
+    if not background:
+        perform_channel_check(channel, restart=restart)
+        return
+
+    try:
+        with check_lock:
+            if stop_event.is_set():
+                checking_channels.discard(channel_id)
+                return
+            worker = threading.Thread(target=perform_channel_check, args=(channel,),
+                                      kwargs={"restart": restart}, daemon=True, name=f"check-{channel_id}")
+            check_workers[channel_id] = worker
+            worker.start()
+    except RuntimeError as exc:
+        with check_lock:
+            checking_channels.discard(channel_id)
+            check_workers.pop(channel_id, None)
+        message = "Could not start a live status check. Try again later."
+        if manual:
+            raise HTTPException(503, message) from exc
+        record_activity(channel_id, None, "check_error", message)
 
 
 def watcher():
     while not stop_event.is_set():
-        due = select("SELECT id FROM channels WHERE active=1 AND rights=1 AND next_check<=? ORDER BY next_check",
-                     (time.time(),))
-        for channel in due:
-            if stop_event.is_set():
-                break
-            run_channel_check(channel["id"])
-        stop_event.wait(15)
+        # Clear before reading the watchlist so additions during a scan wake the next pass.
+        watcher_wakeup.clear()
+        try:
+            due = select("SELECT id FROM channels WHERE active=1 AND rights=1 AND next_check<=? ORDER BY next_check",
+                         (time.time(),))
+            for channel in due:
+                if stop_event.is_set():
+                    break
+                with check_lock:
+                    if len(checking_channels) >= MAX_PARALLEL_CHECKS:
+                        break
+                run_channel_check(channel["id"], background=True)
+        except sqlite3.Error as exc:
+            print(f"Live status checks will retry ({type(exc).__name__}).", file=sys.stderr)
+        if not stop_event.is_set():
+            watcher_wakeup.wait(15)
 
 
 @asynccontextmanager
@@ -1385,10 +1425,13 @@ async def lifespan(_app):
         yield
     finally:
         stop_event.set()
+        watcher_wakeup.set()
+        with check_lock:
+            checks = list(check_workers.values())
         with control_lock:
             recorders = list(capture_threads.values())
         deadline = time.monotonic() + 8
-        for thread in [*recorders, worker]:
+        for thread in [*recorders, worker, *checks]:
             thread.join(timeout=max(0, deadline - time.monotonic()))
 
 
@@ -1438,7 +1481,10 @@ def overview():
                                 status,error,last_live_id,next_check,layout,facecam,quality_ai,
                                 facecam_crop,gameplay_crop,chat_reactions
                          FROM channels ORDER BY rowid DESC""")
+    with check_lock:
+        in_progress = checking_channels.copy()
     for channel in channels:
+        channel["checking"] = channel["id"] in in_progress
         channel["facecam_crop"] = parse_facecam_crop(channel["facecam_crop"])
         channel["gameplay_crop"] = parse_facecam_crop(channel["gameplay_crop"], gameplay=True)
     with connect() as db:
@@ -1589,14 +1635,17 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
             handle = youtube_channel_for_video(handle)
         except RuntimeError as exc:
             raise HTTPException(400, str(exc)) from exc
+    channel_id = uuid.uuid4().hex[:16]
     try:
         modify("""INSERT INTO channels(id,platform,handle,rights,layout,facecam,quality_ai,facecam_crop,
                                        gameplay_crop,chat_reactions)
                   VALUES(?,?,?,1,?,?,?,?,?,?)""",
-               (uuid.uuid4().hex[:16], platform, handle, layout, facecam, int(quality_ai), crop, game,
+               (channel_id, platform, handle, layout, facecam, int(quality_ai), crop, game,
                 int(chat_reactions)))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This creator is already being monitored") from None
+    record_activity(channel_id, None, "monitoring_added", "Creator added to Watchlist.")
+    watcher_wakeup.set()
     return {"ok": True, "creator": handle}
 
 
@@ -1660,39 +1709,59 @@ def preview_live_creator(platform: str, creator: str = Query(max_length=512), re
 
 @app.post("/api/channels/{channel_id}/check")
 def check_now(channel_id: str, restart: bool = Form(False)):
-    channel = claim_channel_check(channel_id, manual=True, restart=restart)
-    try:
-        threading.Thread(target=perform_channel_check, args=(channel,), kwargs={"restart": restart}, daemon=True,
-                         name=f"check-{channel_id}").start()
-    except RuntimeError as exc:
-        with check_lock:
-            checking_channels.discard(channel_id)
-        raise HTTPException(503, "Could not start a status check. Try again later.") from exc
+    run_channel_check(channel_id, manual=True, restart=restart, background=True)
     return {"ok": True, "message": "Checking for a live broadcast to restart capture." if restart
             else "Checking in the background"}
 
 
+def set_channel_monitoring(channel_id: str, active: bool | None = None) -> bool:
+    with check_lock:
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT active FROM channels WHERE id=?", (channel_id,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "Creator is no longer in the Watchlist.")
+            previous = bool(row["active"])
+            active = not previous if active is None else active
+            if active != previous:
+                db.execute("UPDATE channels SET active=?,next_check=0 WHERE id=?", (active, channel_id))
+        if not active:
+            stop_live_jobs_for_channel(channel_id)
+        if active != previous:
+            stage = "resumed" if active else "paused"
+            record_activity(channel_id, None, stage, f"Creator monitoring {stage}.")
+    if active:
+        watcher_wakeup.set()
+    return active
+
+
+def remove_monitored_channel(channel_id: str) -> bool:
+    with check_lock:
+        removed = modify("DELETE FROM channels WHERE id=?", (channel_id,)) > 0
+        stop_live_jobs_for_channel(channel_id)
+    return removed
+
+
+class CreatorAction(BaseModel):
+    channel_id: str = Field(min_length=1)
+    action: Literal["pause", "resume", "remove"]
+
+
+@app.post("/api/channels/actions")
+def control_creator(request: CreatorAction):
+    if request.action == "remove":
+        return {"ok": True, "removed": remove_monitored_channel(request.channel_id)}
+    return {"ok": True, "active": set_channel_monitoring(request.channel_id, request.action == "resume")}
+
+
 @app.post("/api/channels/{channel_id}/toggle")
 def toggle_channel(channel_id: str):
-    changed = modify("UPDATE channels SET active=1-active,next_check=0 WHERE id=?", (channel_id,))
-    if not changed:
-        raise HTTPException(404, "Creator not found")
-    rows = select("SELECT active FROM channels WHERE id=?", (channel_id,))
-    if rows and not rows[0]["active"]:
-        stop_live_jobs_for_channel(channel_id)
-        record_activity(channel_id, None, "paused", "Creator monitoring paused.")
-    elif rows:
-        record_activity(channel_id, None, "resumed", "Creator monitoring resumed.")
-    return {"ok": True, "active": bool(rows and rows[0]["active"])}
+    return {"ok": True, "active": set_channel_monitoring(channel_id)}
 
 
 @app.delete("/api/channels/{channel_id}")
 def delete_channel(channel_id: str):
-    # Pause first, then stop any active recording; leave finished clips alone.
-    modify("UPDATE channels SET active=0 WHERE id=?", (channel_id,))
-    stop_live_jobs_for_channel(channel_id)
-    changed = modify("DELETE FROM channels WHERE id=?", (channel_id,))
-    if not changed:
+    if not remove_monitored_channel(channel_id):
         raise HTTPException(404, "Creator not found")
     return {"ok": True}
 

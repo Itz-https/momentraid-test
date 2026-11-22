@@ -67,6 +67,31 @@ def test_remove_creator_stops_current_recorder_without_erasing_old_clips(client)
     assert service.select("SELECT id FROM clips WHERE job_id=?", (jid,))
 
 
+def test_creator_actions_are_idempotent_and_leave_other_captures_running(client):
+    first, first_job = new_channel_job("first_creator")
+    second, second_job = new_channel_job("second_creator")
+    first_recorder, second_recorder = FakeRecorderProcess(), FakeRecorderProcess()
+    service.register_recorder_process(first_job, first_recorder)
+    service.register_recorder_process(second_job, second_recorder)
+
+    def update(creator, action):
+        return client.post("/api/channels/actions", json={"channel_id": creator, "action": action})
+
+    for _ in range(2):
+        result = update(first, "pause")
+        assert result.status_code == 200, result.text
+        assert not result.json()["active"]
+    assert first_recorder.terminated
+    assert update(first, "remove").json() == {"ok": True, "removed": True}
+    assert update(first, "remove").json() == {"ok": True, "removed": False}
+    missing = update(first, "pause")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "Creator is no longer in the Watchlist."
+    assert not second_recorder.terminated
+    assert service.select("SELECT id,active FROM channels") == [{"id": second, "active": 1}]
+    assert service.select("SELECT status FROM jobs WHERE id=?", (second_job,)) == [{"status": "recording"}]
+
+
 def test_stop_job_pauses_channel_and_stops_recorder(client):
     cid, jid = new_channel_job("creator_three")
     process = FakeRecorderProcess()

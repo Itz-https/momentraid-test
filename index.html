@@ -591,6 +591,7 @@
   let refreshQueued = false;
   let qualityTestPending = false;
   const savedSections = new Map();
+  const creatorChanges = new Set();
 
   function showScreen(moveFocus = false) {
     const requested = document.getElementById(location.hash.slice(1));
@@ -628,12 +629,12 @@
     let result = {};
     try { result = await response.json(); } catch {}
     if (!response.ok) {
-      if (typeof result?.detail === 'string') throw new Error(result.detail);
-      if (Array.isArray(result?.detail) && result.detail[0]?.msg) throw new Error(result.detail[0].msg);
-      if (path.startsWith('/api/twitch/chat/') && [502, 504].includes(response.status)) {
-        throw new Error(`The app server connection failed (HTTP ${response.status}). Check that MomentRaid is running, then try again.`);
+      const detail = typeof result?.detail === 'string' ? result.detail : result?.detail?.[0]?.msg;
+      let message = detail || `Request failed (HTTP ${response.status}).`;
+      if (!detail && path.startsWith('/api/twitch/chat/') && [502, 504].includes(response.status)) {
+        message = `The app server connection failed (HTTP ${response.status}). Check that MomentRaid is running, then try again.`;
       }
-      throw new Error(`Request failed (HTTP ${response.status}).`);
+      throw Object.assign(new Error(message), { status: response.status, detail });
     }
     return result;
   }
@@ -1713,7 +1714,7 @@
 
   function activityName(stage) {
     return ({
-      checking:'Checking live', offline:'Offline', detected:'Live detected',
+      monitoring_added:'Added to Watchlist', checking:'Checking live', offline:'Offline', detected:'Live detected',
       connecting:'Connecting', recording:'Recording',
       segment_ready:'Editing segment', reviewing:'Gemini reviewing', review_retry:'Retrying Gemini', selected:'Highlight selected',
       chat_connected:'Watching Twitch chat', chat_editing:'Checking chat reactions',
@@ -1791,13 +1792,15 @@
         + escapeHtml(chatStatusText(chat)) + '</p>' : '')
       + '<p class="hint"><b>Latest step:</b> '
       + (latest ? escapeHtml(activityName(latest.stage)) + ' — ' + escapeHtml(latest.message)
-        + ' · ' + escapeHtml(eventStamp(latest.created)) : escapeHtml(captureReason || 'Waiting for first event')) + '</p>'
+        + ' · ' + escapeHtml(eventStamp(latest.created))
+        : escapeHtml(captureReason || (channel.active ? 'Waiting for a live status check' : 'Monitoring paused'))) + '</p>'
       + problem
       + '<details><summary>Recent steps with timestamps</summary>' + recent + '</details></div>';
   }
 
   function creatorCard(channel, jobs, timeline) {
     const capture = currentCapture(channel, jobs);
+    const changing = creatorChanges.has(String(channel.id));
     let status = statusNames[channel.status] || channel.status;
     let tone = channel.status === 'error' ? 'error' : '';
     if (!channel.active) {
@@ -1808,6 +1811,8 @@
       tone = capture.capture_started === false ? '' : 'live';
     } else if (['processing', 'stopping'].includes(capture?.status)) {
       status = nextCaptureTitles[capture.status];
+    } else if (channel.status === 'waiting') {
+      status = channel.checking ? 'Checking live' : 'First live check queued';
     } else if (channel.status === 'live') {
       const reason = channel.capture_block_reason;
       status = captureBlockTitles[reason] || nextCaptureTitles[capture?.status] || 'Live detected';
@@ -1828,10 +1833,10 @@
       <span class="state status ${tone}">${escapeHtml(status)}</span>
       <div class="actions">
         ${rowButton('settings', channel.id, 'Clip settings', { label: `Clip settings for ${channel.handle}` })}
-        ${rowButton('check', channel.id, 'Check now', { label: `Check live status for ${channel.handle}`, disabled: !channel.active })}
+        ${rowButton('check', channel.id, 'Check now', { label: `Check live status for ${channel.handle}`, disabled: !channel.active || channel.checking })}
         ${channel.active && channel.can_restart_capture ? rowButton('restart-capture', channel.id, 'Restart capture', { label: `Restart capture for ${channel.handle}` }) : ''}
-        ${rowButton('toggle', channel.id, channel.active ? 'Pause' : 'Resume')}
-        ${rowButton('remove', channel.id, 'Remove')}
+        ${rowButton('toggle', channel.id, channel.active ? 'Pause' : 'Resume', { disabled: changing })}
+        ${rowButton('remove', channel.id, 'Remove', { disabled: changing })}
       </div>
       ${creatorDetail(channel, jobs, capture, timeline)}
     </div>`;
@@ -2160,6 +2165,42 @@
     }
   });
 
+  async function changeCreatorMonitoring(channel, action, card) {
+    if (!channel) {
+      notify('Refreshing Watchlist. Choose the creator again.');
+      refresh();
+      return;
+    }
+    const id = String(channel.id);
+    if (creatorChanges.has(id)) return;
+    const change = action === 'remove' ? 'remove' : channel.active ? 'pause' : 'resume';
+    const confirmation = {
+      pause: 'Pause ' + channel.handle + ' and stop their current capture?',
+      remove: 'Remove ' + channel.handle + ' and stop their current capture?',
+    }[change];
+    if (confirmation && !window.confirm(confirmation)) return;
+
+    creatorChanges.add(id);
+    const buttons = card.querySelectorAll('[data-action="toggle"], [data-action="remove"]');
+    for (const button of buttons) button.disabled = true;
+    try {
+      const result = await sendJson('/api/channels/actions', { channel_id: id, action: change });
+      const message = change === 'remove' ? (result.removed ? 'Creator removed.' : 'Creator was already removed.')
+        : result.active ? 'Creator monitoring resumed.' : 'Creator monitoring paused.';
+      notify(message);
+    } catch (error) {
+      if (error.status === 404 && (!error.detail || error.detail === 'Not Found')) {
+        notify('The creator action could not reach MomentRaid (HTTP 404). Refresh the dashboard and check the running server.');
+      } else {
+        notify(error.message);
+      }
+    } finally {
+      creatorChanges.delete(id);
+      for (const button of buttons) button.disabled = false;
+      refresh();
+    }
+  }
+
   document.addEventListener('click', async (event) => {
     const button = event.target.closest('button[data-action]');
     if (!button || button.disabled) return;
@@ -2169,6 +2210,10 @@
     const encodedId = encodeURIComponent(id);
     if (action === 'settings') {
       if (channel) showSettings(channel);
+      return;
+    }
+    if (action === 'toggle' || action === 'remove') {
+      await changeCreatorMonitoring(channel, action, button.closest('.creator-card'));
       return;
     }
     if (action === 'edit-clip' || action === 'save-clip') {
@@ -2212,21 +2257,15 @@
       path = `/api/jobs/${encodedId}/stop`;
       confirmation = job?.channel_id ? 'Stop this job and pause the creator?' : 'Stop this job?';
       message = 'Stop requested.';
-    } else if (action === 'remove') {
-      path = `/api/channels/${encodedId}`;
-      method = 'DELETE';
-      confirmation = 'Remove this creator and stop their current capture?';
-      message = 'Creator removed.';
     } else if (action === 'restart-capture') {
       if (!channel?.active || !channel.can_restart_capture) return;
       path = `/api/channels/${encodedId}/check`;
       body = new FormData();
       body.set('restart', 'true');
       message = 'Restart requested. Checking whether the broadcast is still live.';
-    } else if (action === 'toggle' || action === 'check') {
-      path = `/api/channels/${encodedId}/${action}`;
-      if (action === 'toggle' && channel?.active) confirmation = 'Pause monitoring and stop any active capture?';
-      message = action === 'check' ? 'Live status check requested.' : 'Monitoring updated.';
+    } else if (action === 'check') {
+      path = `/api/channels/${encodedId}/check`;
+      message = 'Live status check requested.';
     } else {
       return;
     }

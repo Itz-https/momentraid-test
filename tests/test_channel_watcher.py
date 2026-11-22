@@ -3,6 +3,7 @@ import threading
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 import app as service
 
@@ -79,3 +80,36 @@ def test_aliases_share_one_recording_and_at_most_one_retry(watcher, monkeypatch)
 
     assert len(attempts) == 2
     assert attempts[1][1:] == (LIVE["url"], "creator")
+
+
+def test_adding_a_creator_wakes_watcher_during_another_live_check(watcher, monkeypatch):
+    first_check_started = threading.Event()
+    release_first_check = threading.Event()
+    second_capture_started = threading.Event()
+    monkeypatch.setattr(service, "TWITCH_ID", "client")
+    monkeypatch.setattr(service, "TWITCH_SECRET", "secret")
+
+    def check(channel):
+        if channel["handle"] == "creator":
+            first_check_started.set()
+            if not release_first_check.wait(5):
+                raise TimeoutError("First test check was not released")
+            return None
+        return {**LIVE, "id": "second-stream", "url": "https://www.twitch.tv/second"}
+
+    def record(job_id, url, creator):
+        if creator == "second":
+            second_capture_started.set()
+
+    monkeypatch.setattr(service, "check_channel", check)
+    monkeypatch.setattr(service, "record_job", record)
+    with TestClient(service.app) as client:
+        try:
+            assert first_check_started.wait(3)
+            added = client.post("/api/channels", data={"creator": "second", "platform": "twitch", "rights": "true"})
+            assert added.status_code == 200, added.text
+            assert second_capture_started.wait(3), "Second creator was blocked by the first lookup"
+            [job] = service.select("SELECT creator,status FROM jobs")
+            assert job == {"creator": "second", "status": "recording"}
+        finally:
+            release_first_check.set()
