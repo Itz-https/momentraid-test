@@ -40,9 +40,9 @@ MomentRaid uses Streamlink and FFmpeg for capture. YouTube may return `LOGIN_REQ
 
 ## Follow activity and find clips
 
-- **Watchlist → Live activity timeline** shows timestamped checks, capture, editing, and review steps. It refreshes every 12 seconds and displays times in your device’s time zone. Wait for a completed segment before expecting a clip. The default target is about 120 seconds from recording start, and keyframe spacing and processing can add time.
+- **Watchlist → Activity** shows recent capture, clipping, and review updates in your device’s time zone. Open **Earlier updates** for more events. The first clip can appear after a completed segment. The default target is about 120 seconds from recording start, and keyframe spacing and processing can add time.
 - **Clip Library → Clips** previews and downloads 720 × 1280 H.264 MP4s. Each clip shows its saved time and its start in the source recording. Use **Cut list** for individual moments in a reel. **Delete clip** permanently removes the chosen export. **Source videos → Delete source video** removes a finished job’s saved source and keeps its exported clips.
-- Use **Activity** for capture job details and **Stop capture**. Stopping a capture also pauses the creator. To record the same live broadcast again, resume monitoring if paused, then choose **Restart capture** on the creator card. **Pause** and **Remove** in Watchlist stop active captures and keep saved clips.
+- Open **Recording jobs** under **Watchlist → Activity** for job details and **Stop capture**. Stopping a capture also pauses the creator. To record the same live broadcast again, resume monitoring if paused, then choose **Restart capture** on the creator card. **Pause** and **Remove** in Watchlist stop active captures and keep saved clips.
 
 Local editing can process video-only segments and use visual motion to choose clips when a recording has no audio track. This also lets the local fallback edit a saved video-only recording after capture.
 
@@ -50,16 +50,16 @@ Local editing can process video-only segments and use visual motion to choose cl
 
 Select **Save** on a clip to find it later in **Clip Library → Saved**. Use **Select clips** to save, clear saved marks, or delete several clips at once.
 
-Use **Edit clip** to play the vertical preview, zoom, and drag the video into place. Select **Generate subtitles** to transcribe the clip locally with Whisper, or import an SRT with timestamps relative to the clip. The first transcription downloads the speech model. Play the clip to check timing, edit the subtitle text, and drag the subtitles up or down to position them.
+Use **Edit clip** to play the vertical preview and edit subtitles. Select **Generate subtitles** to transcribe the clip locally with Whisper, or import an SRT with timestamps relative to the clip. The first transcription downloads the speech model. Seek to the moment you want, then select **Add subtitle at playhead**. Set each subtitle’s text, color, start, and end times in seconds. Select **Remove** beside a subtitle or **Clear subtitles** to remove them all. Drag the subtitle in the preview to change its height.
 
-Select **Save edited MP4** to render the preview. Subtitle export requires FFmpeg with the `ass` filter. **Download MP4** serves the saved edit, and **Edit clip** opens the original export with its saved settings. To return to the original, reset the framing, clear the subtitles, and save again.
+Select **Save edited MP4** to render the preview. Subtitle export requires FFmpeg with the `ass` filter. **Download MP4** serves the saved edit, and **Edit clip** opens the original export with its saved settings.
 
 ## Frame the facecam and gameplay
 
-1. In **Watchlist → Add creator**, enter a Twitch handle or link. If the creator is live, you can open the drawing area with **Set facecam** on the snapshot. **Refresh live preview** can load a newer snapshot or a YouTube thumbnail, which may show the stream’s cover. You can also choose a **Local reference image or video** with matching framing. For an existing creator, open **Clip settings** and use **Captured frame → Load frame** to sample a saved capture.
+1. In **Watchlist → Add creator**, enter a Twitch handle or link. If the creator is live, you can open the drawing area with **Set facecam** on the snapshot. For an existing creator, open **Clip settings** to load a captured or live frame. Open **Use a saved image or video** if you need a screenshot or recording with the same layout.
 2. Under **Vertical layout**, choose **Stack · large facecam** to fill the top with the facecam and the lower panel with gameplay. **Overlay · small facecam** places the camera in the upper right above a larger game view, with softened gameplay behind both. Use **Full video** for footage without a facecam.
 3. In **Edit crop**, choose **Facecam** and draw a rectangle around the camera. Drag the rectangle to move it or use its lower-right handle to resize. Choose **Gameplay** to optionally frame the game area. **Use full gameplay** clears that selection. Without a gameplay selection, Stack centers the source to fill its game panel and Overlay fits the full source in its main game view.
-4. Check **Vertical clip preview**. Use its zoom controls to resize the selected facecam or gameplay area around its center. Select **Start monitoring** for a new creator or **Save settings** for an existing creator. The settings apply to future clips, including upcoming segments of a running capture.
+4. In **Vertical clip preview**, drag the facecam or gameplay panel to place it. Use a mouse wheel or pinch over either panel to zoom its contents. Select **Start monitoring** for a new creator or **Save settings** for an existing creator. The settings apply to future clips, including upcoming segments of a running capture.
 
 ## Twitch chat reactions
 
@@ -71,13 +71,13 @@ Chat mode clips locally and uses zero Gemini calls. Switch back to **Use Gemini 
 
 ## Optional Gemini review
 
-Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Activity → Gemini review → Connection and model**, **Test connection** checks model access. **Test video review** sends a six-second generated clip and reports which model can analyze it. The video test uses Gemini API quota. [Get a Gemini API key](https://aistudio.google.com/api-keys)
+Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Watchlist → Activity → Gemini setup and status**, **Test connection** checks model access. **Test video review** sends a six-second generated clip and reports which model can analyze it. The video test uses Gemini API quota. [Get a Gemini API key](https://aistudio.google.com/api-keys)
 
 Enable **Use Gemini to help rank highlights** in the creator’s clip settings only with permission to share their footage with Google. API charges and quotas can apply. **Key configured** means the server has a key. **Activity** shows the result of footage review.
 
 For live captures, MomentRaid uses local audio and motion to shortlist up to 40 seconds per completed segment. Gemini reviews those excerpts at one frame per second with audio. If it spots a promising moment, it checks up to 55 continuous seconds around it at two frames per second and chooses the start and end of a **25–45 second Reel**. The cut must keep the setup, action, and payoff. It needs visual evidence and a short quote when speech matters. MomentRaid renders at most one verified clip per segment from the original footage. If the segment has no complete moment in that range, MomentRaid skips it.
 
-`QUALITY_MAX_WINDOWS` defaults to 20 review windows per broadcast. Each window normally uses up to two Gemini calls. MomentRaid retries a transient failure once per call, so a window can use up to four calls. Live review uses Gemini 3.5 Flash-Lite as its default backup. When the backup succeeds, it handles the next requests for that capture for up to five minutes before MomentRaid tries the primary again. Set `QUALITY_FALLBACK_MODEL` to choose another Gemini backup, or set it to an empty value to disable the backup. The Live activity timeline shows retries and review errors. When the window cap is reached, capture continues and Gemini review pauses. Leave the Gemini option unchecked to select clips locally.
+`QUALITY_MAX_WINDOWS` defaults to 20 review windows per broadcast. Each window normally uses up to two Gemini calls. MomentRaid retries a transient failure once per call, so a window can use up to four calls. Live review uses Gemini 3.5 Flash-Lite as its default backup. When the backup succeeds, it handles the next requests for that capture for up to five minutes before MomentRaid tries the primary again. Set `QUALITY_FALLBACK_MODEL` to choose another Gemini backup, or set it to an empty value to disable the backup. **Watchlist → Activity** shows retries and review errors. When the window cap is reached, capture continues and Gemini review pauses. Leave the Gemini option unchecked to select clips locally.
 
 ## Storage and troubleshooting
 

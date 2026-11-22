@@ -55,6 +55,8 @@
     .activity-entry b { font-size: 12px; }
     .activity-entry time { color: var(--muted); font-size: 11px; white-space: nowrap; }
     .activity-entry .hint { grid-column: 1 / -1; }
+    #activity > details { margin-top: 10px; }
+    #activity .row-list { margin-top: 8px; }
 
     main { padding-block: 34px 52px; }
     .screen { display: grid; gap: 16px; }
@@ -149,6 +151,7 @@
     .crop-editor, .crop-controls { display: grid; gap: 9px; }
     .crop-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(58px, 22%); gap: 9px; align-items: start; }
     .crop-workspace.snapshot { grid-template-columns: minmax(0, 1fr); }
+    .crop-workspace.direct-preview { grid-template-columns: minmax(0, 1fr) minmax(160px, 230px); gap: 14px; }
     .crop-workspace.snapshot .crop-output { display: none; }
     .crop-workspace.snapshot .crop-stage { cursor: default; touch-action: auto; }
     .crop-pane-label { margin: 0 0 5px; color: var(--text); font-size: 12px; font-weight: 750; }
@@ -160,6 +163,9 @@
     .crop-stage canvas, .crop-output canvas { display: block; width: 100%; height: auto; }
     .crop-output { color: var(--muted); text-align: center; font-size: 11px; }
     .crop-output canvas { margin-bottom: 4px; border: 1px solid var(--line); border-radius: 6px; }
+    .direct-preview .crop-output canvas { touch-action: none; cursor: grab; user-select: none; }
+    .direct-preview .crop-output canvas:active { cursor: grabbing; }
+    .crop-output .hint { line-height: 1.4; }
     .crop-zoom { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; margin-top: 4px; }
     .crop-zoom .button { padding: 3px 6px; min-height: 30px; }
     .crop-box { --crop-color: var(--accent); position: absolute; border: 2px solid var(--crop-color); box-shadow: 0 0 0 160vmax #090a0c44; cursor: move; }
@@ -180,7 +186,6 @@
     .quality-status-list div { display: grid; grid-template-columns: 77px minmax(0, 1fr); gap: 7px; font-size: 12px; }
     .quality-status-list dt { font-weight: 700; }
     .quality-status-list dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
-    #qualityPanel details { margin-top: 11px; }
     #qualityTestResult { align-self: center; }
     .watch-actions { margin-top: 9px; }
     .watch-actions > details + details { margin-top: 6px; }
@@ -188,20 +193,25 @@
     dialog { width: min(430px, calc(100vw - 24px)); max-height: calc(100% - 24px); padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
     dialog::backdrop { background: #07080bdc; }
     .dialog-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 15px; }
+    #channelSettings { width: min(820px, calc(100vw - 24px)); }
     #clipEditorDialog { width: min(700px, calc(100vw - 24px)); }
     .clip-edit-grid { display: grid; grid-template-columns: minmax(0, 230px) minmax(0, 1fr); gap: 16px; align-items: start; }
     .clip-edit-preview { display: grid; gap: 7px; }
-    .clip-edit-stage { position: relative; container-type: inline-size; overflow: hidden; width: 100%; aspect-ratio: 9 / 16; border: 1px solid var(--line); border-radius: 8px; background: #101018; cursor: move; touch-action: none; }
+    .clip-edit-stage { position: relative; container-type: inline-size; overflow: hidden; width: 100%; aspect-ratio: 9 / 16; border: 1px solid var(--line); border-radius: 8px; background: #101018; }
     .clip-edit-stage video { position: absolute; width: 100%; height: 100%; pointer-events: none; }
-    .clip-edit-caption { position: absolute; left: 50%; width: max-content; max-width: 86%; padding: 2px 5px; border-radius: 4px; background: #0a0a0cb0; color: #fff; transform: translate(-50%, -50%); font-size: 14px; font-size: 5.83cqw; font-weight: 750; line-height: 1.1; text-align: center; white-space: pre-line; overflow-wrap: anywhere; cursor: ns-resize; user-select: none; }
+    .clip-edit-caption { position: absolute; left: 50%; width: max-content; max-width: 86%; padding: 2px 5px; border-radius: 4px; background: #0a0a0cb0; color: #fff; transform: translate(-50%, -50%); font-size: 14px; font-size: 5.83cqw; font-weight: 750; line-height: 1.1; text-align: center; white-space: pre-line; overflow-wrap: anywhere; cursor: ns-resize; user-select: none; touch-action: none; }
     .clip-edit-stage, .clip-edit-controls { min-width: 0; }
     .clip-edit-controls { display: grid; border: 0; padding: 0; margin: 0; gap: 10px; }
     .clip-edit-controls input[type="range"], #clipEditSeek { width: 100%; margin: 0; padding-inline: 0; accent-color: var(--accent); }
     .clip-edit-controls label > span { display: flex; justify-content: space-between; gap: 6px; }
     .clip-edit-player { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center; }
-    .subtitle-cues { display: grid; gap: 6px; max-height: 160px; overflow-y: auto; padding-top: 7px; }
-    .subtitle-cue { display: grid; grid-template-columns: 52px minmax(0, 1fr) 82px; align-items: start; gap: 6px; }
-    .subtitle-cue .button, .subtitle-cue select { min-height: 44px; }
+    .subtitle-cues { display: grid; gap: 8px; max-height: 266px; overflow-y: auto; padding-top: 4px; }
+    .subtitle-cue { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; }
+    .subtitle-line { display: grid; grid-template-columns: minmax(0, 1fr) 82px; align-items: start; gap: 6px; }
+    .subtitle-timing { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; }
+    .subtitle-timing label { min-width: 52px; flex: 1; }
+    .subtitle-timing input[type="number"] { min-height: 32px; padding: 4px 5px; font-size: 12px; }
+    .subtitle-cue select { min-height: 44px; }
     .subtitle-cue select { padding-inline: 7px; font-size: 12px; font-weight: 650; }
     .subtitle-cues textarea { min-height: 44px; width: 100%; padding: 5px; resize: vertical; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--text); font: inherit; font-size: 12px; }
     .notice { position: fixed; right: 16px; bottom: 16px; width: max-content; max-width: min(430px, calc(100% - 32px)); padding: 12px; z-index: 5; border: 1px solid #6f4c41; border-radius: 8px; background: #352522; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
@@ -219,6 +229,8 @@
     @media (max-width: 540px) {
       .clip-edit-grid { grid-template-columns: minmax(0, 1fr); }
       .clip-edit-preview { width: min(100%, 200px); justify-self: center; }
+      .crop-workspace.direct-preview { grid-template-columns: minmax(0, 1fr); }
+      .direct-preview .crop-output { width: min(100%, 210px); justify-self: center; }
     }
     @media (max-width: 380px) {
       .fields { grid-template-columns: 1fr; }
@@ -233,7 +245,6 @@
     <nav aria-label="Workspace">
       <a href="#watch" data-nav="watch" aria-current="page">Watchlist</a>
       <a href="#library" data-nav="library">Clip Library</a>
-      <a href="#activity" data-nav="activity">Activity</a>
     </nav>
     <span id="engine">Checking engine</span>
   </div>
@@ -270,35 +281,6 @@
     <div class="screen-heading"><div><h1 id="recordingsTitle" tabindex="-1">Source videos</h1><p id="recordingTotal">Loading storage…</p></div></div>
     <nav class="library-nav" aria-label="Saved media"><a href="#library">Clips</a><a href="#recordingsPanel" aria-current="page">Source videos</a></nav>
     <div id="recordings" class="row-list"><div class="empty">Loading source videos…</div></div>
-  </section>
-
-  <section class="screen screen-narrow" id="activity" data-screen aria-labelledby="activityTitle" hidden>
-    <div class="screen-heading"><div><h1 id="activityTitle" tabindex="-1">Activity</h1><p>Follow recordings, exports, and Gemini reviews.</p></div></div>
-    <div class="panel" id="qualityPanel">
-      <div class="panel-heading"><h2>Gemini review</h2><span id="qualityConfigured" class="state">Checking settings</span></div>
-      <p class="hint">Gemini scans sampled video and audio for promising moments. For live recordings, it checks the surrounding footage for a 25–45 second Reel with a complete setup, action, and payoff.</p>
-      <dl class="quality-status-list">
-        <div><dt>Latest job</dt><dd id="qualityLatest">Loading review history…</dd></div>
-        <div id="qualityLatestDetail" hidden><dt>Detail</dt><dd id="qualityLatestMessage"></dd></div>
-      </dl>
-      <details class="divider">
-        <summary>Connection and model</summary>
-        <div class="advanced-content">
-          <p class="hint">Model <code id="qualityModel"></code><span id="qualityBackup" hidden> · Backup <code id="qualityBackupModel"></code></span></p>
-          <p class="hint" id="qualitySetup"></p>
-          <p class="hint">Test connection checks the key and model. Test video review sends a six-second generated clip and uses Gemini API quota.</p>
-          <div class="actions">
-            <button class="button" id="qualityTest" type="button" disabled>Test connection</button>
-            <button class="button" id="qualityVideoTest" type="button" disabled>Test video review</button>
-            <span id="qualityTestResult" class="hint" role="status"></span>
-          </div>
-        </div>
-      </details>
-    </div>
-    <div class="panel">
-      <div class="panel-heading"><h2>Recent jobs</h2></div>
-      <div id="jobs" class="row-list"><div class="empty">Loading activity…</div></div>
-    </div>
   </section>
 
   <!-- Keep legacy import form hidden for backwards compatibility with existing saved uploads. -->
@@ -362,7 +344,7 @@
   </section>
 
   <section class="screen" id="watch" data-screen aria-labelledby="watchTitle">
-    <div class="screen-heading"><div><h1 id="watchTitle" tabindex="-1">Live Control Room</h1><p id="watched">Loading creators…</p></div></div>
+    <div class="screen-heading"><div><h1 id="watchTitle" tabindex="-1">Watchlist</h1><p id="watched">Loading creators…</p></div></div>
     <div class="panel">
         <div id="channels" class="row-list"><div class="empty">Loading creators…</div></div>
         <p id="liveTiming" class="hint"></p>
@@ -398,14 +380,33 @@
 
         </div>
     </div>
-    <div class="panel">
-      <div class="panel-heading">
-        <h2>Live activity timeline</h2>
-        <span id="watchActivityCount" class="count">Loading events…</span>
-      </div>
-      <p class="hint">Timestamped checks, recordings, edits, Gemini decisions, and errors. All times are shown in your device's local time zone. Refreshes every 12 seconds.</p>
-      <div id="watchTimeline" class="row-list" style="margin-top:12px"><div class="empty">Waiting for activity…</div></div>
-    </div>
+    <section class="panel" id="activity" aria-labelledby="activityTitle">
+      <div class="panel-heading"><h2 id="activityTitle" tabindex="-1">Activity</h2><span class="count">Local time</span></div>
+      <div id="watchTimeline" class="row-list"><div class="empty">Waiting for activity…</div></div>
+      <details class="divider" id="olderWatchActivity" hidden>
+        <summary id="olderWatchCount">Earlier updates</summary>
+        <div id="olderWatchTimeline" class="row-list"></div>
+      </details>
+      <details class="divider">
+        <summary>Recording jobs</summary>
+        <div id="jobs" class="row-list"><div class="empty">Loading jobs…</div></div>
+      </details>
+      <details class="divider" id="qualityPanel">
+        <summary>Gemini setup and status · <span id="qualityConfigured">Checking settings</span></summary>
+        <dl class="quality-status-list">
+          <div><dt>Latest job</dt><dd id="qualityLatest">Loading review history…</dd></div>
+          <div id="qualityLatestDetail" hidden><dt>Detail</dt><dd id="qualityLatestMessage"></dd></div>
+        </dl>
+        <p class="hint">Model <code id="qualityModel"></code><span id="qualityBackup" hidden> · Backup <code id="qualityBackupModel"></code></span></p>
+        <p class="hint" id="qualitySetup"></p>
+        <p class="hint">Video review tests use a six-second generated clip and Gemini API quota.</p>
+        <div class="actions">
+          <button class="button" id="qualityTest" type="button" disabled>Test connection</button>
+          <button class="button" id="qualityVideoTest" type="button" disabled>Test video review</button>
+          <span id="qualityTestResult" class="hint" role="status"></span>
+        </div>
+      </details>
+    </section>
   </section>
 </main>
 <dialog id="channelSettings" aria-labelledby="channelSettingsTitle">
@@ -441,7 +442,7 @@
   </div>
   <div class="clip-edit-grid">
     <div class="clip-edit-preview">
-      <div class="clip-edit-stage" id="clipEditStage" tabindex="0" aria-label="Vertical preview. Drag or use arrow keys to move the video.">
+      <div class="clip-edit-stage" id="clipEditStage">
         <video id="clipEditVideo" playsinline preload="metadata"></video>
         <span class="clip-edit-caption" id="clipEditCaption" hidden></span>
       </div>
@@ -452,13 +453,10 @@
       </div>
     </div>
     <fieldset class="clip-edit-controls" id="clipEditControls" disabled>
-      <label><span>Zoom <output id="clipEditZoomValue" for="clipEditZoom">100%</output></span>
-        <input id="clipEditZoom" type="range" min="60" max="200" step="1" value="100">
-      </label>
-      <div class="actions"><button class="button" type="button" id="clipEditResetFrame">Reset framing</button></div>
       <div class="actions">
         <button class="button" type="button" id="generateSubtitles">Generate subtitles</button>
         <button class="button" type="button" id="importSubtitles">Import SRT</button>
+        <button class="button" type="button" id="addSubtitle" disabled>Add subtitle at playhead</button>
         <button class="button" type="button" id="clearSubtitles" hidden>Clear subtitles</button>
         <input id="subtitleFile" type="file" accept=".srt,text/plain" hidden>
       </div>
@@ -467,7 +465,7 @@
         <small class="hint">Drag the subtitle up or down in the preview.</small>
       </label>
       <details id="subtitleTextEditor" hidden>
-        <summary>Subtitle text and colors</summary>
+        <summary>Subtitles</summary>
         <div class="subtitle-cues" id="subtitleCues"></div>
       </details>
       <button class="button primary" type="button" id="saveClipEdit">Save edited MP4</button>
@@ -475,6 +473,20 @@
   </div>
   <p class="hint" id="clipEditStatus" role="status"></p>
 </dialog>
+<template id="subtitleCueTemplate">
+  <div class="subtitle-cue">
+    <div class="subtitle-line">
+      <textarea data-subtitle-text rows="2" maxlength="280" placeholder="Subtitle text"></textarea>
+      <select data-subtitle-color></select>
+    </div>
+    <div class="subtitle-timing">
+      <label><span>Start (s)</span><input data-subtitle-start type="number" min="0" step="0.001" inputmode="decimal"></label>
+      <label><span>End (s)</span><input data-subtitle-end type="number" min="0" step="0.001" inputmode="decimal"></label>
+      <button class="button" type="button" data-subtitle-seek>Preview</button>
+      <button class="button danger" type="button" data-subtitle-remove>Remove</button>
+    </div>
+  </div>
+</template>
 <dialog id="twitchChatConnection" aria-labelledby="twitchChatTitle">
   <div class="dialog-header">
     <h2 id="twitchChatTitle">Connect Twitch chat</h2>
@@ -495,7 +507,11 @@
     <button class="button" id="addCreatorLiveRefresh" type="button" hidden>Refresh live preview</button>
   </div>
   <p class="hint" id="addCreatorPreviewStatus" role="status"></p>
-  <label id="addCreatorReferenceField"><span>Local reference image or video</span><input type="file" id="addCreatorReference" accept="image/*,video/*,.mkv"></label>
+  <details id="addCreatorReferenceField" class="divider">
+    <summary>Use a saved image or video</summary>
+    <p class="hint">Use a screenshot or recording with the same stream layout. The file stays in your browser.</p>
+    <input type="file" id="addCreatorReference" aria-label="Saved stream image or video" accept="image/*,video/*,.mkv">
+  </details>
 </div>
 <div id="creatorPreviewOptions" class="crop-controls" hidden>
   <div class="preview-controls">
@@ -508,13 +524,18 @@
     <button class="button" id="creatorLoadFrame" type="button">Load frame</button>
   </div>
   <div class="actions"><button class="button" id="creatorLiveRefresh" type="button">Refresh live preview</button></div>
-  <label><span>Local reference image or video</span><input type="file" id="creatorReference" accept="image/*,video/*,.mkv"></label>
   <p class="hint" id="creatorPreviewStatus" role="status"></p>
+  <details id="creatorReferenceField" class="divider">
+    <summary>Use a saved image or video</summary>
+    <p class="hint">Use a screenshot or recording with the same stream layout. The file stays in your browser.</p>
+    <input type="file" id="creatorReference" aria-label="Saved stream image or video" accept="image/*,video/*,.mkv">
+  </details>
 </div>
 <template id="facecamCropTemplate">
   <div class="crop-editor">
     <input type="hidden" name="facecam_crop" data-crop-value>
     <input type="hidden" name="gameplay_crop" data-crop-gameplay-value disabled>
+    <input type="hidden" name="panel_offsets" data-crop-offsets disabled>
     <div class="crop-controls">
       <div class="crop-area" data-crop-areas role="group" aria-label="Crop area" hidden>
         <span class="hint">Edit crop</span>
@@ -534,6 +555,7 @@
         <div class="crop-output">
           <p class="crop-pane-label">Vertical clip preview</p>
           <canvas width="144" height="256" role="img" aria-label="Vertical composition showing facecam and gameplay" data-crop-output></canvas>
+          <p class="hint" data-crop-gestures hidden>Drag a panel to move it. Scroll or pinch on a panel to zoom its contents.</p>
           <div class="crop-zoom" data-crop-zoom hidden>
             <button class="button" type="button" data-crop-zoom-out aria-label="Zoom out the selected area" title="Zoom out">−</button>
             <button class="button" type="button" data-crop-zoom-in aria-label="Zoom in on the selected area" title="Zoom in">+</button>
@@ -547,6 +569,7 @@
       <div class="actions" data-crop-actions hidden>
         <button class="button" data-crop-begin type="button">Start with rectangle</button>
         <button class="button" data-crop-clear type="button" hidden>Clear selection</button>
+        <button class="button" data-crop-reset-placement type="button" hidden>Reset placement</button>
       </div>
       <div data-crop-source-options></div>
     </div>
@@ -590,7 +613,7 @@
 
   let overview = { channels: [], jobs: [], clips: [], config: {} };
   let noticeTimer;
-  let refreshing = false;
+  let refreshing = null;
   let refreshQueued = false;
   let qualityTestPending = false;
   const savedSections = new Map();
@@ -605,7 +628,10 @@
       if (link.dataset.nav === activeNav) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
-    if (moveFocus) {
+    if (requested === $('activity')) {
+      requested.scrollIntoView();
+      if (moveFocus) $('activityTitle').focus({ preventScroll: true });
+    } else if (moveFocus) {
       window.scrollTo(0, 0);
       screen.querySelector('h1').focus({ preventScroll: true });
     }
@@ -671,12 +697,15 @@
   const facecamLayout = (layout) => layout === 'split' || reelLayout(layout);
   const validCrop = (value) => Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) ? [...value] : null;
 
+  const cropArrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
   class FacecamCropEditor {
-    constructor(root, emptyMessage) {
+    constructor(root, emptyMessage, allowPlacement = false) {
       root.append($('facecamCropTemplate').content.cloneNode(true));
       const select = (name) => root.querySelector(`[data-crop-${name}]`);
       this.value = select('value');
       this.gameplayValue = select('gameplay-value');
+      this.offsetsValue = select('offsets');
       this.areas = select('areas');
       this.areaButtons = this.areas.querySelectorAll('[data-crop-area]');
       this.sourceOptions = select('source-options');
@@ -686,6 +715,7 @@
       this.label = select('label');
       this.sourceCanvas = select('source');
       this.outputCanvas = select('output');
+      this.gestures = select('gestures');
       this.zoomTools = select('zoom');
       this.zoomOut = select('zoom-out');
       this.zoomIn = select('zoom-in');
@@ -697,9 +727,14 @@
       this.actions = select('actions');
       this.begin = select('begin');
       this.clear = select('clear');
+      this.resetPlacement = select('reset-placement');
       this.emptyMessage = emptyMessage;
+      this.allowPlacement = allowPlacement;
       this.media = null;
       this.crops = { facecam: null, gameplay: null };
+      this.offsets = {};
+      this.previewPointers = new Map();
+      this.previewGesture = null;
       this.area = 'facecam';
       this.layout = 'split';
       this.drag = null;
@@ -708,6 +743,7 @@
         button.addEventListener('click', () => {
           this.area = button.dataset.cropArea;
           this.drag = null;
+          this.cancelPreviewGesture();
           this.render();
         });
       }
@@ -729,6 +765,32 @@
         this.setCrop(null);
         (this.media ? this.begin : this.sourceOptions.querySelector('button, input'))?.focus();
       });
+      if (allowPlacement) {
+        this.outputCanvas.width = 288;
+        this.outputCanvas.height = 512;
+        this.outputCanvas.addEventListener('pointerdown', (event) => this.startPreviewGesture(event));
+        this.outputCanvas.addEventListener('pointermove', (event) => this.movePreviewGesture(event));
+        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+          this.outputCanvas.addEventListener(type, (event) => {
+            if (this.previewPointers.delete(event.pointerId)) this.rememberPreviewGesture();
+          });
+        }
+        this.outputCanvas.addEventListener('wheel', (event) => {
+          if (!this.canArrange || !event.deltaY) return;
+          const area = this.hitPanel(this.previewPoint(event));
+          if (!area) return;
+          event.preventDefault();
+          this.area = area;
+          const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+          this.zoomCrop(Math.exp(clamp(delta, -150, 150) * .003));
+        }, { passive: false });
+        this.outputCanvas.addEventListener('keydown', (event) => this.adjustPreviewWithKeyboard(event));
+        this.resetPlacement.addEventListener('click', () => {
+          this.offsets = {};
+          this.render();
+          this.outputCanvas.focus({ preventScroll: true });
+        });
+      }
       this.drawFrame = () => this.updateFrame();
       this.render();
     }
@@ -737,19 +799,27 @@
 
     get activeCrop() { return this.crops[this.area]; }
 
+    get canArrange() { return this.allowPlacement && this.media && reelLayout(this.layout); }
+
     setCrop(value) {
       this.crops[this.area] = validCrop(value);
       this.render();
     }
 
-    setCrops(facecam = null, gameplay = null) {
+    setCrops(facecam = null, gameplay = null, offsets = null) {
       this.crops = { facecam: validCrop(facecam), gameplay: validCrop(gameplay) };
+      this.offsets = { ...offsets };
       this.area = 'facecam';
       this.drag = null;
+      this.cancelPreviewGesture();
       this.render();
     }
 
     setLayout(layout) {
+      if (this.layout !== layout) {
+        this.offsets = {};
+        this.cancelPreviewGesture();
+      }
       this.layout = layout;
       this.drawing = facecamLayout(layout);
       if (!reelLayout(layout)) this.area = 'facecam';
@@ -783,6 +853,7 @@
       this.media?.removeEventListener('seeked', this.drawFrame);
       this.media = null;
       this.drag = null;
+      this.cancelPreviewGesture();
       this.sourceMessage = message;
       this.render();
     }
@@ -830,20 +901,110 @@
     }
 
     zoomCrop(ratio) {
-      const [x, y, width, height] = this.activeCrop || [0, 0, 1, 1];
+      this.setCrop(this.scaledCrop(this.activeCrop, ratio));
+    }
+
+    scaledCrop(crop, ratio) {
+      const [x, y, width, height] = crop || [0, 0, 1, 1];
       const factor = clamp(ratio, Math.min(1, .005 / Math.min(width, height)), 1 / Math.max(width, height));
+      if (factor === 1) return crop;
       const w = width * factor;
       const h = height * factor;
-      this.setCrop([clamp(x + (width - w) / 2, 0, 1 - w), clamp(y + (height - h) / 2, 0, 1 - h), w, h]);
+      return [clamp(x + (width - w) / 2, 0, 1 - w), clamp(y + (height - h) / 2, 0, 1 - h), w, h];
     }
 
     adjustWithKeyboard(event) {
-      const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-      const offset = offsets[event.key];
+      const offset = cropArrows[event.key];
       if (!offset || !this.media || !this.activeCrop) return;
       event.preventDefault();
       const step = event.shiftKey ? 0.05 : 0.01;
       this.moveCrop(this.activeCrop, offset[0] * step, offset[1] * step, event.target === this.resize);
+    }
+
+    previewPoint(event) {
+      const bounds = this.outputCanvas.getBoundingClientRect();
+      return [(event.clientX - bounds.left) / bounds.width * this.outputCanvas.width,
+              (event.clientY - bounds.top) / bounds.height * this.outputCanvas.height];
+    }
+
+    hitPanel([x, y]) {
+      for (const area of this.crop ? ['facecam', 'gameplay'] : ['gameplay']) {
+        const [left, top, width, height] = this.panelBounds(area);
+        if (x >= left && x <= left + width && y >= top && y <= top + height) return area;
+      }
+      return null;
+    }
+
+    previewMotion() {
+      const [first, second] = this.previewPointers.values();
+      if (!first) return null;
+      if (!second) return { point: first, distance: 0 };
+      return {
+        point: [(first[0] + second[0]) / 2, (first[1] + second[1]) / 2],
+        distance: Math.hypot(first[0] - second[0], first[1] - second[1]),
+      };
+    }
+
+    rememberPreviewGesture() {
+      const motion = this.previewMotion();
+      this.previewGesture = motion && { ...motion, crop: this.activeCrop, offsets: this.offsets[this.area] || [0, 0] };
+    }
+
+    cancelPreviewGesture() {
+      this.previewPointers.clear();
+      this.previewGesture = null;
+    }
+
+    startPreviewGesture(event) {
+      if (!this.canArrange || event.button !== 0 || this.previewPointers.size >= 2) return;
+      const point = this.previewPoint(event);
+      if (!this.previewPointers.size) {
+        const area = this.hitPanel(point);
+        if (!area) return;
+        this.area = area;
+        this.outputCanvas.focus({ preventScroll: true });
+      }
+      this.previewPointers.set(event.pointerId, point);
+      this.outputCanvas.setPointerCapture(event.pointerId);
+      this.rememberPreviewGesture();
+      this.render();
+      event.preventDefault();
+    }
+
+    movePreviewGesture(event) {
+      if (!this.previewPointers.has(event.pointerId)) return;
+      this.previewPointers.set(event.pointerId, this.previewPoint(event));
+      const start = this.previewGesture;
+      const current = this.previewMotion();
+      if (start.distance && current.distance) {
+        this.crops[this.area] = this.scaledCrop(start.crop, start.distance / current.distance);
+      }
+      this.movePanel(current.point[0] - start.point[0], current.point[1] - start.point[1], start.offsets);
+    }
+
+    movePanel(dx, dy, offset = this.offsets[this.area] || [0, 0]) {
+      const [x, y, w, h] = this.panelBounds(this.area, false);
+      const { width, height } = this.outputCanvas;
+      const marginX = w / 10;
+      const marginY = h / 10;
+      const nextX = clamp(offset[0] + dx / width, (marginX - w - x) / width, (width - marginX - x) / width);
+      const nextY = clamp(offset[1] + dy / height, (marginY - h - y) / height, (height - marginY - y) / height);
+      if (nextX || nextY) this.offsets[this.area] = [nextX, nextY];
+      else delete this.offsets[this.area];
+      this.render();
+    }
+
+    adjustPreviewWithKeyboard(event) {
+      if (!this.canArrange || (this.area === 'facecam' && !this.crop)) return;
+      const move = cropArrows[event.key];
+      if (move) {
+        event.preventDefault();
+        const step = event.shiftKey ? 12 : 3;
+        this.movePanel(move[0] * step, move[1] * step);
+      } else if (['+', '=', '-'].includes(event.key)) {
+        event.preventDefault();
+        this.zoomCrop(event.key === '-' ? 1.12 : 1 / 1.12);
+      }
     }
 
     updateFrame() {
@@ -857,21 +1018,47 @@
       this.drawOutput();
     }
 
+    sourceRegion([x, y, width, height]) {
+      const frame = this.sourceCanvas;
+      return [x * frame.width, y * frame.height, width * frame.width, height * frame.height];
+    }
+
+    fittedPanel([, , sw, sh], top, panelHeight) {
+      const width = this.outputCanvas.width;
+      const scale = Math.min(width / sw, panelHeight / sh);
+      const dw = sw * scale;
+      const dh = sh * scale;
+      return [(width - dw) / 2, top + (panelHeight - dh) / 2, dw, dh];
+    }
+
+    panelBounds(area, placed = true) {
+      const { width, height } = this.outputCanvas;
+      const unit = width / 720;
+      let panel;
+      if (this.layout === 'stack') {
+        const divider = 540 * unit;
+        panel = area === 'facecam' ? [0, 0, width, divider] : [0, divider, width, height - divider];
+      } else if (area === 'facecam') {
+        panel = [398 * unit, 96 * unit, 284 * unit, 200 * unit];
+      } else {
+        panel = this.fittedPanel(this.sourceRegion(this.crops.gameplay || [0, 0, 1, 1]), 462 * unit, 588 * unit);
+      }
+      const offset = placed && this.offsets[area];
+      if (offset) {
+        panel[0] += width * offset[0];
+        panel[1] += height * offset[1];
+      }
+      return panel;
+    }
+
     drawOutput() {
       const frame = this.sourceCanvas;
       const output = this.outputCanvas;
       const context = output.getContext('2d');
       context.fillStyle = '#101018';
       context.fillRect(0, 0, output.width, output.height);
-      const sourceRegion = ([x, y, width, height]) => [x * frame.width, y * frame.height, width * frame.width, height * frame.height];
-      const camera = this.crop ? sourceRegion(this.crop) : null;
-      const gameplay = sourceRegion(this.crops.gameplay || [0, 0, 1, 1]);
-      const drawFit = ([sx, sy, sw, sh], top, panelHeight) => {
-        const scale = Math.min(output.width / sw, panelHeight / sh);
-        const dw = sw * scale;
-        const dh = sh * scale;
-        context.drawImage(frame, sx, sy, sw, sh, (output.width - dw) / 2, top + (panelHeight - dh) / 2, dw, dh);
-      };
+      const camera = this.crop ? this.sourceRegion(this.crop) : null;
+      const gameplay = this.sourceRegion(this.crops.gameplay || [0, 0, 1, 1]);
       const drawCover = ([sx, sy, sw, sh], dx, dy, dw, dh) => {
         const scale = Math.max(dw / sw, dh / sh);
         const width = dw / scale;
@@ -880,17 +1067,16 @@
       };
       const unit = output.width / 720;
       if (this.layout === 'stack') {
-        const divider = 540 * unit;
-        if (camera) drawCover(camera, 0, 0, output.width, divider);
-        drawCover(gameplay, 0, divider, output.width, output.height - divider);
+        drawCover(gameplay, ...this.panelBounds('gameplay'));
+        if (camera) drawCover(camera, ...this.panelBounds('facecam'));
       } else if (this.layout === 'overlay') {
         context.save();
-        context.filter = 'blur(4px) brightness(.60)';
+        context.filter = 'blur(' + 20 * unit + 'px) brightness(.60)';
         drawCover(gameplay, 0, 0, output.width, output.height);
         context.restore();
-        drawFit(gameplay, 462 * unit, 588 * unit);
+        context.drawImage(frame, ...gameplay, ...this.panelBounds('gameplay'));
         if (camera) {
-          const rectangle = [398 * unit, 96 * unit, 284 * unit, 200 * unit];
+          const rectangle = this.panelBounds('facecam');
           context.save();
           context.beginPath();
           if (context.roundRect) context.roundRect(...rectangle, 26 * unit);
@@ -900,22 +1086,32 @@
           context.restore();
         }
       } else {
-        if (camera) drawFit(camera, 27, 69);
-        drawFit(sourceRegion([0, 0, 1, 1]), 96, 112);
+        if (camera) context.drawImage(frame, ...camera, ...this.fittedPanel(camera, 135 * unit, 345 * unit));
+        const full = this.sourceRegion([0, 0, 1, 1]);
+        context.drawImage(frame, ...full, ...this.fittedPanel(full, 480 * unit, 560 * unit));
       }
     }
 
     render() {
       const gameplay = this.area === 'gameplay';
       const crop = this.activeCrop;
+      const arrange = Boolean(this.canArrange);
       const area = gameplay ? 'gameplay' : 'facecam';
       this.value.value = this.crop ? JSON.stringify(this.crop) : '';
       this.gameplayValue.disabled = !reelLayout(this.layout);
       this.gameplayValue.value = this.crops.gameplay ? JSON.stringify(this.crops.gameplay) : '';
+      this.offsetsValue.disabled = !this.allowPlacement || !reelLayout(this.layout);
+      this.offsetsValue.value = JSON.stringify(this.offsets);
       this.areas.hidden = !reelLayout(this.layout) || (!this.media && !this.crops.gameplay);
       for (const button of this.areaButtons) button.setAttribute('aria-pressed', String(button.dataset.cropArea === this.area));
       this.workspace.hidden = !this.media;
       this.workspace.classList.toggle('snapshot', !this.drawing);
+      this.workspace.classList.toggle('direct-preview', arrange);
+      this.outputCanvas.tabIndex = arrange ? 0 : -1;
+      this.outputCanvas.setAttribute('aria-label', arrange
+        ? 'Vertical clip preview. Select Facecam or Gameplay, then use arrow keys to move it and plus or minus to zoom.'
+        : 'Vertical composition showing facecam and gameplay');
+      this.gestures.hidden = !arrange;
       this.label.textContent = this.drawing ? 'Draw on this image' : 'Live preview';
       this.help.hidden = !this.drawing;
       this.seekField.hidden = !this.drawing || !(this.media instanceof HTMLVideoElement) || !Number.isFinite(this.media.duration);
@@ -927,7 +1123,8 @@
       this.begin.hidden = !this.media || Boolean(crop);
       this.clear.hidden = !crop;
       this.clear.textContent = gameplay ? 'Use full gameplay' : 'Clear selection';
-      this.zoomTools.hidden = !this.media || !this.drawing || (!gameplay && !crop);
+      this.resetPlacement.hidden = this.offsetsValue.disabled || !Object.keys(this.offsets).length;
+      this.zoomTools.hidden = arrange || !this.media || !this.drawing || (!gameplay && !crop);
       this.zoomOut.disabled = !crop || Math.max(crop[2], crop[3]) >= .9999;
       this.zoomIn.disabled = Boolean(crop && Math.min(crop[2], crop[3]) <= .005);
       this.zoomOut.setAttribute('aria-label', 'Zoom out ' + area);
@@ -958,11 +1155,13 @@
   );
   const addCreatorCrop = new FacecamCropEditor(
     $('addCreatorCropEditor'),
-    'Choose a reference from this creator’s stream to mark the facecam.',
+    'Load a stream frame to mark the facecam.',
+    true,
   );
   const creatorCrop = new FacecamCropEditor(
     $('creatorCropEditor'),
-    'Load a captured frame or choose a local reference.',
+    'Load a live or captured frame to mark the facecam.',
+    true,
   );
   addCreatorCrop.sourceOptions.append($('addCreatorPreviewOptions'));
   $('addCreatorPreviewOptions').hidden = false;
@@ -1070,7 +1269,7 @@
   async function previewBlob(path, signal) {
     const response = await fetch(path, { cache: 'no-store', signal });
     if (response.ok) return response.blob();
-    let message = 'Could not load a preview. Choose a local reference image or video.';
+    let message = 'Could not load a preview. Use a saved image or video to set framing.';
     try { message = (await response.json()).detail || message; } catch {}
     const error = new Error(message);
     error.status = response.status;
@@ -1117,6 +1316,7 @@
     addCreatorPreview.clear();
     addCreatorCrop.setCrops();
     $('addCreatorReference').value = '';
+    $('addCreatorReferenceField').open = false;
     if (target?.platform === 'twitch') {
       $('addCreatorPreviewStatus').textContent = 'Checking for a live preview…';
       addPreviewTimer = setTimeout(loadAddCreatorLive, 650);
@@ -1420,9 +1620,9 @@
   const editPosition = $('subtitlePosition');
   const editControls = $('clipEditControls');
   const editStatus = $('clipEditStatus');
-  const editZoom = $('clipEditZoom');
   const editSeek = $('clipEditSeek');
   const editPlay = $('clipEditPlay');
+  const addSubtitleButton = $('addSubtitle');
   const subtitleColors = [
     ['White', '#ffffff'],
     ['Yellow', '#ffe066'],
@@ -1438,8 +1638,6 @@
 
   function drawClipPreview() {
     editVideo.style.transform = 'translate(' + clipEdit.x * 100 + '%, ' + clipEdit.y * 100 + '%) scale(' + clipEdit.zoom + ')';
-    editZoom.value = String(Math.round(clipEdit.zoom * 100));
-    $('clipEditZoomValue').textContent = editZoom.value + '%';
     editPosition.value = String(Math.round(clipEdit.subtitle_position * 100));
     editCaption.style.top = (clipEdit.subtitle_position * 100) + '%';
     const cue = clipEdit.subtitles.find(item => item.start <= editVideo.currentTime && editVideo.currentTime < item.end);
@@ -1449,30 +1647,31 @@
     editCaption.hidden = !text;
   }
 
+  function previewSubtitle(cue) {
+    editVideo.pause();
+    if (Number.isFinite(cue.start) && cue.start >= 0) editVideo.currentTime = cue.start;
+    drawClipPreview();
+  }
+
   function setClipSubtitles(cues) {
     clipEdit.subtitles = cues;
     const list = $('subtitleCues');
     list.replaceChildren();
-    for (const cue of cues) {
-      const row = document.createElement('div');
-      row.className = 'subtitle-cue';
-      const seek = document.createElement('button');
-      seek.className = 'button';
-      seek.type = 'button';
-      seek.textContent = formatOffset(cue.start);
-      seek.setAttribute('aria-label', 'Go to subtitle at ' + seek.textContent);
-      seek.addEventListener('click', () => { editVideo.currentTime = cue.start; });
-      const text = document.createElement('textarea');
+    for (const [index, cue] of cues.entries()) {
+      const row = $('subtitleCueTemplate').content.firstElementChild.cloneNode(true);
+      const label = 'Subtitle ' + (index + 1);
+      const seek = row.querySelector('[data-subtitle-seek]');
+      seek.setAttribute('aria-label', 'Preview ' + label.toLowerCase());
+      seek.addEventListener('click', () => previewSubtitle(cue));
+      const text = row.querySelector('[data-subtitle-text]');
       text.value = cue.text;
-      text.maxLength = 280;
-      text.rows = 2;
-      text.setAttribute('aria-label', 'Subtitle at ' + seek.textContent);
+      text.setAttribute('aria-label', label + ' text');
       text.addEventListener('input', () => {
         cue.text = text.value;
         drawClipPreview();
       });
-      const color = document.createElement('select');
-      color.setAttribute('aria-label', 'Subtitle color at ' + seek.textContent);
+      const color = row.querySelector('[data-subtitle-color]');
+      color.setAttribute('aria-label', label + ' color');
       for (const [name, value] of subtitleColors) {
         const option = new Option(name, value);
         option.style.color = value;
@@ -1483,11 +1682,24 @@
       color.addEventListener('change', () => {
         cue.color = color.value;
         color.style.color = cue.color;
-        editVideo.pause();
-        editVideo.currentTime = cue.start;
-        drawClipPreview();
+        previewSubtitle(cue);
       });
-      row.append(seek, text, color);
+      for (const time of ['start', 'end']) {
+        const input = row.querySelector('[data-subtitle-' + time + ']');
+        input.setAttribute('aria-label', label + ' ' + time + ' (seconds)');
+        input.value = Number.isFinite(cue[time]) ? String(cue[time]) : '';
+        input.addEventListener('input', () => {
+          cue[time] = input.valueAsNumber;
+          drawClipPreview();
+        });
+      }
+      const remove = row.querySelector('[data-subtitle-remove]');
+      remove.setAttribute('aria-label', 'Remove ' + label.toLowerCase());
+      remove.addEventListener('click', () => {
+        setClipSubtitles(cues.filter((item) => item !== cue));
+        const next = list.children[Math.min(index, list.children.length - 1)];
+        (next?.querySelector('[data-subtitle-remove]') || addSubtitleButton).focus();
+      });
       list.append(row);
     }
     for (const id of ['subtitleTextEditor', 'subtitlePositionField', 'clearSubtitles']) $(id).hidden = !cues.length;
@@ -1545,6 +1757,7 @@
     editControls.disabled = true;
     editPlay.disabled = true;
     editSeek.disabled = true;
+    addSubtitleButton.disabled = true;
     editSeek.value = '0';
     $('clipEditTime').textContent = '0:00';
     editStatus.textContent = 'Loading clip…';
@@ -1610,6 +1823,7 @@
     editPlay.disabled = false;
     editSeek.max = editVideo.duration;
     editSeek.disabled = !Number.isFinite(editVideo.duration);
+    addSubtitleButton.disabled = editSeek.disabled || editVideo.duration <= 0;
   });
   editVideo.addEventListener('error', () => {
     if (clipEditorDialog.open) editStatus.textContent = 'Could not load the original clip for preview.';
@@ -1628,50 +1842,26 @@
     else editVideo.pause();
   });
   editSeek.addEventListener('input', () => { editVideo.currentTime = Number(editSeek.value); });
-  editZoom.addEventListener('input', () => {
-    clipEdit.zoom = Number(editZoom.value) / 100;
-    drawClipPreview();
-  });
-  $('clipEditResetFrame').addEventListener('click', () => {
-    Object.assign(clipEdit, { zoom: 1, x: 0, y: 0 });
-    drawClipPreview();
-  });
   editPosition.addEventListener('input', () => {
     clipEdit.subtitle_position = Number(editPosition.value) / 100;
     drawClipPreview();
   });
-  editStage.addEventListener('pointerdown', (event) => {
+  editCaption.addEventListener('pointerdown', (event) => {
     if (editControls.disabled || !event.isPrimary || event.button !== 0) return;
-    const bounds = editStage.getBoundingClientRect();
-    editDrag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, bounds,
-                 x: clipEdit.x, y: clipEdit.y, position: clipEdit.subtitle_position,
-                 captions: editCaption.contains(event.target) };
-    editStage.setPointerCapture(event.pointerId);
+    editDrag = { id: event.pointerId, startY: event.clientY, height: editStage.getBoundingClientRect().height,
+                 position: clipEdit.subtitle_position };
+    editCaption.setPointerCapture(event.pointerId);
     event.preventDefault();
   });
-  function moveClipPreview(event) {
+  function moveSubtitlePosition(event) {
     if (!editDrag || editDrag.id !== event.pointerId) return;
-    const dx = (event.clientX - editDrag.startX) / editDrag.bounds.width;
-    const dy = (event.clientY - editDrag.startY) / editDrag.bounds.height;
-    if (editDrag.captions) clipEdit.subtitle_position = clamp(editDrag.position + dy, .10, .90);
-    else {
-      clipEdit.x = clamp(editDrag.x + dx, -.5, .5);
-      clipEdit.y = clamp(editDrag.y + dy, -.5, .5);
-    }
+    const dy = (event.clientY - editDrag.startY) / editDrag.height;
+    clipEdit.subtitle_position = clamp(editDrag.position + dy, .10, .90);
     drawClipPreview();
   }
-  editStage.addEventListener('pointermove', moveClipPreview);
-  editStage.addEventListener('pointerup', moveClipPreview);
-  editStage.addEventListener('lostpointercapture', () => { editDrag = null; });
-  editStage.addEventListener('keydown', (event) => {
-    const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-    const offset = offsets[event.key];
-    if (!offset || editControls.disabled) return;
-    event.preventDefault();
-    clipEdit.x = clamp(clipEdit.x + offset[0] * .02, -.5, .5);
-    clipEdit.y = clamp(clipEdit.y + offset[1] * .02, -.5, .5);
-    drawClipPreview();
-  });
+  editCaption.addEventListener('pointermove', moveSubtitlePosition);
+  editCaption.addEventListener('pointerup', moveSubtitlePosition);
+  editCaption.addEventListener('lostpointercapture', () => { editDrag = null; });
 
   $('generateSubtitles').addEventListener('click', () => startEditorTask('subtitles'));
   $('importSubtitles').addEventListener('click', () => $('subtitleFile').click());
@@ -1692,11 +1882,34 @@
   $('clearSubtitles').addEventListener('click', () => {
     setClipSubtitles([]);
     editStatus.textContent = '';
+    addSubtitleButton.focus();
   });
-  $('saveClipEdit').addEventListener('click', () => startEditorTask('editor', {
-    ...clipEdit,
-    subtitles: clipEdit.subtitles.filter(cue => cue.text.trim()),
-  }));
+  addSubtitleButton.addEventListener('click', () => {
+    const duration = editVideo.duration;
+    const start = Math.floor(Math.min(editVideo.currentTime, Math.max(0, duration - .05)) * 1000) / 1000;
+    const cue = { start, end: Math.min(duration, start + 2.5), text: '' };
+    const cues = [...clipEdit.subtitles, cue].sort((left, right) => left.start - right.start);
+    setClipSubtitles(cues);
+    previewSubtitle(cue);
+    $('subtitleCues').children[cues.indexOf(cue)].querySelector('[data-subtitle-text]').focus();
+    editStatus.textContent = '';
+  });
+  $('saveClipEdit').addEventListener('click', () => {
+    const { subtitles } = clipEdit;
+    const duration = editVideo.duration;
+    for (const [index, cue] of subtitles.entries()) {
+      if (!cue.text.trim()) {
+        editStatus.textContent = 'Enter text for subtitle ' + (index + 1) + ' or remove it.';
+        return;
+      }
+      if (!Number.isFinite(cue.start) || !Number.isFinite(cue.end) || cue.start < 0 || cue.end <= cue.start
+          || (Number.isFinite(duration) && (cue.start >= duration || cue.end > duration + .1))) {
+        editStatus.textContent = 'Check the start and end times for subtitle ' + (index + 1) + '.';
+        return;
+      }
+    }
+    startEditorTask('editor', { ...clipEdit, subtitles: [...subtitles].sort((left, right) => left.start - right.start) });
+  });
 
   function displayStatus(job) {
     if (job.status === 'recording' && job.capture_started === false) return 'Connecting';
@@ -1775,7 +1988,14 @@
   }
 
   function watchTimeline(events) {
-    return events.filter((event) => event.stage !== 'checking' && event.stage !== 'already_handled');
+    const latestByJob = new Map();
+    return events.filter((event) => {
+      if (['checking', 'already_handled', 'capture_active'].includes(event.stage)) return false;
+      const key = event.channel_id + '/' + (event.job_id || '');
+      const previous = latestByJob.get(key);
+      latestByJob.set(key, event);
+      return event.stage === 'clip_saved' || previous?.stage !== event.stage || previous?.message !== event.message;
+    });
   }
 
   function currentCapture(channel, jobs) {
@@ -2030,12 +2250,16 @@
     }
   });
 
-  async function refresh() {
+  function refresh() {
     if (refreshing) {
       refreshQueued = true;
-      return;
+      return refreshing;
     }
-    refreshing = true;
+    refreshing = loadOverview();
+    return refreshing;
+  }
+
+  async function loadOverview() {
     try {
       overview = await send('/api/overview', 'GET');
       const { channels, jobs, clips, config } = overview;
@@ -2060,13 +2284,17 @@
       const timeline = watchTimeline(overview.activity_events || []);
       updateRows('channels', channels.length ? channels.map((channel) => creatorCard(channel, jobs, timeline)).join('')
         : empty('<b>No creators monitored</b>Add a creator to capture approved streams.'));
-      $('watchActivityCount').textContent = timeline.length
-        ? timeline.length + ' recent events' : 'No events yet';
-      updateRows('watchTimeline', timeline.length ? timeline.slice(0, 60).map(entry => {
+      const activityHtml = (entry) => {
         const channel = channels.find(channel => channel.id === entry.channel_id);
         const job = jobs.find(job => job.id === entry.job_id);
         return activityRow(entry, channel?.handle || job?.creator || 'Past creator');
-      }).join('') : empty('No events yet. Add an authorized channel or select Check now.'));
+      };
+      updateRows('watchTimeline', timeline.length ? timeline.slice(0, 10).map(activityHtml).join('')
+        : empty('Capture and clip updates will appear here.'));
+      const earlier = timeline.slice(10, 60);
+      $('olderWatchActivity').hidden = !earlier.length;
+      $('olderWatchCount').textContent = 'Earlier updates (' + earlier.length + ')';
+      updateRows('olderWatchTimeline', earlier.map(activityHtml).join(''));
       updateRows('jobs', jobs.length ? jobs.slice(0, 9).map(jobRow).join('')
         : empty('No recent processing.'));
       updateRows('recordings', recordings.length ? recordings.map(recordingRow).join('')
@@ -2080,10 +2308,10 @@
       $('qualityConfigured').textContent = 'Server unavailable';
       $('qualityTest').disabled = true;
     } finally {
-      refreshing = false;
+      refreshing = null;
       if (refreshQueued) {
         refreshQueued = false;
-        refresh();
+        await refresh();
       }
     }
   }
@@ -2116,12 +2344,14 @@
     const classic = layout.querySelector('[value="split"]');
     classic.hidden = classic.disabled = channel.layout !== 'split';
     layout.value = facecamLayout(channel.layout) ? channel.layout : 'blur';
-    creatorCrop.setCrops(channel.facecam_crop, channel.gameplay_crop);
+    creatorCrop.setLayout(layout.value);
+    creatorCrop.setCrops(channel.facecam_crop, channel.gameplay_crop, channel.panel_offsets);
     const legacySplit = channel.layout === 'split' && !creatorCrop.crop;
     settingsForm.dataset.legacySplit = String(legacySplit);
     if (legacySplit) creatorCrop.clearSource('Saved framing is still active. Load a frame to draw a new crop.');
     $('creatorPreviewFrame').value = '0';
     $('creatorReference').value = '';
+    $('creatorReferenceField').open = false;
     $('creatorLiveRefresh').hidden = !savedCreatorPreviewTarget();
     settingsForm.elements.quality_ai.checked = Boolean(channel.quality_ai);
     settingsForm.elements.chat_reactions.checked = Boolean(channel.chat_reactions);
@@ -2145,7 +2375,7 @@
     if (facecamLayout(layout) && !creatorCrop.crop && !legacySplit) {
       $('settingsError').textContent = missingFacecam;
       $('settingsError').hidden = false;
-      (creatorCrop.media ? creatorCrop.help : $('creatorReference')).focus();
+      (creatorCrop.media ? creatorCrop.help : $('creatorLoadFrame')).focus();
       return;
     }
     button.disabled = true;
@@ -2158,9 +2388,9 @@
     }
     try {
       await send(`/api/channels/${encodeURIComponent(channelId)}/settings`, 'POST', settings);
+      await refresh();
       if (settingsForm.dataset.channelId === channelId) settingsDialog.close();
       notify('Creator clip settings saved.');
-      refresh();
     } catch (error) {
       $('settingsError').textContent = error.message;
       $('settingsError').hidden = false;
@@ -2173,7 +2403,7 @@
     event.preventDefault();
     if (facecamLayout(addCreator.elements.layout.value) && !addCreatorCrop.crop) {
       notify(missingFacecam);
-      (addCreatorCrop.media ? addCreatorCrop.help : $('addCreatorReference')).focus();
+      (addCreatorCrop.media ? addCreatorCrop.help : $('addCreatorReferenceField').querySelector('summary')).focus();
       return;
     }
     const button = event.submitter;

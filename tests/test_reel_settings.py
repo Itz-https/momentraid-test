@@ -84,6 +84,7 @@ def test_legacy_reel_preset_and_camera_crop_survive_gameplay_migration(client):
         assert row["layout"] == "split"
         assert row["facecam_crop"] == CAMERA
         assert row["gameplay_crop"] is None
+        assert row["panel_offsets"] is None
 
 
 @pytest.mark.parametrize(("layout", "mode", "chunked", "processor"), [
@@ -170,12 +171,15 @@ def test_live_framing_change_and_gemini_opt_out_render_silent_reel(client, tmp_p
     monkeypatch.setattr(service, "twitch_live", lambda channel: {
         "id": "silent-broadcast", "url": stream_url, "title": "Synthetic silent broadcast",
     })
+    initial_offsets = {"facecam": [.20, .15]}
     added = client.post("/api/channels", data={
         "platform": "twitch", "creator": creator_name, "rights": "true", "layout": "stack",
         "facecam_crop": json.dumps(CAMERA), "gameplay_crop": json.dumps(GAMEPLAY), "quality_ai": "true",
+        "panel_offsets": json.dumps(initial_offsets),
     })
     assert added.status_code == 200, added.text
     [creator] = client.get("/api/overview").json()["channels"]
+    assert creator["panel_offsets"] == initial_offsets
 
     reviews = []
 
@@ -248,18 +252,21 @@ sys.stdout.buffer.write(data[second:])
 
     new_camera = [0.62, 0.08, 0.26, 0.24]
     new_gameplay = [0.12, 0.02, 0.78, 0.94]
+    new_offsets = {"facecam": [-.3, .09], "gameplay": [.08, -.12]}
     try:
         assert wait_for(lambda: lookup_job()["quality_status"] == "no_highlight"), lookup_job()
         assert framing[0]["layout"] == "stack"
         assert list(framing[0]["facecam_crop"]) == CAMERA
         assert list(framing[0]["gameplay_crop"]) == GAMEPLAY
         assert len(reviews) == 1
+        assert reviews[0]["panel_offsets"] == {"facecam": (.20, .15)}
         assert not service.select("SELECT id FROM clips WHERE job_id=?", (job_id,))
         assert connections[0].poll() is None
 
         changed = client.post(f"/api/channels/{creator['id']}/settings", data={
             "layout": "overlay", "facecam_crop": json.dumps(new_camera),
             "gameplay_crop": json.dumps(new_gameplay), "quality_ai": "false",
+            "panel_offsets": json.dumps(new_offsets),
         })
         assert changed.status_code == 200, changed.text
         continued.touch()
@@ -270,6 +277,7 @@ sys.stdout.buffer.write(data[second:])
         assert framing[1]["layout"] == "overlay"
         assert list(framing[1]["facecam_crop"]) == new_camera
         assert list(framing[1]["gameplay_crop"]) == new_gameplay
+        assert framing[1]["panel_offsets"] == {area: tuple(value) for area, value in new_offsets.items()}
         assert framing[1].get("quality_picker") is None
         assert len(reviews) == 1
 
@@ -284,6 +292,10 @@ sys.stdout.buffer.write(data[second:])
         [stream] = json.loads(result.stdout)["streams"]
         assert stream["codec_name"] == "h264"
         assert stream["width"] * 16 == stream["height"] * 9
+        reset = client.post(f"/api/channels/{creator['id']}/settings", data={"panel_offsets": "{}"})
+        assert reset.status_code == 200, reset.text
+        [saved] = client.get("/api/overview").json()["channels"]
+        assert saved["panel_offsets"] is None
     finally:
         continued.touch()
         closed.touch()

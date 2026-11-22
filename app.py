@@ -34,8 +34,9 @@ from pydantic import BaseModel, Field
 
 from chat_highlights import CapturePosition, ChatClipEditor, ChatReactions
 from clip_editor import ClipEdit, render_clip_edit, transcribe_clip
-from engine import (FACE_CAM_PRESETS, REEL_LAYOUTS, FacecamCrop, ProcessingError, ffprobe_duration,
-                    make_highlights, render_short, validate_facecam_crop, validate_gameplay_crop)
+from engine import (FACE_CAM_PRESETS, REEL_LAYOUTS, FacecamCrop, PanelOffsets, ProcessingError,
+                    ffprobe_duration, make_highlights, render_short, validate_facecam_crop,
+                    validate_gameplay_crop, validate_panel_offsets)
 from facecam_preview import PreviewError, channel_facecam_preview
 from montage import make_montage
 from live_engine import (closed_segments, watch_closed_segments, render_live_segment,
@@ -264,6 +265,7 @@ def setup_db():
             ("facecam", "TEXT NOT NULL DEFAULT 'top-left'"),
             ("facecam_crop", "TEXT NOT NULL DEFAULT ''"),
             ("gameplay_crop", "TEXT NOT NULL DEFAULT ''"),
+            ("panel_offsets", "TEXT NOT NULL DEFAULT ''"),
             ("quality_ai", "INTEGER NOT NULL DEFAULT 0"),
             ("chat_reactions", "INTEGER NOT NULL DEFAULT 0"),
         )
@@ -360,8 +362,17 @@ def parse_facecam_crop(raw: str, *, gameplay: bool = False) -> FacecamCrop | Non
         raise HTTPException(400, f"{area} crop must be a box within the video") from exc
 
 
-def encode_facecam_crop(crop: FacecamCrop | None) -> str:
-    return json.dumps(crop, separators=(",", ":")) if crop is not None else ""
+def parse_panel_offsets(raw: str) -> PanelOffsets | None:
+    if not isinstance(raw, str) or len(raw) > 256:
+        raise HTTPException(400, "Choose valid facecam and gameplay positions.")
+    try:
+        return validate_panel_offsets(json.loads(raw)) if raw.strip() else None
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, "Choose valid facecam and gameplay positions.") from exc
+
+
+def encode_framing(value: FacecamCrop | PanelOffsets | None) -> str:
+    return json.dumps(value, separators=(",", ":")) if value is not None else ""
 
 
 async def facecam_settings_field(request: Request) -> str | None:
@@ -935,10 +946,12 @@ def recover_interrupted_recordings() -> None:
                     save_clip_if_running(job_id, item)
 
                 require_disk_space()
+                offsets = parse_panel_offsets(job["panel_offsets"])
                 make_highlights(target, CLIPS / job_id / "recovered", job["creator"],
                                 count=CLIP_COUNT, on_clip=publish, layout=job["layout"],
                                 facecam=job["facecam"], facecam_crop=parse_facecam_crop(job["facecam_crop"]),
-                                gameplay_crop=parse_facecam_crop(job["gameplay_crop"], gameplay=True))
+                                gameplay_crop=parse_facecam_crop(job["gameplay_crop"], gameplay=True),
+                                **({"panel_offsets": offsets} if offsets else {}))
             modify("UPDATE jobs SET source_recovered=1 WHERE id=?", (job_id,))
             record_job_activity(job_id, "source_recovered", "Recovered interrupted footage. Open Source videos to find it.")
         except Exception as exc:
@@ -1083,6 +1096,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
                                    COALESCE(channels.facecam,jobs.facecam) AS facecam,
                                    COALESCE(channels.facecam_crop,jobs.facecam_crop) AS facecam_crop,
                                    COALESCE(channels.gameplay_crop,jobs.gameplay_crop) AS gameplay_crop,
+                                   COALESCE(channels.panel_offsets,jobs.panel_offsets) AS panel_offsets,
                                    COALESCE(channels.quality_ai,jobs.quality_ai) AS quality_ai,
                                    COALESCE(channels.chat_reactions,jobs.chat_reactions) AS chat_reactions
                             FROM jobs LEFT JOIN channels ON channels.id=jobs.channel_id
@@ -1091,6 +1105,9 @@ def record_job(job_id: str, stream_url: str, creator: str):
         gameplay_crop = parse_facecam_crop(framing.pop("gameplay_crop"), gameplay=True)
         if gameplay_crop is not None:
             framing["gameplay_crop"] = gameplay_crop
+        panel_offsets = parse_panel_offsets(framing.pop("panel_offsets"))
+        if panel_offsets is not None and framing["layout"] in REEL_LAYOUTS:
+            framing["panel_offsets"] = panel_offsets
         return framing
 
     def pick_quality(source, output_dir, name, **framing):
@@ -1449,12 +1466,13 @@ def record_detected_stream(channel: dict, live: dict, *, restart: bool = False) 
         if capture_block_reason(previous, restart=restart):
             return None
         job_id = uuid.uuid4().hex[:16]
-        options = db.execute("SELECT layout,facecam,quality_ai,facecam_crop,gameplay_crop,chat_reactions FROM channels WHERE id=?",
+        options = db.execute("""SELECT layout,facecam,quality_ai,facecam_crop,gameplay_crop,chat_reactions,panel_offsets
+                                FROM channels WHERE id=?""",
                              (channel_id,)).fetchone()
         db.execute("""INSERT INTO jobs(id,channel_id,creator,platform,stream_id,stream_url,title,status,started,
-                                       layout,facecam,quality_ai,facecam_crop,gameplay_crop,chat_reactions,
+                                       layout,facecam,quality_ai,facecam_crop,gameplay_crop,chat_reactions,panel_offsets,
                                        quality_status,quality_message)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (job_id, channel_id, channel["handle"], channel["platform"],
                     live["id"], live["url"], live["title"], "recording", utcnow(), *options,
                     "waiting" if options["quality_ai"] else "",
@@ -1658,7 +1676,7 @@ def index():
 @app.get("/api/overview")
 def overview():
     jobs = select("""SELECT id,channel_id,creator,platform,stream_id,stream_url,title,status,
-                            started,ended,recording,layout,facecam,quality_ai,facecam_crop,gameplay_crop,
+                            started,ended,recording,layout,facecam,quality_ai,facecam_crop,gameplay_crop,panel_offsets,
                             quality_status,quality_message,
                             CASE WHEN platform='upload' AND quality_ai=0
                                  AND status IN ('failed','interrupted')
@@ -1679,6 +1697,7 @@ def overview():
     for job in jobs:
         job["facecam_crop"] = parse_facecam_crop(job["facecam_crop"])
         job["gameplay_crop"] = parse_facecam_crop(job["gameplay_crop"], gameplay=True)
+        job["panel_offsets"] = parse_panel_offsets(job["panel_offsets"])
         job["recording_bytes"] = recordings_by_job.get(job["id"], 0)
         job["has_recording"] = job["recording_bytes"] > 0
         if job["id"] in active_chat and job["status"] in ("recording", "processing"):
@@ -1691,7 +1710,7 @@ def overview():
                 job["capture_started"] = False
     channels = select("""SELECT id,platform,handle,channel_id,active,rights,last_checked,
                                 status,error,last_live_id,next_check,layout,facecam,quality_ai,
-                                facecam_crop,gameplay_crop,chat_reactions
+                                facecam_crop,gameplay_crop,chat_reactions,panel_offsets
                          FROM channels ORDER BY rowid DESC""")
     with check_lock:
         in_progress = checking_channels.copy()
@@ -1699,6 +1718,7 @@ def overview():
         channel["checking"] = channel["id"] in in_progress
         channel["facecam_crop"] = parse_facecam_crop(channel["facecam_crop"])
         channel["gameplay_crop"] = parse_facecam_crop(channel["gameplay_crop"], gameplay=True)
+        channel["panel_offsets"] = parse_panel_offsets(channel["panel_offsets"])
     with closing(connect()) as db, db:
         for channel in channels:
             attempts = current_capture_attempts(db, channel)
@@ -1825,15 +1845,16 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
                 rights: bool = Form(False), layout: str = Form("blur"),
                 facecam: str = Form(DEFAULT_FACECAM), quality_ai: bool = Form(False),
                 facecam_crop: str = Form(""), gameplay_crop: str = Form(""),
-                chat_reactions: bool = Form(False)):
+                chat_reactions: bool = Form(False), panel_offsets: str = Form("")):
     if not rights:
         raise HTTPException(400, "Confirm you have permission to record and reuse this creator's content")
     if chat_reactions and (platform != "twitch" or quality_ai):
         raise HTTPException(400, "Choose Twitch and turn Gemini off to use chat reactions.")
     validate_clip_settings(layout, facecam, quality_ai)
-    crop = encode_facecam_crop(parse_facecam_crop(facecam_crop))
+    crop = encode_framing(parse_facecam_crop(facecam_crop))
     require_reel_facecam(layout, crop)
-    game = encode_facecam_crop(parse_facecam_crop(gameplay_crop, gameplay=True))
+    game = encode_framing(parse_facecam_crop(gameplay_crop, gameplay=True))
+    placement = encode_framing(parse_panel_offsets(panel_offsets))
     try:
         handle = parse_creator(platform, creator)
     except ValueError as exc:
@@ -1850,10 +1871,10 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
     channel_id = uuid.uuid4().hex[:16]
     try:
         modify("""INSERT INTO channels(id,platform,handle,rights,layout,facecam,quality_ai,facecam_crop,
-                                       gameplay_crop,chat_reactions)
-                  VALUES(?,?,?,1,?,?,?,?,?,?)""",
+                                       gameplay_crop,chat_reactions,panel_offsets)
+                  VALUES(?,?,?,1,?,?,?,?,?,?,?)""",
                (channel_id, platform, handle, layout, facecam, int(quality_ai), crop, game,
-                int(chat_reactions)))
+                int(chat_reactions), placement))
     except sqlite3.IntegrityError:
         raise HTTPException(409, "This creator is already being monitored") from None
     record_activity(channel_id, None, "monitoring_added", "Creator added to Watchlist.")
@@ -1865,12 +1886,14 @@ def add_channel(platform: str = Form(...), creator: str = Form(...),
 def update_channel_settings(channel_id: str, layout: str | None = Form(None),
                             facecam: str | None = Form(None), quality_ai: bool | None = Form(None),
                             chat_reactions: bool | None = Form(None),
+                            panel_offsets: str | None = Form(None),
                             facecam_crop: str | None = Depends(facecam_settings_field),
                             gameplay_crop: str | None = Depends(gameplay_settings_field)):
     validate_clip_settings(layout if layout is not None else "blur",
                            facecam if facecam is not None else DEFAULT_FACECAM, quality_ai is True)
-    crop = None if facecam_crop is None else encode_facecam_crop(parse_facecam_crop(facecam_crop))
-    game = None if gameplay_crop is None else encode_facecam_crop(parse_facecam_crop(gameplay_crop, gameplay=True))
+    crop = None if facecam_crop is None else encode_framing(parse_facecam_crop(facecam_crop))
+    game = None if gameplay_crop is None else encode_framing(parse_facecam_crop(gameplay_crop, gameplay=True))
+    placement = None if panel_offsets is None else encode_framing(parse_panel_offsets(panel_offsets))
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         saved = db.execute("SELECT platform,layout,facecam_crop FROM channels WHERE id=?", (channel_id,)).fetchone()
@@ -1886,8 +1909,9 @@ def update_channel_settings(channel_id: str, layout: str | None = Form(None),
             chat_reactions = False
         db.execute("""UPDATE channels SET layout=COALESCE(?,layout),facecam=COALESCE(?,facecam),
                       facecam_crop=COALESCE(?,facecam_crop),gameplay_crop=COALESCE(?,gameplay_crop),
+                      panel_offsets=COALESCE(?,panel_offsets),
                       quality_ai=COALESCE(?,quality_ai),chat_reactions=COALESCE(?,chat_reactions) WHERE id=?""",
-                   (layout, facecam, crop, game, quality_ai, chat_reactions, channel_id))
+                   (layout, facecam, crop, game, placement, quality_ai, chat_reactions, channel_id))
     return {"ok": True}
 
 
@@ -1915,7 +1939,7 @@ def preview_live_creator(platform: str, creator: str = Query(max_length=512), re
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from exc
     if jpeg is None:
-        raise HTTPException(404, "No live preview is available. Try again when the creator is live, or use a local reference.")
+        raise HTTPException(404, "No live preview is available. Try when the creator is live, or use a saved image or video.")
     return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
@@ -2057,7 +2081,7 @@ def upload_video(file: UploadFile = File(...), rights: bool = Form(False),
                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (job_id, Path(name).stem[:70], "upload", Path(name).name, "queued",
                         utcnow(), str(path), mode, layout, facecam, int(quality_ai),
-                        encode_facecam_crop(crop), encode_facecam_crop(game), "waiting" if quality_ai else "",
+                        encode_framing(crop), encode_framing(game), "waiting" if quality_ai else "",
                         "Waiting for video review." if quality_ai else ""))
         if mode == "manual":
             processor = safe_process_manual_job

@@ -65,6 +65,21 @@ def test_overlay_rounds_camera_and_shows_only_the_optional_hook(recording, tmp_p
     assert (first_frame(labeled)[306:394].min(axis=2) > 200).sum() > 100
 
 
+@pytest.mark.parametrize(("layout", "offsets", "camera_pixel", "game_pixel", "old_camera_pixel"), [
+    ("stack", {"facecam": (.25, .125), "gameplay": (-.125, -.125)}, (450, 360), (880, 350), (50, 360)),
+    ("overlay", {"facecam": (-.45, .15), "gameplay": (.15, .1)}, (380, 200), (1000, 450), (185, 540)),
+])
+def test_render_uses_independent_panel_positions(recording, tmp_path, layout, offsets,
+                                                 camera_pixel, game_pixel, old_camera_pixel):
+    destination = tmp_path / "moved.mp4"
+    render_short(recording, destination, 0, 1, layout=layout, facecam_crop=CAMERA,
+                 gameplay_crop=GAMEPLAY, panel_offsets=offsets)
+    frame = first_frame(destination)
+    assert frame[camera_pixel].tolist() == pytest.approx([0, 255, 0], abs=12)
+    assert frame[game_pixel].tolist() == pytest.approx([255, 0, 0], abs=12)
+    assert frame[old_camera_pixel][1] < 150
+
+
 def test_video_without_audio_exports_with_classic_highlights(recording, tmp_path):
     assert energy_curve(recording) == []
     [clip] = make_highlights(recording, tmp_path / "clips", "Test source", count=1,
@@ -100,6 +115,9 @@ def test_reel_layout_requires_valid_facecam_and_gameplay_crops(recording, tmp_pa
     with pytest.raises(ValueError, match="gameplay crop"):
         render_short(recording, destination, 0, 1, layout="overlay", facecam_crop=CAMERA,
                      gameplay_crop=(.8, 0, .3, 1))
+    with pytest.raises(ValueError, match="positions"):
+        render_short(recording, destination, 0, 1, layout="stack", facecam_crop=CAMERA,
+                     panel_offsets={"facecam": [0, 2]})
     assert not destination.exists()
 
 
