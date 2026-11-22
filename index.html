@@ -73,7 +73,14 @@
     .clips .empty { grid-column: 1 / -1; min-height: 174px; }
     .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px; }
     .clip-card { min-width: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--input); }
+    .clip-card.is-selected { border-color: var(--accent); }
     .clip-card video { display: block; width: 100%; aspect-ratio: 9 / 16; max-height: 315px; object-fit: contain; background: #090a0c; }
+    .clip-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .clip-toolbar .button[aria-pressed="true"], .clip-info .button[aria-pressed="true"] { color: var(--accent); border-color: #7e5447; }
+    .clip-bulk { padding: 9px 11px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; }
+    .clip-pick { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
+    .clip-card .clip-pick { margin: 0 0 7px; }
+    .clip-pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
     .clip-info { padding: 12px; }
     .clip-info b { display: block; overflow-wrap: anywhere; font-size: 14px; line-height: 1.3; }
     .clip-info p { margin: 4px 0 0; }
@@ -98,6 +105,7 @@
       text-align: center;
     }
     .button:hover, .download:hover { border-color: #636776; }
+    .button[data-action="restart-capture"] { border-color: #6e4c42; color: var(--accent); }
     .download { color: var(--accent); }
     .danger { color: var(--red); }
     .primary { min-height: 41px; border-color: transparent; background: var(--accent); color: #27140f; font-weight: 800; }
@@ -143,14 +151,21 @@
     .crop-workspace.snapshot .crop-output { display: none; }
     .crop-workspace.snapshot .crop-stage { cursor: default; touch-action: auto; }
     .crop-pane-label { margin: 0 0 5px; color: var(--text); font-size: 12px; font-weight: 750; }
+    .crop-area { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .crop-area .hint { margin-right: 4px; }
+    .crop-area .button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    .crop-area .button[data-crop-area="gameplay"][aria-pressed="true"] { border-color: var(--green); color: var(--green); }
     .crop-stage { position: relative; width: 100%; overflow: hidden; border-radius: 7px; background: #090a0c; touch-action: none; cursor: crosshair; }
     .crop-stage canvas, .crop-output canvas { display: block; width: 100%; height: auto; }
     .crop-output { color: var(--muted); text-align: center; font-size: 11px; }
     .crop-output canvas { margin-bottom: 4px; border: 1px solid var(--line); border-radius: 6px; }
-    .crop-box { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 160vmax #090a0c44; cursor: move; }
+    .crop-zoom { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; margin-top: 4px; }
+    .crop-zoom .button { padding: 3px 6px; min-height: 30px; }
+    .crop-box { --crop-color: var(--accent); position: absolute; border: 2px solid var(--crop-color); box-shadow: 0 0 0 160vmax #090a0c44; cursor: move; }
+    .crop-box[data-area="gameplay"] { --crop-color: var(--green); }
     .crop-box:focus-visible { outline-offset: -4px; outline-color: white; }
     .crop-resize { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: end; width: min(32px, 44%); height: min(32px, 44%); padding: 0; border: 0; background: transparent; cursor: nwse-resize; touch-action: none; }
-    .crop-resize::after { width: min(11px, 100%); height: min(11px, 100%); border-radius: 2px 0 0; background: var(--accent); content: ""; }
+    .crop-resize::after { width: min(11px, 100%); height: min(11px, 100%); border-radius: 2px 0 0; background: var(--crop-color); content: ""; }
     .crop-resize:focus-visible { outline-offset: -2px; outline-color: white; }
     .crop-stage, .crop-stage * { user-select: none; }
     .crop-controls label > span:first-child { margin-bottom: 3px; }
@@ -172,6 +187,20 @@
     dialog { width: min(430px, calc(100vw - 24px)); max-height: calc(100% - 24px); padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
     dialog::backdrop { background: #07080bdc; }
     .dialog-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 15px; }
+    #clipEditorDialog { width: min(700px, calc(100vw - 24px)); }
+    .clip-edit-grid { display: grid; grid-template-columns: minmax(0, 230px) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .clip-edit-preview { display: grid; gap: 7px; }
+    .clip-edit-stage { position: relative; container-type: inline-size; overflow: hidden; width: 100%; aspect-ratio: 9 / 16; border: 1px solid var(--line); border-radius: 8px; background: #101018; cursor: move; touch-action: none; }
+    .clip-edit-stage video { position: absolute; width: 100%; height: 100%; pointer-events: none; }
+    .clip-edit-caption { position: absolute; left: 50%; width: max-content; max-width: 86%; padding: 2px 5px; border-radius: 4px; background: #0a0a0cb0; color: #fff; transform: translate(-50%, -50%); font-size: 14px; font-size: 5.83cqw; font-weight: 750; line-height: 1.1; text-align: center; white-space: pre-line; overflow-wrap: anywhere; cursor: ns-resize; user-select: none; }
+    .clip-edit-stage, .clip-edit-controls { min-width: 0; }
+    .clip-edit-controls { display: grid; border: 0; padding: 0; margin: 0; gap: 10px; }
+    .clip-edit-controls input[type="range"], #clipEditSeek { width: 100%; margin: 0; padding-inline: 0; accent-color: var(--accent); }
+    .clip-edit-controls label > span { display: flex; justify-content: space-between; gap: 6px; }
+    .clip-edit-player { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+    .subtitle-cues { display: grid; gap: 6px; max-height: 160px; overflow-y: auto; padding-top: 7px; }
+    .subtitle-cues > label { grid-template-columns: 52px minmax(0, 1fr); display: grid; align-items: start; gap: 6px; }
+    .subtitle-cues textarea { min-height: 44px; width: 100%; padding: 5px; resize: vertical; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--text); font: inherit; font-size: 12px; }
     .notice { position: fixed; right: 16px; bottom: 16px; width: max-content; max-width: min(430px, calc(100% - 32px)); padding: 12px; z-index: 5; border: 1px solid #6f4c41; border-radius: 8px; background: #352522; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
     @media (max-width: 920px) {
       .shell { width: calc(100% - 32px); }
@@ -183,6 +212,10 @@
       .topbar nav a { flex: 1; text-align: center; padding-inline: 4px; }
       main { padding-top: 21px; }
       .clips { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
+    }
+    @media (max-width: 540px) {
+      .clip-edit-grid { grid-template-columns: minmax(0, 1fr); }
+      .clip-edit-preview { width: min(100%, 200px); justify-self: center; }
     }
     @media (max-width: 380px) {
       .fields { grid-template-columns: 1fr; }
@@ -209,6 +242,24 @@
       <a class="button" href="#watch">Back to Watchlist</a>
     </div>
     <nav class="library-nav" aria-label="Saved media"><a href="#library" aria-current="page">Clips</a><a href="#recordingsPanel">Source videos</a></nav>
+    <div class="clip-toolbar">
+      <div class="actions" role="group" aria-label="Filter clips">
+        <button class="button" type="button" id="allClips" aria-pressed="true">All clips</button>
+        <button class="button" type="button" id="savedClips" aria-pressed="false">Saved</button>
+      </div>
+      <button class="button" type="button" id="selectClips" aria-pressed="false">Select clips</button>
+    </div>
+    <div class="clip-toolbar clip-bulk" id="clipBulk" hidden>
+      <div class="actions">
+        <label class="clip-pick"><input type="checkbox" id="selectAllClips"> Select all shown</label>
+        <span class="hint" id="clipSelectionCount" aria-live="polite"></span>
+      </div>
+      <div class="actions">
+        <button class="button" type="button" id="saveSelectedClips">Save selected</button>
+        <button class="button" type="button" id="unsaveSelectedClips">Remove from Saved</button>
+        <button class="button danger" type="button" id="deleteSelectedClips">Delete selected</button>
+      </div>
+    </div>
     <div id="clips" class="clips"><div class="empty">Loading clips…</div></div>
   </section>
 
@@ -222,7 +273,7 @@
     <div class="screen-heading"><div><h1 id="activityTitle" tabindex="-1">Activity</h1><p>Follow recordings, exports, and Gemini reviews.</p></div></div>
     <div class="panel" id="qualityPanel">
       <div class="panel-heading"><h2>Gemini review</h2><span id="qualityConfigured" class="state">Checking settings</span></div>
-      <p class="hint">Gemini reviews sampled video and audio for build-up, action, and payoff. It can skip a segment if it finds no complete moment.</p>
+      <p class="hint">Gemini scans sampled video and audio for promising moments. For live recordings, it checks the surrounding footage for a 25–45 second Reel with a complete setup, action, and payoff.</p>
       <dl class="quality-status-list">
         <div><dt>Latest job</dt><dd id="qualityLatest">Loading review history…</dd></div>
         <div id="qualityLatestDetail" hidden><dt>Detail</dt><dd id="qualityLatestMessage"></dd></div>
@@ -230,11 +281,12 @@
       <details class="divider">
         <summary>Connection and model</summary>
         <div class="advanced-content">
-          <p class="hint">Model <code id="qualityModel"></code></p>
+          <p class="hint">Model <code id="qualityModel"></code><span id="qualityBackup" hidden> · Backup <code id="qualityBackupModel"></code></span></p>
           <p class="hint" id="qualitySetup"></p>
-          <p class="hint">Turn on Gemini in Create for one upload or in a creator’s Clip settings. The connection test checks your key and model without sending footage.</p>
+          <p class="hint">Test connection checks the key and model. Test video review sends a six-second generated clip and uses Gemini API quota.</p>
           <div class="actions">
             <button class="button" id="qualityTest" type="button" disabled>Test connection</button>
+            <button class="button" id="qualityVideoTest" type="button" disabled>Test video review</button>
             <span id="qualityTestResult" class="hint" role="status"></span>
           </div>
         </div>
@@ -319,7 +371,7 @@
                 <label><span>Platform</span><select name="platform"><option value="twitch">Twitch</option><option value="youtube">YouTube</option></select></label>
                 <label><span>Handle or URL</span><input name="creator" placeholder="@creator" required></label>
               </div>
-              <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="split">Facecam above gameplay</option></select></label>
+              <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="stack">Stack · large facecam</option><option value="overlay">Overlay · small facecam</option></select></label>
               <div data-facecam-field hidden>
                 <div id="addCreatorCropEditor"></div>
                 <div class="actions" style="margin-top:8px" id="addCreatorSetFacecamActions" hidden>
@@ -330,6 +382,11 @@
                 <label class="checkline"><input type="checkbox" name="quality_ai" value="true" disabled><span><b>Use Gemini to help rank highlights</b></span></label>
                 <p class="hint quality-note">Sends sampled footage from this creator’s recordings to Google Gemini. Enable only with their authorization.</p>
                 <p class="hint quality-note" data-quality-status></p>
+              </div>
+              <div data-chat-field hidden>
+                <label class="checkline"><input type="checkbox" name="chat_reactions" value="true"><span><b>Use Twitch chat reactions</b></span></label>
+                <p class="hint quality-note" data-chat-status></p>
+                <button class="button" type="button" data-chat-connect>Connect Twitch chat</button>
               </div>
               <label class="checkline"><input type="checkbox" name="rights" value="true" required><span>I have permission to record and reuse this creator’s content.</span></label>
               <button class="button primary full-width" type="submit">Start monitoring</button>
@@ -355,7 +412,7 @@
   </div>
   <form id="channelSettingsForm" class="inline-form">
     <p class="hint" id="channelSettingsCreator"></p>
-    <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="split">Facecam above gameplay</option></select></label>
+    <label><span>Vertical layout</span><select name="layout"><option value="blur">Full video</option><option value="stack">Stack · large facecam</option><option value="overlay">Overlay · small facecam</option><option value="split" hidden disabled>Classic facecam split</option></select></label>
     <div data-facecam-field hidden>
       <div id="creatorCropEditor"></div>
     </div>
@@ -364,10 +421,71 @@
       <p class="hint quality-note">Sends sampled footage from this creator’s recordings to Google Gemini. Enable only with their authorization.</p>
       <p class="hint quality-note" data-quality-status></p>
     </div>
+    <div data-chat-field hidden>
+      <label class="checkline"><input type="checkbox" name="chat_reactions" value="true"><span><b>Use Twitch chat reactions</b></span></label>
+      <p class="hint quality-note" data-chat-status></p>
+      <button class="button" type="button" data-chat-connect>Connect Twitch chat</button>
+    </div>
     <p class="hint">Saved framing applies to future clips, including upcoming segments of a running capture. Turning Gemini off stops future requests for this creator.</p>
     <p class="hint job-error" id="settingsError" role="alert" hidden></p>
     <button class="button primary full-width" type="submit">Save settings</button>
   </form>
+</dialog>
+<dialog id="clipEditorDialog" aria-labelledby="clipEditTitle">
+  <div class="dialog-header">
+    <div><h2 id="clipEditTitle">Edit clip</h2><p class="hint" id="clipEditName"></p></div>
+    <button class="button" type="button" id="closeClipEditor">Close</button>
+  </div>
+  <div class="clip-edit-grid">
+    <div class="clip-edit-preview">
+      <div class="clip-edit-stage" id="clipEditStage" tabindex="0" aria-label="Vertical preview. Drag or use arrow keys to move the video.">
+        <video id="clipEditVideo" playsinline preload="metadata"></video>
+        <span class="clip-edit-caption" id="clipEditCaption" hidden></span>
+      </div>
+      <div class="clip-edit-player">
+        <button class="button" id="clipEditPlay" type="button" disabled>Play</button>
+        <input id="clipEditSeek" type="range" min="0" max="0" value="0" step=".01" aria-label="Preview time" disabled>
+        <span class="hint" id="clipEditTime">0:00</span>
+      </div>
+    </div>
+    <fieldset class="clip-edit-controls" id="clipEditControls" disabled>
+      <label><span>Zoom <output id="clipEditZoomValue" for="clipEditZoom">100%</output></span>
+        <input id="clipEditZoom" type="range" min="60" max="200" step="1" value="100">
+      </label>
+      <div class="actions"><button class="button" type="button" id="clipEditResetFrame">Reset framing</button></div>
+      <div class="actions">
+        <button class="button" type="button" id="generateSubtitles">Generate subtitles</button>
+        <button class="button" type="button" id="importSubtitles">Import SRT</button>
+        <button class="button" type="button" id="clearSubtitles" hidden>Clear subtitles</button>
+        <input id="subtitleFile" type="file" accept=".srt,text/plain" hidden>
+      </div>
+      <label id="subtitlePositionField" hidden><span>Subtitle position</span>
+        <input id="subtitlePosition" type="range" min="10" max="90" step="1" value="76">
+        <small class="hint">Drag the subtitle up or down in the preview.</small>
+      </label>
+      <details id="subtitleTextEditor" hidden>
+        <summary>Edit subtitle text</summary>
+        <div class="subtitle-cues" id="subtitleCues"></div>
+      </details>
+      <button class="button primary" type="button" id="saveClipEdit">Save edited MP4</button>
+    </fieldset>
+  </div>
+  <p class="hint" id="clipEditStatus" role="status"></p>
+</dialog>
+<dialog id="twitchChatConnection" aria-labelledby="twitchChatTitle">
+  <div class="dialog-header">
+    <h2 id="twitchChatTitle">Connect Twitch chat</h2>
+    <button class="button" id="twitchChatClose" type="button">Close</button>
+  </div>
+  <div id="twitchChatCodePanel" hidden>
+    <p id="twitchChatCodeInstructions">Open Twitch, enter code <strong id="twitchChatCode"></strong>, and allow MomentRaid to read chat.</p>
+    <div class="actions">
+      <a class="button" id="twitchChatLink" target="_blank" rel="noopener noreferrer">Open Twitch</a>
+      <button class="button" id="twitchChatFinish" type="button">Finish connection</button>
+    </div>
+  </div>
+  <p class="hint" id="twitchChatMessage" role="status"></p>
+  <button class="button" id="twitchChatRetry" type="button" hidden>Try again</button>
 </dialog>
 <div id="addCreatorPreviewOptions" class="crop-controls" hidden>
   <div class="actions">
@@ -393,7 +511,13 @@
 <template id="facecamCropTemplate">
   <div class="crop-editor">
     <input type="hidden" name="facecam_crop" data-crop-value>
+    <input type="hidden" name="gameplay_crop" data-crop-gameplay-value disabled>
     <div class="crop-controls">
+      <div class="crop-area" data-crop-areas role="group" aria-label="Crop area" hidden>
+        <span class="hint">Edit crop</span>
+        <button class="button" type="button" data-crop-area="facecam" aria-pressed="true">Facecam</button>
+        <button class="button" type="button" data-crop-area="gameplay" aria-pressed="false">Gameplay</button>
+      </div>
       <div class="crop-workspace" data-crop-workspace hidden>
         <div>
           <p class="crop-pane-label" data-crop-label>Draw on this image</p>
@@ -404,7 +528,14 @@
             </div>
           </div>
         </div>
-        <div class="crop-output"><p class="crop-pane-label">Vertical clip preview</p><canvas width="144" height="256" role="img" aria-label="Facecam above full gameplay" data-crop-output></canvas></div>
+        <div class="crop-output">
+          <p class="crop-pane-label">Vertical clip preview</p>
+          <canvas width="144" height="256" role="img" aria-label="Vertical composition showing facecam and gameplay" data-crop-output></canvas>
+          <div class="crop-zoom" data-crop-zoom hidden>
+            <button class="button" type="button" data-crop-zoom-out aria-label="Zoom out the selected area" title="Zoom out">−</button>
+            <button class="button" type="button" data-crop-zoom-in aria-label="Zoom in on the selected area" title="Zoom in">+</button>
+          </div>
+        </div>
       </div>
       <p class="hint" data-crop-help tabindex="-1"></p>
       <label data-crop-seek-field hidden><span>Preview time · <output data-crop-time>0:00</output></span>
@@ -449,13 +580,18 @@
     failed: 'Capture failed', interrupted: 'Capture interrupted', stopping: 'Stopping capture',
     cancelled: 'Capture stopped', queued: 'Starting capture',
   };
+  const captureBlockTitles = {
+    stopped: 'Capture stopped', interrupted: 'Capture interrupted', failed: 'Capture failed',
+    retry_limit: 'Retry limit reached', already_finished: 'Capture finished', capture_active: 'Capture in progress',
+  };
 
-  let overview = { channels: [], jobs: [], config: {} };
+  let overview = { channels: [], jobs: [], clips: [], config: {} };
   let noticeTimer;
   let refreshing = false;
   let refreshQueued = false;
   let qualityTestPending = false;
   const savedSections = new Map();
+  const creatorChanges = new Set();
 
   function showScreen(moveFocus = false) {
     const requested = document.getElementById(location.hash.slice(1));
@@ -483,20 +619,32 @@
     noticeTimer = setTimeout(() => { notice.hidden = true; }, 5500);
   }
 
-  async function send(path, method = 'POST', body) {
+  async function send(path, method = 'POST', body, headers) {
     let response;
     try {
-      response = await fetch(path, { method, body, cache: 'no-store' });
+      response = await fetch(path, { method, body, headers, cache: 'no-store' });
     } catch {
       throw new Error('Could not reach MomentRaid. Check that the server is running.');
     }
     let result = {};
     try { result = await response.json(); } catch {}
     if (!response.ok) {
-      const message = typeof result.detail === 'string' ? result.detail : `Request failed (HTTP ${response.status}).`;
-      throw new Error(message);
+      const detail = typeof result?.detail === 'string' ? result.detail : result?.detail?.[0]?.msg;
+      let message = detail || `Request failed (HTTP ${response.status}).`;
+      if (!detail && path.startsWith('/api/twitch/chat/') && [502, 504].includes(response.status)) {
+        message = `The app server connection failed (HTTP ${response.status}). Check that MomentRaid is running, then try again.`;
+      }
+      throw Object.assign(new Error(message), { status: response.status, detail });
     }
     return result;
+  }
+
+  function sendJson(path, body) {
+    return send(path, 'POST', JSON.stringify(body), { 'Content-Type': 'application/json' });
+  }
+
+  function clamp(value, minimum, maximum) {
+    return Math.min(maximum, Math.max(minimum, value));
   }
 
   function sizeLabel(bytes) {
@@ -512,11 +660,18 @@
     return `${minutes}:${String(rounded % 60).padStart(2, '0')}`;
   }
 
+  const reelLayout = (layout) => layout === 'stack' || layout === 'overlay';
+  const facecamLayout = (layout) => layout === 'split' || reelLayout(layout);
+  const validCrop = (value) => Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) ? [...value] : null;
+
   class FacecamCropEditor {
     constructor(root, emptyMessage) {
       root.append($('facecamCropTemplate').content.cloneNode(true));
       const select = (name) => root.querySelector(`[data-crop-${name}]`);
       this.value = select('value');
+      this.gameplayValue = select('gameplay-value');
+      this.areas = select('areas');
+      this.areaButtons = this.areas.querySelectorAll('[data-crop-area]');
       this.sourceOptions = select('source-options');
       this.help = select('help');
       this.stage = select('stage');
@@ -524,6 +679,9 @@
       this.label = select('label');
       this.sourceCanvas = select('source');
       this.outputCanvas = select('output');
+      this.zoomTools = select('zoom');
+      this.zoomOut = select('zoom-out');
+      this.zoomIn = select('zoom-in');
       this.box = select('box');
       this.resize = select('resize');
       this.seekField = select('seek-field');
@@ -534,9 +692,18 @@
       this.clear = select('clear');
       this.emptyMessage = emptyMessage;
       this.media = null;
-      this.crop = null;
+      this.crops = { facecam: null, gameplay: null };
+      this.area = 'facecam';
+      this.layout = 'split';
       this.drag = null;
       this.drawing = true;
+      for (const button of this.areaButtons) {
+        button.addEventListener('click', () => {
+          this.area = button.dataset.cropArea;
+          this.drag = null;
+          this.render();
+        });
+      }
       this.seek.addEventListener('input', () => {
         if (this.media instanceof HTMLVideoElement) this.media.currentTime = Number(this.seek.value);
       });
@@ -545,6 +712,8 @@
       this.stage.addEventListener('pointerup', (event) => this.moveDrag(event));
       this.stage.addEventListener('lostpointercapture', () => { this.drag = null; });
       this.box.addEventListener('keydown', (event) => this.adjustWithKeyboard(event));
+      this.zoomOut.addEventListener('click', () => this.zoomCrop(1.15));
+      this.zoomIn.addEventListener('click', () => this.zoomCrop(1 / 1.15));
       this.begin.addEventListener('click', () => {
         this.setCrop([.25, .25, .50, .50]);
         this.box.focus();
@@ -557,13 +726,27 @@
       this.render();
     }
 
+    get crop() { return this.crops.facecam; }
+
+    get activeCrop() { return this.crops[this.area]; }
+
     setCrop(value) {
-      this.crop = Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) ? [...value] : null;
+      this.crops[this.area] = validCrop(value);
       this.render();
     }
 
-    setDrawing(enabled) {
-      this.drawing = enabled;
+    setCrops(facecam = null, gameplay = null) {
+      this.crops = { facecam: validCrop(facecam), gameplay: validCrop(gameplay) };
+      this.area = 'facecam';
+      this.drag = null;
+      this.render();
+    }
+
+    setLayout(layout) {
+      this.layout = layout;
+      this.drawing = facecamLayout(layout);
+      if (!reelLayout(layout)) this.area = 'facecam';
+      this.drag = null;
       this.render();
     }
 
@@ -606,8 +789,9 @@
     startDrag(event) {
       if (!this.drawing || !this.media || !event.isPrimary || event.button !== 0) return;
       const [x, y] = this.sourcePoint(event);
-      const draw = !this.crop || !this.box.contains(event.target);
-      this.drag = { id: event.pointerId, x, y, crop: this.crop, draw, resize: this.resize.contains(event.target) };
+      const crop = this.activeCrop;
+      const draw = !crop || !this.box.contains(event.target);
+      this.drag = { id: event.pointerId, x, y, crop, draw, resize: this.resize.contains(event.target) };
       this.stage.setPointerCapture(event.pointerId);
       event.preventDefault();
     }
@@ -622,7 +806,7 @@
         const width = Math.abs(dx);
         const height = Math.abs(dy);
         if (width < 0.005 || height < 0.005) {
-          if (this.crop !== crop) this.setCrop(crop);
+          if (this.activeCrop !== crop) this.setCrop(crop);
           return;
         }
         this.setCrop([Math.min(x, endX), Math.min(y, endY), width, height]);
@@ -632,20 +816,27 @@
     }
 
     moveCrop([x, y, width, height], dx, dy, resize) {
-      const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
       this.setCrop(resize
         ? [x, y, clamp(width + dx, Math.min(width, 0.005), 1 - x),
                  clamp(height + dy, Math.min(height, 0.005), 1 - y)]
         : [clamp(x + dx, 0, 1 - width), clamp(y + dy, 0, 1 - height), width, height]);
     }
 
+    zoomCrop(ratio) {
+      const [x, y, width, height] = this.activeCrop || [0, 0, 1, 1];
+      const factor = clamp(ratio, Math.min(1, .005 / Math.min(width, height)), 1 / Math.max(width, height));
+      const w = width * factor;
+      const h = height * factor;
+      this.setCrop([clamp(x + (width - w) / 2, 0, 1 - w), clamp(y + (height - h) / 2, 0, 1 - h), w, h]);
+    }
+
     adjustWithKeyboard(event) {
       const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       const offset = offsets[event.key];
-      if (!offset || !this.media || !this.crop) return;
+      if (!offset || !this.media || !this.activeCrop) return;
       event.preventDefault();
       const step = event.shiftKey ? 0.05 : 0.01;
-      this.moveCrop(this.crop, offset[0] * step, offset[1] * step, event.target === this.resize);
+      this.moveCrop(this.activeCrop, offset[0] * step, offset[1] * step, event.target === this.resize);
     }
 
     updateFrame() {
@@ -665,41 +856,87 @@
       const context = output.getContext('2d');
       context.fillStyle = '#101018';
       context.fillRect(0, 0, output.width, output.height);
+      const sourceRegion = ([x, y, width, height]) => [x * frame.width, y * frame.height, width * frame.width, height * frame.height];
+      const camera = this.crop ? sourceRegion(this.crop) : null;
+      const gameplay = sourceRegion(this.crops.gameplay || [0, 0, 1, 1]);
       const drawFit = ([sx, sy, sw, sh], top, panelHeight) => {
         const scale = Math.min(output.width / sw, panelHeight / sh);
         const dw = sw * scale;
         const dh = sh * scale;
         context.drawImage(frame, sx, sy, sw, sh, (output.width - dw) / 2, top + (panelHeight - dh) / 2, dw, dh);
       };
-      if (this.crop) {
-        const [x, y, width, height] = this.crop;
-        drawFit([x * frame.width, y * frame.height, width * frame.width, height * frame.height], 27, 69);
+      const drawCover = ([sx, sy, sw, sh], dx, dy, dw, dh) => {
+        const scale = Math.max(dw / sw, dh / sh);
+        const width = dw / scale;
+        const height = dh / scale;
+        context.drawImage(frame, sx + (sw - width) / 2, sy + (sh - height) / 2, width, height, dx, dy, dw, dh);
+      };
+      const unit = output.width / 720;
+      if (this.layout === 'stack') {
+        const divider = 540 * unit;
+        if (camera) drawCover(camera, 0, 0, output.width, divider);
+        drawCover(gameplay, 0, divider, output.width, output.height - divider);
+      } else if (this.layout === 'overlay') {
+        context.save();
+        context.filter = 'blur(4px) brightness(.60)';
+        drawCover(gameplay, 0, 0, output.width, output.height);
+        context.restore();
+        drawFit(gameplay, 462 * unit, 588 * unit);
+        if (camera) {
+          const rectangle = [398 * unit, 96 * unit, 284 * unit, 200 * unit];
+          context.save();
+          context.beginPath();
+          if (context.roundRect) context.roundRect(...rectangle, 26 * unit);
+          else context.rect(...rectangle);
+          context.clip();
+          drawCover(camera, ...rectangle);
+          context.restore();
+        }
+      } else {
+        if (camera) drawFit(camera, 27, 69);
+        drawFit(sourceRegion([0, 0, 1, 1]), 96, 112);
       }
-      drawFit([0, 0, frame.width, frame.height], 96, 112);
     }
 
     render() {
+      const gameplay = this.area === 'gameplay';
+      const crop = this.activeCrop;
+      const area = gameplay ? 'gameplay' : 'facecam';
       this.value.value = this.crop ? JSON.stringify(this.crop) : '';
+      this.gameplayValue.disabled = !reelLayout(this.layout);
+      this.gameplayValue.value = this.crops.gameplay ? JSON.stringify(this.crops.gameplay) : '';
+      this.areas.hidden = !reelLayout(this.layout) || (!this.media && !this.crops.gameplay);
+      for (const button of this.areaButtons) button.setAttribute('aria-pressed', String(button.dataset.cropArea === this.area));
       this.workspace.hidden = !this.media;
       this.workspace.classList.toggle('snapshot', !this.drawing);
       this.label.textContent = this.drawing ? 'Draw on this image' : 'Live preview';
       this.help.hidden = !this.drawing;
       this.seekField.hidden = !this.drawing || !(this.media instanceof HTMLVideoElement) || !Number.isFinite(this.media.duration);
-      this.actions.hidden = !this.drawing || (!this.media && !this.crop);
-      this.box.hidden = !this.drawing || !this.crop;
-      this.begin.hidden = !this.media || Boolean(this.crop);
-      this.clear.hidden = !this.crop;
+      this.actions.hidden = !this.drawing || (!this.media && !crop);
+      this.box.hidden = !this.drawing || !crop;
+      this.box.dataset.area = area;
+      this.box.setAttribute('aria-label', `${area} crop. Use arrow keys to move.`);
+      this.resize.setAttribute('aria-label', `Resize ${area} crop with arrow keys`);
+      this.begin.hidden = !this.media || Boolean(crop);
+      this.clear.hidden = !crop;
+      this.clear.textContent = gameplay ? 'Use full gameplay' : 'Clear selection';
+      this.zoomTools.hidden = !this.media || !this.drawing || (!gameplay && !crop);
+      this.zoomOut.disabled = !crop || Math.max(crop[2], crop[3]) >= .9999;
+      this.zoomIn.disabled = Boolean(crop && Math.min(crop[2], crop[3]) <= .005);
+      this.zoomOut.setAttribute('aria-label', 'Zoom out ' + area);
+      this.zoomIn.setAttribute('aria-label', 'Zoom in ' + area);
       if (!this.media) {
-        this.help.textContent = this.crop
+        this.help.textContent = crop
           ? 'Load a frame to adjust the saved crop.'
           : this.sourceMessage || this.emptyMessage;
         return;
       }
-      this.help.textContent = this.crop
+      this.help.textContent = crop
         ? 'Drag inside to move the crop. Use the corner handle to resize it.'
-        : 'Drag a rectangle around the facecam in the source image.';
-      if (this.crop) {
-        const [x, y, width, height] = this.crop;
+        : gameplay ? 'Draw around the gameplay to frame it. Full gameplay is used by default.'
+          : 'Drag a rectangle around the facecam in the source image.';
+      if (crop) {
+        const [x, y, width, height] = crop;
         Object.assign(this.box.style, {
           left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%`,
         });
@@ -845,12 +1082,13 @@
   }
 
   function updateAddPreviewVisibility() {
-    const drawing = addCreator.elements.layout.value === 'split';
+    const layout = addCreator.elements.layout.value;
+    const drawing = facecamLayout(layout);
     addCreator.querySelector('[data-facecam-field]').hidden = !drawing && !addPreviewTarget;
     $('addCreatorLiveRefresh').hidden = !addPreviewTarget;
     $('addCreatorReferenceField').hidden = !drawing;
     $('addCreatorSetFacecamActions').hidden = drawing || !addPreviewTarget;
-    addCreatorCrop.setDrawing(drawing);
+    addCreatorCrop.setLayout(layout);
   }
 
   function loadAddCreatorLive(refresh = false) {
@@ -870,7 +1108,7 @@
     clearTimeout(addPreviewTimer);
     addPreviewTarget = target;
     addCreatorPreview.clear();
-    addCreatorCrop.setCrop(null);
+    addCreatorCrop.setCrops();
     $('addCreatorReference').value = '';
     if (target?.platform === 'twitch') {
       $('addCreatorPreviewStatus').textContent = 'Checking for a live preview…';
@@ -893,7 +1131,7 @@
   });
   $('addCreatorLiveRefresh').addEventListener('click', () => loadAddCreatorLive(true));
   $('addCreatorSetFacecam').addEventListener('click', () => {
-    addCreator.elements.layout.value = 'split';
+    addCreator.elements.layout.value = 'stack';
     updateAddPreviewVisibility();
     addCreatorCrop.help.focus();
   });
@@ -934,7 +1172,7 @@
     const file = event.target.files[0];
     clearTimeout(addPreviewTimer);
     addCreatorPreview.clear();
-    addCreatorCrop.setCrop(null);
+    addCreatorCrop.setCrops();
     if (file) addCreatorPreview.show(() => file, 'Local reference loaded.');
   });
 
@@ -957,18 +1195,26 @@
     const route = `/api/clips/${encodeURIComponent(id)}`;
     article.innerHTML = `<video controls playsinline preload="metadata" src="${route}/video"></video>
       <div class="clip-info">
+        <label class="clip-pick" data-select-clip hidden><input type="checkbox"> Select</label>
         <b></b><p class="hint clip-meta"></p>
         <dl class="clip-timing">
-          <div data-clip-saved hidden><dt>Saved</dt><dd><time></time></dd></div>
+          <div data-clip-saved hidden><dt>Exported</dt><dd><time></time></dd></div>
           <div data-clip-offset hidden><dt></dt><dd></dd></div>
         </dl>
         <p class="hint clip-reason" hidden></p>
         <div class="actions">
+          ${rowButton('save-clip', id, 'Save')}
+          ${rowButton('edit-clip', id, 'Edit clip')}
           <a class="download" href="${route}/download">Download MP4</a>
           <a class="download cutlist" href="${route}/cuts" hidden>Cut list</a>
           ${rowButton('delete-clip', id, 'Delete clip', { danger: true })}
         </div>
       </div>`;
+    article.querySelector('[data-select-clip] input').addEventListener('change', (event) => {
+      if (event.currentTarget.checked) selectedClips.add(id);
+      else selectedClips.delete(id);
+      updateClipSelection(shownClips());
+    });
     return article;
   }
 
@@ -1002,12 +1248,54 @@
       : Number.isFinite(clip.duration) ? `${start}–${formatOffset(clip.start + clip.duration)}` : start;
   }
 
-  function updateClipLibrary(clips) {
+  const selectedClips = new Set();
+  let savedOnly = false;
+  let selectingClips = false;
+  let selectionBusy = false;
+  const selectionButtons = [$('saveSelectedClips'), $('unsaveSelectedClips'), $('deleteSelectedClips')];
+
+  function shownClips(clips = overview.clips) {
+    return savedOnly ? clips.filter(clip => clip.saved) : clips;
+  }
+
+  function updateClipSelection(clips) {
+    const visible = new Set(clips.map(clip => String(clip.id)));
+    for (const id of selectedClips) if (!visible.has(id)) selectedClips.delete(id);
+    for (const card of $('clips').querySelectorAll('[data-clip-id]')) {
+      const pick = card.querySelector('[data-select-clip]');
+      const input = pick.querySelector('input');
+      pick.hidden = !selectingClips;
+      input.disabled = selectionBusy;
+      input.checked = selectedClips.has(card.dataset.clipId);
+      card.classList.toggle('is-selected', input.checked);
+    }
+    $('clipBulk').hidden = !selectingClips;
+    $('selectClips').setAttribute('aria-pressed', String(selectingClips));
+    $('selectClips').textContent = selectingClips ? 'Done selecting' : 'Select clips';
+    $('selectClips').disabled = selectionBusy;
+    $('selectAllClips').disabled = selectionBusy || !clips.length;
+    $('selectAllClips').checked = clips.length > 0 && selectedClips.size === clips.length;
+    $('selectAllClips').indeterminate = selectedClips.size > 0 && selectedClips.size < clips.length;
+    $('clipSelectionCount').textContent = selectedClips.size + ' selected';
+    for (const button of selectionButtons) button.disabled = selectionBusy || !selectedClips.size;
+  }
+
+  function updateClipLibrary(allClips) {
+    const clips = shownClips(allClips);
+    const saved = allClips.filter(clip => clip.saved).length;
+    const space = overview.disk_free_bytes;
+    $('clipped').textContent = allClips.length + (allClips.length === 1 ? ' clip' : ' clips')
+      + ' · ' + saved + ' saved' + (Number.isFinite(space) ? ' · ' + sizeLabel(space) + ' free on disk' : '');
+    $('allClips').setAttribute('aria-pressed', String(!savedOnly));
+    $('savedClips').setAttribute('aria-pressed', String(savedOnly));
     const list = $('clips');
     if (!clips.length) {
-      if (!list.querySelector('.empty') || list.querySelector('.empty').textContent === 'Loading clips…') {
-        list.innerHTML = empty('<b>No clips yet</b>Create clips from a recording or monitor a creator from the Watchlist.');
-      }
+      const message = savedOnly
+        ? '<b>No clips in Saved</b>Use Save on a clip to find it here later.'
+        : '<b>No clips yet</b>Create clips from a recording or monitor a creator from the Watchlist.';
+      const markup = empty(message);
+      if (list.innerHTML !== markup) list.innerHTML = markup;
+      updateClipSelection(clips);
       return;
     }
     list.querySelector('.empty')?.remove();
@@ -1032,9 +1320,13 @@
         cards.set(id, card);
       }
       const title = clip.title || clip.source_title || clip.creator || 'Highlight';
-      const type = clip.montage ? 'Highlight reel' : 'Highlight';
-      const metadata = [clip.creator !== title && clip.creator, type, Number.isFinite(clip.duration) && `${Math.round(clip.duration)} sec`];
-      card.querySelector('video').setAttribute('aria-label', title);
+      const type = clip.montage ? 'Highlight reel' : clip.ordinal ? 'Clip ' + clip.ordinal : 'Highlight';
+      const version = clip.edit_version || '';
+      const metadata = [clip.creator !== title && clip.creator, type, Number.isFinite(clip.duration) && `${Math.round(clip.duration)} sec`, version && 'Edited'];
+      const video = card.querySelector('video');
+      const videoUrl = '/api/clips/' + encodeURIComponent(id) + '/video' + (version ? '?edit=' + encodeURIComponent(version) : '');
+      if (video.getAttribute('src') !== videoUrl) video.src = videoUrl;
+      video.setAttribute('aria-label', title);
       card.querySelector('.clip-info b').textContent = title;
       card.querySelector('.clip-meta').textContent = metadata.filter(Boolean).join(' · ');
       updateClipTiming(card, clip);
@@ -1043,8 +1335,336 @@
       reason.textContent = clip.reason || '';
       card.querySelector('.cutlist').hidden = !(clip.has_cut_list || clip.montage);
       card.querySelector('[data-action="delete-clip"]').dataset.title = title;
+      const save = card.querySelector('[data-action="save-clip"]');
+      save.textContent = clip.saved ? 'Saved' : 'Save';
+      save.setAttribute('aria-pressed', String(Boolean(clip.saved)));
+      save.setAttribute('aria-label', clip.saved ? 'Remove ' + title + ' from Saved' : 'Save ' + title);
+      card.querySelector('[data-select-clip] input').setAttribute('aria-label', 'Select ' + title);
+    }
+    updateClipSelection(clips);
+  }
+
+  function showSavedClips(onlySaved) {
+    savedOnly = onlySaved;
+    selectedClips.clear();
+    updateClipLibrary(overview.clips);
+  }
+
+  $('allClips').addEventListener('click', () => showSavedClips(false));
+  $('savedClips').addEventListener('click', () => showSavedClips(true));
+  $('selectClips').addEventListener('click', () => {
+    selectingClips = !selectingClips;
+    selectedClips.clear();
+    updateClipSelection(shownClips());
+  });
+  $('selectAllClips').addEventListener('change', (event) => {
+    selectedClips.clear();
+    if (event.currentTarget.checked) for (const clip of shownClips()) selectedClips.add(String(clip.id));
+    updateClipSelection(shownClips());
+  });
+
+  async function applyClipAction(ids, action) {
+    const result = await sendJson('/api/clips/selection', { ids, action });
+    const completed = new Set(result.completed);
+    const messages = { save: 'Added to Saved.', unsave: 'Removed from Saved.', delete: 'Deleted.' };
+    if (action === 'delete') {
+      overview.clips = overview.clips.filter(clip => !completed.has(String(clip.id)));
+    } else {
+      for (const clip of overview.clips) if (completed.has(String(clip.id))) clip.saved = Number(action === 'save');
+    }
+    for (const id of completed) selectedClips.delete(id);
+    updateClipLibrary(overview.clips);
+    const errors = Object.values(result.errors);
+    const freed = result.bytes_freed ? ' ' + sizeLabel(result.bytes_freed) + ' freed.' : '';
+    const progress = completed.size ? completed.size + ' ' + (completed.size === 1 ? 'clip. ' : 'clips. ') + messages[action] + freed : '';
+    notify([progress, errors.length ? errors.length + ' could not be updated. ' + errors[0] : ''].filter(Boolean).join(' '));
+    refresh();
+  }
+
+  for (const [index, action] of ['save', 'unsave', 'delete'].entries()) {
+    selectionButtons[index].addEventListener('click', async () => {
+      const ids = [...selectedClips];
+      if (!ids.length || selectionBusy) return;
+      if (action === 'delete' && !confirm('Permanently delete ' + ids.length + (ids.length === 1 ? ' selected clip?' : ' selected clips?'))) return;
+      selectionBusy = true;
+      const videos = [...$('clips').querySelectorAll('.is-selected video')];
+      if (action === 'delete') for (const video of videos) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+      updateClipSelection(shownClips());
+      try {
+        await applyClipAction(ids, action);
+      } catch (error) {
+        notify(error.message);
+        updateClipLibrary(overview.clips);
+      } finally {
+        selectionBusy = false;
+        updateClipSelection(shownClips());
+      }
+    });
+  }
+
+  const clipEditorDialog = $('clipEditorDialog');
+  const editVideo = $('clipEditVideo');
+  const editStage = $('clipEditStage');
+  const editCaption = $('clipEditCaption');
+  const editPosition = $('subtitlePosition');
+  const editControls = $('clipEditControls');
+  const editStatus = $('clipEditStatus');
+  const editZoom = $('clipEditZoom');
+  const editSeek = $('clipEditSeek');
+  const editPlay = $('clipEditPlay');
+  let editingClip = '';
+  let clipEdit = {};
+  let editorSession = 0;
+  let editPoll;
+  let editDrag;
+
+  function drawClipPreview() {
+    editVideo.style.transform = 'translate(' + clipEdit.x * 100 + '%, ' + clipEdit.y * 100 + '%) scale(' + clipEdit.zoom + ')';
+    editZoom.value = String(Math.round(clipEdit.zoom * 100));
+    $('clipEditZoomValue').textContent = editZoom.value + '%';
+    editPosition.value = String(Math.round(clipEdit.subtitle_position * 100));
+    editCaption.style.top = (clipEdit.subtitle_position * 100) + '%';
+    const cue = clipEdit.subtitles.find(item => item.start <= editVideo.currentTime && editVideo.currentTime < item.end);
+    const text = cue?.text || (editVideo.paused && clipEdit.subtitles.length ? 'Subtitle position' : '');
+    editCaption.textContent = text;
+    editCaption.hidden = !text;
+  }
+
+  function setClipSubtitles(cues) {
+    clipEdit.subtitles = cues;
+    const list = $('subtitleCues');
+    list.replaceChildren();
+    for (const cue of cues) {
+      const row = document.createElement('label');
+      const seek = document.createElement('button');
+      seek.className = 'button';
+      seek.type = 'button';
+      seek.textContent = formatOffset(cue.start);
+      seek.setAttribute('aria-label', 'Go to subtitle at ' + seek.textContent);
+      seek.addEventListener('click', () => { editVideo.currentTime = cue.start; });
+      const text = document.createElement('textarea');
+      text.value = cue.text;
+      text.maxLength = 280;
+      text.rows = 2;
+      text.setAttribute('aria-label', 'Subtitle at ' + seek.textContent);
+      text.addEventListener('input', () => {
+        cue.text = text.value;
+        drawClipPreview();
+      });
+      row.append(seek, text);
+      list.append(row);
+    }
+    for (const id of ['subtitleTextEditor', 'subtitlePositionField', 'clearSubtitles']) $(id).hidden = !cues.length;
+    drawClipPreview();
+  }
+
+  function editorPath(action) {
+    return '/api/clips/' + encodeURIComponent(editingClip) + '/' + action;
+  }
+
+  function activeEditor(session) {
+    return clipEditorDialog.open && session === editorSession;
+  }
+
+  function updateEditorTask(task, session) {
+    if (!activeEditor(session)) return;
+    clearTimeout(editPoll);
+    editControls.disabled = task?.status === 'working';
+    if (!task) {
+      editStatus.textContent = '';
+    } else if (task.status === 'working') {
+      editStatus.textContent = task.action === 'subtitles'
+        ? 'Generating subtitles. The first run downloads the speech model.'
+        : 'Rendering the edited MP4…';
+      editPoll = setTimeout(() => checkEditorTask(session), 1200);
+    } else if (task.status === 'error') {
+      editStatus.textContent = task.detail;
+    } else if (task.action === 'subtitles') {
+      setClipSubtitles(task.subtitles);
+      editStatus.textContent = task.subtitles.length ? 'Subtitles ready to preview.' : 'No speech detected. You can import an SRT file.';
+    } else {
+      editStatus.textContent = 'Edited MP4 saved. Download it from Clip Library.';
+      refresh();
     }
   }
+
+  async function checkEditorTask(session) {
+    if (!activeEditor(session)) return;
+    try {
+      const details = await send(editorPath('editor'), 'GET');
+      updateEditorTask(details.task, session);
+    } catch (error) {
+      if (!activeEditor(session)) return;
+      editStatus.textContent = error.message + ' Retrying clip status…';
+      editPoll = setTimeout(() => checkEditorTask(session), 2500);
+    }
+  }
+
+  async function openClipEditor(clip) {
+    const session = ++editorSession;
+    editingClip = clip.id;
+    clipEdit = { zoom: 1, x: 0, y: 0, subtitle_position: .76, subtitles: [] };
+    $('clipEditName').textContent = clip.title || clip.source_title || clip.creator || 'Highlight';
+    $('subtitleTextEditor').open = false;
+    editControls.disabled = true;
+    editPlay.disabled = true;
+    editSeek.disabled = true;
+    editSeek.value = '0';
+    $('clipEditTime').textContent = '0:00';
+    editStatus.textContent = 'Loading clip…';
+    setClipSubtitles([]);
+    clipEditorDialog.showModal();
+    editVideo.src = editorPath('video') + '?original=true';
+    try {
+      const details = await send(editorPath('editor'), 'GET');
+      if (!activeEditor(session)) return;
+      clipEdit = details.settings;
+      setClipSubtitles(clipEdit.subtitles);
+      updateEditorTask(details.task, session);
+    } catch (error) {
+      if (activeEditor(session)) editStatus.textContent = error.message;
+    }
+  }
+
+  async function startEditorTask(action, settings) {
+    const session = editorSession;
+    editControls.disabled = true;
+    editStatus.textContent = 'Starting…';
+    try {
+      const reply = settings ? await sendJson(editorPath(action), settings) : await send(editorPath(action));
+      updateEditorTask(reply.task, session);
+    } catch (error) {
+      if (!activeEditor(session)) return;
+      editControls.disabled = false;
+      editStatus.textContent = error.message;
+    }
+  }
+
+  function importSrt(text) {
+    const stamp = '(\\d+):(\\d{2}):(\\d{2})[,.](\\d{3})';
+    const timings = new RegExp('^' + stamp + '\\s+-->\\s+' + stamp + '(?:\\s.*)?$');
+    const seconds = (h, m, s, ms) => Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000;
+    const cues = [];
+    for (const block of text.replace(/\r\n?/g, '\n').trim().split(/\n[ \t]*\n/)) {
+      const lines = block.split('\n');
+      const index = /^\d+$/.test(lines[0].trim()) ? 1 : 0;
+      const time = lines[index]?.trim().match(timings);
+      const caption = lines.slice(index + 1).join('\n').trim();
+      if (!time || !caption || caption.length > 280) throw new Error('Each SRT cue needs a start, end, and up to 280 characters of text.');
+      const start = seconds(...time.slice(1, 5));
+      const end = seconds(...time.slice(5, 9));
+      if (!Number.isFinite(end) || start >= end || (Number.isFinite(editVideo.duration) && end > editVideo.duration + .1)) {
+        throw new Error('SRT timestamps must fit inside this clip.');
+      }
+      cues.push({ start, end, text: caption });
+    }
+    return cues.sort((left, right) => left.start - right.start);
+  }
+
+  $('closeClipEditor').addEventListener('click', () => clipEditorDialog.close());
+  clipEditorDialog.addEventListener('close', () => {
+    editorSession += 1;
+    clearTimeout(editPoll);
+    editDrag = null;
+    editVideo.pause();
+    editVideo.removeAttribute('src');
+    editVideo.load();
+  });
+  editVideo.addEventListener('loadedmetadata', () => {
+    editPlay.disabled = false;
+    editSeek.max = editVideo.duration;
+    editSeek.disabled = !Number.isFinite(editVideo.duration);
+  });
+  editVideo.addEventListener('error', () => {
+    if (clipEditorDialog.open) editStatus.textContent = 'Could not load the original clip for preview.';
+  });
+  for (const event of ['timeupdate', 'seeked', 'play', 'pause', 'ended']) {
+    editVideo.addEventListener(event, () => {
+      if (!clipEditorDialog.open) return;
+      editPlay.textContent = editVideo.paused ? 'Play' : 'Pause';
+      editSeek.value = editVideo.currentTime;
+      $('clipEditTime').textContent = formatOffset(editVideo.currentTime);
+      drawClipPreview();
+    });
+  }
+  editPlay.addEventListener('click', () => {
+    if (editVideo.paused) editVideo.play().catch(() => { editStatus.textContent = 'Could not play the clip.'; });
+    else editVideo.pause();
+  });
+  editSeek.addEventListener('input', () => { editVideo.currentTime = Number(editSeek.value); });
+  editZoom.addEventListener('input', () => {
+    clipEdit.zoom = Number(editZoom.value) / 100;
+    drawClipPreview();
+  });
+  $('clipEditResetFrame').addEventListener('click', () => {
+    Object.assign(clipEdit, { zoom: 1, x: 0, y: 0 });
+    drawClipPreview();
+  });
+  editPosition.addEventListener('input', () => {
+    clipEdit.subtitle_position = Number(editPosition.value) / 100;
+    drawClipPreview();
+  });
+  editStage.addEventListener('pointerdown', (event) => {
+    if (editControls.disabled || !event.isPrimary || event.button !== 0) return;
+    const bounds = editStage.getBoundingClientRect();
+    editDrag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, bounds,
+                 x: clipEdit.x, y: clipEdit.y, position: clipEdit.subtitle_position,
+                 captions: editCaption.contains(event.target) };
+    editStage.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  function moveClipPreview(event) {
+    if (!editDrag || editDrag.id !== event.pointerId) return;
+    const dx = (event.clientX - editDrag.startX) / editDrag.bounds.width;
+    const dy = (event.clientY - editDrag.startY) / editDrag.bounds.height;
+    if (editDrag.captions) clipEdit.subtitle_position = clamp(editDrag.position + dy, .10, .90);
+    else {
+      clipEdit.x = clamp(editDrag.x + dx, -.5, .5);
+      clipEdit.y = clamp(editDrag.y + dy, -.5, .5);
+    }
+    drawClipPreview();
+  }
+  editStage.addEventListener('pointermove', moveClipPreview);
+  editStage.addEventListener('pointerup', moveClipPreview);
+  editStage.addEventListener('lostpointercapture', () => { editDrag = null; });
+  editStage.addEventListener('keydown', (event) => {
+    const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const offset = offsets[event.key];
+    if (!offset || editControls.disabled) return;
+    event.preventDefault();
+    clipEdit.x = clamp(clipEdit.x + offset[0] * .02, -.5, .5);
+    clipEdit.y = clamp(clipEdit.y + offset[1] * .02, -.5, .5);
+    drawClipPreview();
+  });
+
+  $('generateSubtitles').addEventListener('click', () => startEditorTask('subtitles'));
+  $('importSubtitles').addEventListener('click', () => $('subtitleFile').click());
+  $('subtitleFile').addEventListener('change', async (event) => {
+    const file = event.currentTarget.files[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    const session = editorSession;
+    try {
+      const text = await file.text();
+      if (!activeEditor(session) || editControls.disabled) return;
+      setClipSubtitles(importSrt(text));
+      editStatus.textContent = 'Subtitles loaded.';
+    } catch (error) {
+      if (activeEditor(session)) editStatus.textContent = error.message;
+    }
+  });
+  $('clearSubtitles').addEventListener('click', () => {
+    setClipSubtitles([]);
+    editStatus.textContent = '';
+  });
+  $('saveClipEdit').addEventListener('click', () => startEditorTask('editor', {
+    ...clipEdit,
+    subtitles: clipEdit.subtitles.filter(cue => cue.text.trim()),
+  }));
 
   function displayStatus(job) {
     if (job.status === 'recording' && job.capture_started === false) return 'Connecting';
@@ -1094,20 +1714,26 @@
 
   function activityName(stage) {
     return ({
-      checking:'Checking live', offline:'Offline', detected:'Live detected',
-      already_handled:'Already handled', connecting:'Connecting', recording:'Recording',
-      segment_ready:'Editing segment', reviewing:'Gemini reviewing', selected:'Highlight selected',
+      monitoring_added:'Added to Watchlist', checking:'Checking live', offline:'Offline', detected:'Live detected',
+      connecting:'Connecting', recording:'Recording',
+      segment_ready:'Editing segment', reviewing:'Gemini reviewing', review_retry:'Retrying Gemini', selected:'Highlight selected',
+      chat_connected:'Watching Twitch chat', chat_editing:'Checking chat reactions',
+      chat_waiting:'Chat clipping status', chat_error:'Twitch chat error',
       no_highlight:'No highlight selected', review_paused:'Gemini paused',
       review_error:'Gemini error', clip_saved:'Clip saved', finishing:'Finishing source',
       finished:'Finished', fallback:'Fallback editor', failed:'Failed',
+      source_recovered:'Source recovered', source_retained_clips:'Source removed',
       warning:'Processing warning', interrupted:'Interrupted', stopped:'Stopped',
+      capture_stopped:'Capture stopped', capture_interrupted:'Capture interrupted',
+      capture_failed:'Capture failed', capture_active:'Capture in progress',
+      already_finished:'Capture finished', retry_limit:'Retry limit reached',
       paused:'Monitoring paused', resumed:'Monitoring resumed', stop_requested:'Stopping',
       check_error:'Check failed'
     })[stage] || String(stage || 'Update').replace(/_/g,' ');
   }
 
   function activityRow(entry, channelName) {
-    const isWarning = /failed|error|warning|paused|no_highlight/.test(entry.stage);
+    const isWarning = /failed|error|warning|paused|no_highlight|retry_limit|interrupted/.test(entry.stage);
     const tone = isWarning ? 'warning' : entry.stage === 'clip_saved' ? 'clip-saved' : '';
     return '<div class="row activity-entry ' + escapeHtml(tone) + '"><div><b>'
       + escapeHtml(channelName) + ' · ' + escapeHtml(activityName(entry.stage))
@@ -1116,9 +1742,34 @@
       + escapeHtml(entry.message) + '</p></div>';
   }
 
-  function creatorDetail(channel, jobs) {
-    const events = (overview.activity_events || []).filter(event => event.channel_id === channel.id).slice(0, 6);
-    const count = (overview.clips || []).filter(clip => clip.channel_id === channel.id).length;
+  function watchTimeline(events) {
+    return events.filter((event) => event.stage !== 'checking' && event.stage !== 'already_handled');
+  }
+
+  function currentCapture(channel, jobs) {
+    if (channel.capture_job_id) return jobs.find((job) => job.id === channel.capture_job_id);
+    return jobs.find((job) => job.channel_id === channel.id &&
+      (stoppable.has(job.status) || job.status === 'stopping' ||
+        (channel.status === 'live' && channel.last_live_id && job.stream_id === channel.last_live_id)));
+  }
+
+  function chatStatusText(chat) {
+    if (chat.state === 'error') return chat.detail || 'Connection interrupted. Reconnect in Clip settings.';
+    if (chat.state !== 'listening') return 'Connecting to live chat…';
+    if (!chat.messages) return 'Connected. Waiting for the first chat message.';
+    const count = chat.messages.toLocaleString() + ' messages received';
+    if (chat.pending) return count + ' · Reaction matched. Waiting for surrounding footage.';
+    if (!chat.video_clock) return count + ' · Waiting for the recorder’s video timestamp.';
+    const age = chat.last_message_seconds >= 60
+      ? ' · Last message ' + formatTime(chat.last_message_seconds) + ' ago' : '';
+    return count + ' · ' + chat.reaction_messages.toLocaleString() + ' reaction messages'
+      + ' · Last window ' + chat.viewers + '/' + chat.required_viewers + ' reacting viewers' + age;
+  }
+
+  function creatorDetail(channel, jobs, capture, timeline) {
+    const isCurrentJob = (record) => Boolean(channel.capture_job_id && record.job_id === channel.capture_job_id);
+    const events = timeline.filter((event) => event.channel_id === channel.id || isCurrentJob(event)).slice(0, 6);
+    const count = (overview.clips || []).filter((clip) => clip.channel_id === channel.id || isCurrentJob(clip)).length;
     const latest = events[0];
     const recent = events.length ? '<ul>' + events.map(event =>
       '<li><time datetime="' + escapeHtml(event.created) + '">'
@@ -1126,60 +1777,69 @@
       + escapeHtml(activityName(event.stage)) + '</b> — '
       + escapeHtml(event.message) + '</li>').join('') + '</ul>'
       : '<p class="hint">Events will appear after the next check.</p>';
-    const mostRecentJob = jobs.find(job => job.channel_id === channel.id);
+    const captureReason = captureBlockTitles[channel.capture_block_reason];
+    const mostRecentJob = capture || (!captureReason && jobs.find((job) => job.channel_id === channel.id));
     const jobStatus = mostRecentJob && mostRecentJob.status === 'recording'
       ? (mostRecentJob.capture_started === false ? 'Connecting / waiting for video'
          : 'Capturing video; check the latest processing step below')
-      : mostRecentJob ? mostRecentJob.status : 'No recording job yet';
-    const problem = mostRecentJob && mostRecentJob.error
+      : mostRecentJob ? displayStatus(mostRecentJob) : captureReason || 'No recording job yet';
+    const problem = mostRecentJob?.status !== 'cancelled' && mostRecentJob?.error
       ? '<p class="hint job-error">Latest job reported a problem; see its timestamped steps or Activity for details.</p>' : '';
+    const chat = channel.chat_reactions ? capture?.chat : null;
     return '<div class="creator-diagnostics">'
-      + '<p class="hint"><b>' + count + ' saved clips</b> · Job: '
+      + '<p class="hint"><b>' + count + (count === 1 ? ' clip exported' : ' clips exported') + '</b> · Job: '
       + escapeHtml(jobStatus) + ' · Last checked: ' + escapeHtml(eventStamp(channel.last_checked)) + '</p>'
+      + (chat ? '<p class="hint' + (chat.state === 'error' ? ' job-error' : '') + '"><b>Twitch chat</b> · '
+        + escapeHtml(chatStatusText(chat)) + '</p>' : '')
       + '<p class="hint"><b>Latest step:</b> '
       + (latest ? escapeHtml(activityName(latest.stage)) + ' — ' + escapeHtml(latest.message)
-        + ' · ' + escapeHtml(eventStamp(latest.created)) : 'Waiting for first event') + '</p>'
+        + ' · ' + escapeHtml(eventStamp(latest.created))
+        : escapeHtml(captureReason || (channel.active ? 'Waiting for a live status check' : 'Monitoring paused'))) + '</p>'
       + problem
       + '<details><summary>Recent steps with timestamps</summary>' + recent + '</details></div>';
   }
 
-  function creatorCard(channel, jobs) {
-    const capture = jobs.find((job) => job.channel_id === channel.id);
+  function creatorCard(channel, jobs, timeline) {
+    const capture = currentCapture(channel, jobs);
+    const changing = creatorChanges.has(String(channel.id));
     let status = statusNames[channel.status] || channel.status;
     let tone = channel.status === 'error' ? 'error' : '';
     if (!channel.active) {
       status = 'Paused';
       tone = '';
-    } else if (capture?.status === 'failed' || capture?.status === 'interrupted') {
-      status = nextCaptureTitles[capture.status] || 'Capture failed';
-      tone = 'error';
     } else if (capture?.status === 'recording') {
       status = displayStatus(capture);
       tone = capture.capture_started === false ? '' : 'live';
-    } else if (capture?.status === 'done' || capture?.status === 'cancelled') {
-      status = nextCaptureTitles[capture.status] || 'Capture finished';
-    } else if (capture?.status === 'processing' || channel.status === 'live') {
-      status = nextCaptureTitles[capture?.status] || 'Live detected';
-      tone = ['failed', 'interrupted'].includes(capture?.status) ? 'error' : '';
+    } else if (['processing', 'stopping'].includes(capture?.status)) {
+      status = nextCaptureTitles[capture.status];
+    } else if (channel.status === 'waiting') {
+      status = channel.checking ? 'Checking live' : 'First live check queued';
+    } else if (channel.status === 'live') {
+      const reason = channel.capture_block_reason;
+      status = captureBlockTitles[reason] || nextCaptureTitles[capture?.status] || 'Live detected';
+      tone = ['failed', 'interrupted', 'retry_limit'].includes(reason) ||
+        ['failed', 'interrupted'].includes(capture?.status) ? 'error' : '';
     }
     const platform = channel.platform === 'youtube' ? 'YouTube' : 'Twitch';
-    const preference = channel.layout === 'split' ? 'Facecam layout' : 'Full video';
+    const preference = { stack: 'Stack', overlay: 'Overlay', split: 'Classic split' }[channel.layout] || 'Full video';
     const gemini = channel.quality_ai ? overview.config.quality_ai ? ' · Gemini selected' : ' · Gemini key required' : '';
-    const review = reviewLabels[capture?.quality_status];
+    const chat = channel.chat_reactions ? ' · Twitch chat reactions' : '';
+    const review = !channel.chat_reactions && reviewLabels[capture?.quality_status];
     return `<div class="row creator-card">
       <div><b>${escapeHtml(channel.handle)}</b>
-        <p class="hint">${platform} · ${preference}${gemini}</p>
+        <p class="hint">${platform} · ${preference}${gemini}${chat}</p>
         ${review ? `<p class="hint">Gemini · ${review}</p>` : ''}
         ${channel.error ? `<p class="hint job-error">${escapeHtml(channel.error)}</p>` : ''}
       </div>
       <span class="state status ${tone}">${escapeHtml(status)}</span>
       <div class="actions">
         ${rowButton('settings', channel.id, 'Clip settings', { label: `Clip settings for ${channel.handle}` })}
-        ${rowButton('check', channel.id, 'Check now', { label: `Check live status for ${channel.handle}`, disabled: !channel.active })}
-        ${rowButton('toggle', channel.id, channel.active ? 'Pause' : 'Resume')}
-        ${rowButton('remove', channel.id, 'Remove')}
+        ${rowButton('check', channel.id, 'Check now', { label: `Check live status for ${channel.handle}`, disabled: !channel.active || channel.checking })}
+        ${channel.active && channel.can_restart_capture ? rowButton('restart-capture', channel.id, 'Restart capture', { label: `Restart capture for ${channel.handle}` }) : ''}
+        ${rowButton('toggle', channel.id, channel.active ? 'Pause' : 'Resume', { disabled: changing })}
+        ${rowButton('remove', channel.id, 'Remove', { disabled: changing })}
       </div>
-      ${creatorDetail(channel, jobs)}
+      ${creatorDetail(channel, jobs, capture, timeline)}
     </div>`;
   }
 
@@ -1198,6 +1858,20 @@
       note.textContent = message;
       note.hidden = !message;
     }
+    for (const form of [addCreator, settingsForm]) {
+      const platform = form === addCreator ? form.elements.platform.value : form.dataset.platform;
+      const field = form.querySelector('[data-chat-field]');
+      const twitch = platform === 'twitch';
+      const connected = Boolean(overview.config.twitch_chat_connected);
+      const button = field.querySelector('[data-chat-connect]');
+      field.hidden = !twitch;
+      form.elements.chat_reactions.disabled = !twitch;
+      field.querySelector('[data-chat-status]').textContent = connected
+        ? 'Chat connected. Looks for laughter, surprise, or several viewers asking to clip the moment.'
+        : 'Connect your Twitch account to listen for live reactions.';
+      button.textContent = connected ? 'Reconnect Twitch chat' : 'Connect Twitch chat';
+      button.disabled = !overview.config.twitch;
+    }
     const useGemini = available && !manual && $('uploadQuality').checked;
     const help = {
       montage: 'Find highlights and combine them into one reel.',
@@ -1209,15 +1883,19 @@
       : help[clipMode.value];
   }
 
+  const qualityTestButtons = [$('qualityTest'), $('qualityVideoTest')];
+
   function updateQualityStatus(jobs, config) {
     const available = Boolean(config.quality_ai);
     const latest = jobs.find((job) => reviewLabels[job.quality_status]);
     $('qualityConfigured').textContent = available ? 'Key configured' : 'Key required';
     $('qualityModel').textContent = config.quality_model || 'Unavailable';
+    $('qualityBackup').hidden = !config.quality_fallback_model;
+    $('qualityBackupModel').textContent = config.quality_fallback_model || '';
     $('qualitySetup').textContent = available
-      ? 'Test whether Gemini accepts the configured key and model.'
+      ? ''
       : 'Add GEMINI_API_KEY to the server environment and restart MomentRaid.';
-    $('qualityTest').disabled = !available || qualityTestPending;
+    for (const button of qualityTestButtons) button.disabled = !available || qualityTestPending;
     $('qualityLatest').textContent = latest
       ? `${reviewLabels[latest.quality_status]} · ${latest.title || latest.creator || 'Recording'}`
       : 'No Gemini reviews recorded yet.';
@@ -1225,22 +1903,98 @@
     $('qualityLatestMessage').textContent = latest?.quality_message || '';
   }
 
-  $('qualityTest').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
+  async function runQualityTest(video) {
+    if (qualityTestPending) return;
     const result = $('qualityTestResult');
     qualityTestPending = true;
-    button.disabled = true;
+    for (const button of qualityTestButtons) button.disabled = true;
     result.classList.remove('job-error');
-    result.textContent = 'Testing…';
+    result.textContent = video ? 'Sending the test clip to Gemini…' : 'Testing…';
     try {
-      const check = await send('/api/quality/check');
-      result.textContent = check.model ? `Connection verified for ${check.model}.` : 'Connection verified.';
+      const check = await send(video ? '/api/quality/check-video' : '/api/quality/check');
+      result.textContent = video
+        ? `Video review passed with ${check.model}.`
+        : `Connection verified for ${check.model}.`;
     } catch (error) {
       result.classList.add('job-error');
       result.textContent = error.message;
     } finally {
       qualityTestPending = false;
-      button.disabled = !overview.config.quality_ai;
+      for (const button of qualityTestButtons) button.disabled = !overview.config.quality_ai;
+    }
+  }
+
+  $('qualityTest').addEventListener('click', () => runQualityTest(false));
+  $('qualityVideoTest').addEventListener('click', () => runQualityTest(true));
+
+  const twitchChatDialog = $('twitchChatConnection');
+  const twitchChatMessage = $('twitchChatMessage');
+  const twitchChatRetry = $('twitchChatRetry');
+
+  function showTwitchChatConnected() {
+    twitchChatDialog.close();
+    notify('Twitch chat connected.');
+    refresh();
+  }
+
+  async function requestTwitchChatConnection() {
+    $('twitchChatCodePanel').hidden = true;
+    twitchChatRetry.hidden = true;
+    twitchChatMessage.textContent = 'Checking Twitch chat connection…';
+    try {
+      const auth = await send('/api/twitch/chat/connect');
+      const showCode = !auth.needs_finish;
+      if (showCode) {
+        if (!auth.user_code || !auth.verification_uri) throw new Error('Could not get a Twitch code. Try again.');
+        $('twitchChatCode').textContent = auth.user_code;
+        $('twitchChatLink').href = auth.verification_uri;
+      }
+      $('twitchChatCodeInstructions').hidden = !showCode;
+      $('twitchChatLink').hidden = !showCode;
+      $('twitchChatCodePanel').hidden = false;
+      twitchChatMessage.textContent = showCode
+        ? 'After approving on Twitch, select Finish connection.'
+        : 'Twitch approved chat access. Select Finish connection to complete setup.';
+    } catch (error) {
+      twitchChatMessage.textContent = error.message;
+      twitchChatRetry.hidden = false;
+    }
+  }
+
+  function openTwitchChatConnection() {
+    if (twitchChatDialog.open) return;
+    twitchChatDialog.showModal();
+    requestTwitchChatConnection();
+  }
+
+  for (const form of [addCreator, settingsForm]) {
+    form.querySelector('[data-chat-connect]').addEventListener('click', openTwitchChatConnection);
+    form.elements.chat_reactions.addEventListener('change', () => {
+      if (form.elements.chat_reactions.checked) form.elements.quality_ai.checked = false;
+    });
+    form.elements.quality_ai.addEventListener('change', () => {
+      if (form.elements.quality_ai.checked) form.elements.chat_reactions.checked = false;
+    });
+  }
+  addCreator.elements.platform.addEventListener('change', syncQualityOptions);
+  $('twitchChatClose').addEventListener('click', () => twitchChatDialog.close());
+  twitchChatRetry.addEventListener('click', requestTwitchChatConnection);
+  $('twitchChatFinish').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    twitchChatMessage.textContent = 'Finishing Twitch chat connection…';
+    try {
+      const auth = await send('/api/twitch/chat/finish');
+      if (auth.pending) {
+        twitchChatMessage.textContent = 'Twitch is still processing. After approving on Twitch, wait a few seconds and try again.';
+        return;
+      }
+      if (!auth.connected) throw new Error('Could not confirm the Twitch chat connection. Try Finish connection again.');
+      showTwitchChatConnected();
+    } catch (error) {
+      twitchChatMessage.textContent = error.message;
+    } finally {
+      button.disabled = false;
     }
   });
 
@@ -1266,15 +2020,14 @@
       $('engine').dataset.status = config.ffmpeg ? 'ready' : 'error';
       const monitored = channels.filter((channel) => channel.active).length;
       $('watched').textContent = monitored === 1 ? '1 creator monitored' : `${monitored} creators monitored`;
-      $('clipped').textContent = clips.length === 1 ? '1 saved clip' : `${clips.length} saved clips`;
       const bytes = recordings.reduce((total, job) => total + (job.recording_bytes || 0), 0);
       $('recordingTotal').textContent = recordings.length ? `${recordings.length} saved · ${sizeLabel(bytes)} on disk` : 'Delete source recordings here to free disk space.';
       $('liveTiming').textContent = config.youtube || config.twitch
         ? 'Highlights can appear while a stream is still recording.'
         : 'Add YouTube or Twitch credentials to enable live monitoring.';
-      updateRows('channels', channels.length ? channels.map((channel) => creatorCard(channel, jobs)).join('')
+      const timeline = watchTimeline(overview.activity_events || []);
+      updateRows('channels', channels.length ? channels.map((channel) => creatorCard(channel, jobs, timeline)).join('')
         : empty('<b>No creators monitored</b>Add a creator to capture approved streams.'));
-      const timeline = overview.activity_events || [];
       $('watchActivityCount').textContent = timeline.length
         ? timeline.length + ' recent events' : 'No events yet';
       updateRows('watchTimeline', timeline.length ? timeline.slice(0, 60).map(entry => {
@@ -1308,9 +2061,11 @@
       updateAddPreviewVisibility();
       return;
     }
-    const split = form.elements.layout.value === 'split';
-    form.querySelector('[data-facecam-field]').hidden = !split;
-    if (split && settingsDialog.open && !creatorCrop.media && !$('creatorLoadFrame').disabled) loadCreatorFrame();
+    const layout = form.elements.layout.value;
+    const drawing = facecamLayout(layout);
+    form.querySelector('[data-facecam-field]').hidden = !drawing;
+    creatorCrop.setLayout(layout);
+    if (drawing && settingsDialog.open && !creatorCrop.media && !$('creatorLoadFrame').disabled) loadCreatorFrame();
   }
 
   const missingFacecam = 'Draw a facecam crop or choose Full video.';
@@ -1325,8 +2080,11 @@
     settingsForm.dataset.channelId = channel.id;
     settingsForm.dataset.platform = channel.platform;
     settingsForm.dataset.handle = channel.handle;
-    settingsForm.elements.layout.value = channel.layout === 'split' ? 'split' : 'blur';
-    creatorCrop.setCrop(channel.facecam_crop);
+    const layout = settingsForm.elements.layout;
+    const classic = layout.querySelector('[value="split"]');
+    classic.hidden = classic.disabled = channel.layout !== 'split';
+    layout.value = facecamLayout(channel.layout) ? channel.layout : 'blur';
+    creatorCrop.setCrops(channel.facecam_crop, channel.gameplay_crop);
     const legacySplit = channel.layout === 'split' && !creatorCrop.crop;
     settingsForm.dataset.legacySplit = String(legacySplit);
     if (legacySplit) creatorCrop.clearSource('Saved framing is still active. Load a frame to draw a new crop.');
@@ -1334,12 +2092,13 @@
     $('creatorReference').value = '';
     $('creatorLiveRefresh').hidden = !savedCreatorPreviewTarget();
     settingsForm.elements.quality_ai.checked = Boolean(channel.quality_ai);
+    settingsForm.elements.chat_reactions.checked = Boolean(channel.chat_reactions);
     $('channelSettingsCreator').textContent = channel.handle;
     $('settingsError').hidden = true;
     updateCreatorLayout(settingsForm);
     syncQualityOptions();
     settingsDialog.showModal();
-    if (settingsForm.elements.layout.value === 'split') loadCreatorFrame();
+    if (facecamLayout(layout.value)) loadCreatorFrame();
   }
 
   $('closeSettings').addEventListener('click', () => settingsDialog.close());
@@ -1349,7 +2108,9 @@
     const button = event.submitter;
     const channelId = settingsForm.dataset.channelId;
     $('settingsError').hidden = true;
-    if (settingsForm.elements.layout.value === 'split' && !creatorCrop.crop && settingsForm.dataset.legacySplit !== 'true') {
+    const layout = settingsForm.elements.layout.value;
+    const legacySplit = layout === 'split' && settingsForm.dataset.legacySplit === 'true';
+    if (facecamLayout(layout) && !creatorCrop.crop && !legacySplit) {
       $('settingsError').textContent = missingFacecam;
       $('settingsError').hidden = false;
       (creatorCrop.media ? creatorCrop.help : $('creatorReference')).focus();
@@ -1359,6 +2120,9 @@
     const settings = new FormData(settingsForm);
     if (!settingsForm.elements.quality_ai.disabled) {
       settings.set('quality_ai', String(settingsForm.elements.quality_ai.checked));
+    }
+    if (!settingsForm.elements.chat_reactions.disabled) {
+      settings.set('chat_reactions', String(settingsForm.elements.chat_reactions.checked));
     }
     try {
       await send(`/api/channels/${encodeURIComponent(channelId)}/settings`, 'POST', settings);
@@ -1375,7 +2139,7 @@
 
   addCreator.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (addCreator.elements.layout.value === 'split' && !addCreatorCrop.crop) {
+    if (facecamLayout(addCreator.elements.layout.value) && !addCreatorCrop.crop) {
       notify(missingFacecam);
       (addCreatorCrop.media ? addCreatorCrop.help : $('addCreatorReference')).focus();
       return;
@@ -1391,7 +2155,7 @@
       addPreviewTarget = null;
       addCreator.reset();
       addCreatorPreview.clear();
-      addCreatorCrop.setCrop(null);
+      addCreatorCrop.setCrops();
       updateCreatorLayout(addCreator);
       $('addCreatorPanel').open = false;
       refresh();
@@ -1401,6 +2165,42 @@
       button.disabled = false;
     }
   });
+
+  async function changeCreatorMonitoring(channel, action, card) {
+    if (!channel) {
+      notify('Refreshing Watchlist. Choose the creator again.');
+      refresh();
+      return;
+    }
+    const id = String(channel.id);
+    if (creatorChanges.has(id)) return;
+    const change = action === 'remove' ? 'remove' : channel.active ? 'pause' : 'resume';
+    const confirmation = {
+      pause: 'Pause ' + channel.handle + ' and stop their current capture?',
+      remove: 'Remove ' + channel.handle + ' and stop their current capture?',
+    }[change];
+    if (confirmation && !window.confirm(confirmation)) return;
+
+    creatorChanges.add(id);
+    const buttons = card.querySelectorAll('[data-action="toggle"], [data-action="remove"]');
+    for (const button of buttons) button.disabled = true;
+    try {
+      const result = await sendJson('/api/channels/actions', { channel_id: id, action: change });
+      const message = change === 'remove' ? (result.removed ? 'Creator removed.' : 'Creator was already removed.')
+        : result.active ? 'Creator monitoring resumed.' : 'Creator monitoring paused.';
+      notify(message);
+    } catch (error) {
+      if (error.status === 404 && (!error.detail || error.detail === 'Not Found')) {
+        notify('The creator action could not reach MomentRaid (HTTP 404). Refresh the dashboard and check the running server.');
+      } else {
+        notify(error.message);
+      }
+    } finally {
+      creatorChanges.delete(id);
+      for (const button of buttons) button.disabled = false;
+      refresh();
+    }
+  }
 
   document.addEventListener('click', async (event) => {
     const button = event.target.closest('button[data-action]');
@@ -1413,9 +2213,31 @@
       if (channel) showSettings(channel);
       return;
     }
+    if (action === 'toggle' || action === 'remove') {
+      await changeCreatorMonitoring(channel, action, button.closest('.creator-card'));
+      return;
+    }
+    if (action === 'edit-clip' || action === 'save-clip') {
+      const clip = overview.clips.find(item => String(item.id) === id);
+      if (!clip) return;
+      if (action === 'edit-clip') {
+        openClipEditor(clip);
+        return;
+      }
+      button.disabled = true;
+      try {
+        await applyClipAction([id], clip.saved ? 'unsave' : 'save');
+      } catch (error) {
+        notify(error.message);
+      } finally {
+        button.disabled = false;
+      }
+      return;
+    }
 
     let path;
     let method = 'POST';
+    let body;
     let message;
     let confirmation;
     let video;
@@ -1436,15 +2258,15 @@
       path = `/api/jobs/${encodedId}/stop`;
       confirmation = job?.channel_id ? 'Stop this job and pause the creator?' : 'Stop this job?';
       message = 'Stop requested.';
-    } else if (action === 'remove') {
-      path = `/api/channels/${encodedId}`;
-      method = 'DELETE';
-      confirmation = 'Remove this creator and stop their current capture?';
-      message = 'Creator removed.';
-    } else if (action === 'toggle' || action === 'check') {
-      path = `/api/channels/${encodedId}/${action}`;
-      if (action === 'toggle' && channel?.active) confirmation = 'Pause monitoring and stop any active capture?';
-      message = action === 'check' ? 'Live status check requested.' : 'Monitoring updated.';
+    } else if (action === 'restart-capture') {
+      if (!channel?.active || !channel.can_restart_capture) return;
+      path = `/api/channels/${encodedId}/check`;
+      body = new FormData();
+      body.set('restart', 'true');
+      message = 'Restart requested. Checking whether the broadcast is still live.';
+    } else if (action === 'check') {
+      path = `/api/channels/${encodedId}/check`;
+      message = 'Live status check requested.';
     } else {
       return;
     }
@@ -1458,7 +2280,7 @@
       video.load();
     }
     try {
-      const result = await send(path, method);
+      const result = await send(path, method, body);
       const freed = result.bytes_freed > 0 ? ` ${sizeLabel(result.bytes_freed)} freed.` : '';
       notify((result.message || message) + freed);
       refresh();
@@ -1506,6 +2328,7 @@
 
   function updateLayout() {
     const layout = editLayout.value;
+    uploadCrop.setLayout(layout);
     $('uploadFacecamField').hidden = layout !== 'split';
     $('focusControls').hidden = layout !== 'focus';
     document.querySelector('.layout-icon').classList.toggle('split-preview', layout === 'split');

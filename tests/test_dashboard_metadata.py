@@ -1,11 +1,14 @@
 """Keep dashboard clip provenance and review state tied to saved job data."""
+import base64
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 import app as service
+import quality_editor
 
 
 @pytest.fixture
@@ -160,3 +163,34 @@ def test_connection_check_distinguishes_missing_key_and_provider_failure(dashboa
     assert failed.status_code == 502, failed.text
     assert failed.json()["detail"] == "Provider is unavailable"
     assert "configured-key" not in failed.text
+
+
+def test_video_review_connection_check_sends_generated_clip_to_backup(dashboard, monkeypatch, tmp_path):
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "")
+    assert dashboard.post("/api/quality/check-video").status_code == 400
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(service, "QUALITY_MODEL", quality_editor.DEFAULT_MODEL)
+    monkeypatch.setattr(service, "QUALITY_FALLBACK_MODEL", quality_editor.DEFAULT_FALLBACK_MODEL)
+    monkeypatch.setattr(quality_editor, "_REVIEW_RETRY_DELAY", 0)
+    called = []
+
+    def video_review(url, *, json, headers, timeout, **kwargs):
+        assert headers == {"x-goog-api-key": "test-key"}
+        assert timeout == (10, 15)
+        called.append(url.rsplit("/", 1)[-1].removesuffix(":generateContent"))
+        part = json["contents"][0]["parts"][0]
+        assert part["inlineData"]["mimeType"] == "video/mp4"
+        sample = tmp_path / "probe.mp4"
+        sample.write_bytes(base64.b64decode(part["inlineData"]["data"], validate=True))
+        assert 6 <= quality_editor.ffprobe_duration(sample) <= 6.1
+        if len(called) == 1:
+            return SimpleNamespace(status_code=503)
+        return SimpleNamespace(status_code=200, json=lambda: {
+            "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"color":"blue"}'}]}}],
+        })
+
+    monkeypatch.setattr(service.requests, "post", video_review)
+    result = dashboard.post("/api/quality/check-video")
+    assert result.status_code == 200, result.text
+    assert result.json() == {"ok": True, "model": quality_editor.DEFAULT_FALLBACK_MODEL}
+    assert called == [quality_editor.DEFAULT_MODEL, quality_editor.DEFAULT_FALLBACK_MODEL]

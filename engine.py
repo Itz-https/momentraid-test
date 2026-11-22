@@ -5,8 +5,13 @@ Highlight selection uses changes in audio activity.
 from __future__ import annotations
 
 import math
+import os
+import signal
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -14,7 +19,10 @@ from auto_focus import auto_focus
 
 
 FACE_CAM_PRESETS = ("top-left", "top-right", "bottom-left", "bottom-right")
+REEL_LAYOUTS = ("stack", "overlay")
 FacecamCrop = tuple[float, float, float, float]
+RENDER_TIMEOUT_SECONDS = 900
+RENDER_LOCK = threading.Lock()
 
 
 class ProcessingError(RuntimeError):
@@ -23,16 +31,25 @@ class ProcessingError(RuntimeError):
 
 def validate_facecam_crop(crop: FacecamCrop | list[float] | None) -> FacecamCrop | None:
     """Normalize an optional rectangle given as fractions of the displayed source frame."""
+    return _validate_crop(crop, "Facecam")
+
+
+def validate_gameplay_crop(crop: FacecamCrop | list[float] | None) -> FacecamCrop | None:
+    """Normalize an optional gameplay rectangle."""
+    return _validate_crop(crop, "Gameplay")
+
+
+def _validate_crop(crop: FacecamCrop | list[float] | None, label: str) -> FacecamCrop | None:
     if crop is None:
         return None
     if (not isinstance(crop, (list, tuple)) or len(crop) != 4
             or any(isinstance(value, bool) or not isinstance(value, (int, float))
                    or not 0 <= value <= 1 for value in crop)):
-        raise ValueError("Facecam crop must contain four numbers between 0 and 1.")
+        raise ValueError(f"{label} crop must contain four numbers between 0 and 1.")
     x, y, width, height = map(float, crop)
     if (x >= 1 or y >= 1 or width <= 0 or height <= 0
             or x + width > 1 + 1e-9 or y + height > 1 + 1e-9):
-        raise ValueError("The facecam crop must have a positive size and fit within the source frame.")
+        raise ValueError(f"The {label.lower()} crop must have a positive size and fit within the source frame.")
     return x, y, min(width, 1 - x), min(height, 1 - y)
 
 
@@ -54,7 +71,15 @@ def ffprobe_duration(path: Path) -> float:
 
 def energy_curve(path: Path) -> list[float]:
     """Decode one-second PCM blocks; memory stays low even for multi-hour streams."""
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
+    probe = subprocess.run([
+        "ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+        "-of", "csv=p=0", str(path),
+    ], capture_output=True, text=True, timeout=45)
+    if probe.returncode:
+        raise ProcessingError("Could not check the recording for audio: " + probe.stderr[-350:])
+    if not probe.stdout.strip():
+        return []
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(path),
            "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     result = []
@@ -88,7 +113,7 @@ def choose_highlights(energy: list[float], duration: float, count: int = 5,
     if not energy or max(energy) < 0.0001:
         # Silent clips cannot be meaningfully ranked: pick evenly spaced candidates.
         starts = np.linspace(0, max_start, min(count, max(1, int(duration / clip_length))), endpoint=True)
-        return [(round(float(s), 1), round(clip_length, 1), 0.0) for s in starts]
+        return [(round(float(s), 1), round(clip_length, 1) or clip_length, 0.0) for s in starts]
 
     e = np.asarray(energy, dtype=np.float64)
     # Include regularly spaced windows, plus extra windows with a little lead-in
@@ -115,11 +140,11 @@ def choose_highlights(energy: list[float], duration: float, count: int = 5,
         candidates.append((start, clip_length, score))
 
     selected = []
-    for start, length, score in sorted(candidates, key=lambda c: c[2], reverse=True):
-        if any(max(0, min(start + length, s + l) - max(start, s)) > .20 * min(length, l)
-               for s, l, _ in selected):
+    for start, seconds, score in sorted(candidates, key=lambda c: c[2], reverse=True):
+        if any(max(0, min(start + seconds, other_start + other_length) - max(start, other_start))
+               > .20 * min(seconds, other_length) for other_start, other_length, _ in selected):
             continue
-        selected.append((round(start, 1), round(length, 1), float(score)))
+        selected.append((round(start, 1), round(seconds, 1), float(score)))
         if len(selected) == count:
             break
     return selected
@@ -173,32 +198,97 @@ def create_overlay(destination: Path, creator: str, headline: str):
     im.save(destination)
 
 
-def render_short(source: Path, destination: Path, start: float, length: float,
-                 creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
-                 layout: str = "blur", focus: float = 50, facecam: str = "top-left",
-                 facecam_crop: FacecamCrop | None = None) -> None:
-    """Render a 720x1280 Short in the requested layout."""
-    if layout not in ("blur", "focus", "auto", "split"):
-        raise ValueError("Unknown output layout")
-    if not math.isfinite(focus) or not 0 <= focus <= 100:
-        raise ValueError("Focus must be from 0 to 100")
-    facecam_crop = validate_facecam_crop(facecam_crop)
-    if layout == "split" and facecam_crop is None and facecam not in FACE_CAM_PRESETS:
-        raise ValueError("Choose a facecam corner")
-    if layout == "auto":
-        focus = auto_focus(source, start, length)
-        layout = "focus"
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    overlay = destination.with_suffix(".png")
-    create_overlay(overlay, creator, headline)
+def _crop_filter(crop: FacecamCrop) -> str:
+    left, top, width, height = crop
+    right, bottom = min(1.0, left + width), min(1.0, top + height)
+    x = f"floor(iw*{left:.17g})"
+    y = f"floor(ih*{top:.17g})"
+    # Round outward to source pixels so the chosen rectangle remains covered.
+    return (f"crop=w='max(1,ceil(iw*{right:.17g})-{x})':"
+            f"h='max(1,ceil(ih*{bottom:.17g})-{y})':x='{x}':y='{y}':exact=1")
+
+
+def _cover(width: int, height: int) -> str:
+    # Crop before scaling so an unusually narrow selection cannot create a huge intermediate frame.
+    return (f"crop=w='max(1,min(iw,round(iw*{width}/{height}/dar)))':"
+            f"h='max(1,min(ih,round(ih*dar*{height}/{width})))':exact=1,"
+            f"scale={width}:{height}:flags=lanczos,setsar=1")
+
+
+def _fit(width: int, height: int) -> str:
+    return (f"scale=w='max(2,trunc(min({width},{height}*dar)/2)*2)':"
+            f"h='max(2,trunc(min({height},{width}/dar)/2)*2)',setsar=1")
+
+
+def _render_hook(destination: Path, text: str, center_y: int) -> None:
+    font = _font(36)
+    lines = []
+    text = " ".join(text.split())[:160]
+    for index in range(2):
+        if font.getlength(text) <= 610:
+            lines.append(text)
+            break
+        end = len(text)
+        suffix = "…" if index else ""
+        while font.getlength(text[:end].rstrip() + suffix) > 610:
+            end -= 1
+        word_end = text.rfind(" ", 0, end + 1)
+        lines.append(text[:word_end if word_end > 0 else end].rstrip() + suffix)
+        text = text[word_end if word_end > 0 else end:].lstrip()
+    image = Image.new("RGBA", (720, 1280))
+    draw = ImageDraw.Draw(image)
+    text_width = math.ceil(max(font.getlength(line) for line in lines))
+    half_width = text_width / 2 + 22
+    half_height = (len(lines) * 44 + 18) / 2
+    draw.rounded_rectangle((360 - half_width, center_y - half_height,
+                            360 + half_width, center_y + half_height),
+                           radius=18, fill=(10, 12, 18, 220))
+    draw.multiline_text((360, center_y), "\n".join(lines), font=font, anchor="mm",
+                        align="center", spacing=6, fill=(255, 249, 235, 255))
+    image.save(destination)
+
+
+def _rounded_camera_mask(destination: Path) -> None:
+    # One supersampled mask is reused for every frame.
+    size = (284, 200)
+    mask = Image.new("L", (size[0] * 3, size[1] * 3))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1),
+                                            radius=26 * 3, fill=255)
+    mask.resize(size, Image.Resampling.LANCZOS).save(destination)
+
+
+def _reel_filter_graph(layout: str, facecam: FacecamCrop, gameplay: FacecamCrop | None) -> str:
+    face = _crop_filter(facecam)
+    game = f"{_crop_filter(gameplay)}," if gameplay is not None else ""
+    start = "[0:v]split=2[face_in][game_in];"
+    if layout == "stack":
+        return (
+            start + f"[face_in]{face},{_cover(720, 540)},format=yuv420p[face];"
+            f"[game_in]{game}{_cover(720, 740)},format=yuv420p[game];"
+            "[face][game]vstack=inputs=2[composed]"
+        )
+    return (
+        start + f"[face_in]{face},{_cover(284, 200)},format=yuva420p[face];"
+        "[face][1:v]alphamerge[rounded_face];"
+        f"[game_in]{game}split=2[background][foreground];"
+        f"[background]{_cover(180, 320)},boxblur=9:2,eq=brightness=-0.14:saturation=0.78,"
+        "scale=720:1280,format=yuv420p[backdrop];"
+        f"[foreground]{_fit(720, 588)},format=yuv420p[game];"
+        "[backdrop][game]overlay=(W-w)/2:462+(588-h)/2[with_game];"
+        "[with_game][rounded_face]overlay=398:96[composed]"
+    )
+
+
+def _legacy_filter_graph(layout: str, focus: float, facecam: str,
+                         facecam_crop: FacecamCrop | None) -> str:
     if layout == "focus":
         # A true 9:16 crop; focus=0 chooses left, 50 center, 100 right.
         offset = focus / 100.0
-        filter_graph = (
+        return (
             "[0:v]scale=720:1280:force_original_aspect_ratio=increase,"
-            f"crop=720:1280:x='(iw-ow)*{offset:.3f}':y='(ih-oh)/2',setsar=1[composed];"
+            f"crop=720:1280:x='(iw-ow)*{offset:.3f}':y='(ih-oh)/2',setsar=1[composed]"
         )
-    elif layout == "split":
+    if layout == "split":
         if facecam_crop is None:
             # Treat roughly the selected corner's outer third as the embedded webcam.
             x = "iw-ow" if facecam.endswith("right") else "0"
@@ -209,19 +299,11 @@ def render_short(source: Path, destination: Path, start: float, length: float,
                 "scale=720:480:force_original_aspect_ratio=increase,crop=720:480,setsar=1"
             )
         else:
-            left, top, width, height = facecam_crop
-            right, bottom = min(1.0, left + width), min(1.0, top + height)
-            x = f"floor(iw*{left:.17g})"
-            y = f"floor(ih*{top:.17g})"
-            # Round outward to source pixels and fit the whole crop below the title bar.
             webcam_filter = (
-                f"crop=w='max(1,ceil(iw*{right:.17g})-{x})':"
-                f"h='max(1,ceil(ih*{bottom:.17g})-{y})':x='{x}':y='{y}':exact=1,"
-                "scale=w='max(2,trunc(min(720,344*dar)/2)*2)':"
-                "h='max(2,trunc(min(344,720/dar)/2)*2)',setsar=1,"
+                f"{_crop_filter(facecam_crop)},{_fit(720, 344)},"
                 "pad=720:480:x=(ow-iw)/2:y=136+(344-ih)/2:color=0x101018"
             )
-        filter_graph = (
+        return (
             "[0:v]split=3[corner][game_background][game_foreground];"
             f"[corner]{webcam_filter},format=yuv420p[webcam];"
             "[game_background]scale=180:200:force_original_aspect_ratio=increase,"
@@ -231,40 +313,121 @@ def render_short(source: Path, destination: Path, start: float, length: float,
             "force_divisible_by=2,setsar=1[game];"
             # Center the full scene above the branding and headline area.
             "[play_backdrop][game]overlay=(W-w)/2:(560-h)/2[gameplay];"
-            "[webcam][gameplay]vstack=inputs=2[composed];"
+            "[webcam][gameplay]vstack=inputs=2[composed]"
         )
-    else:
-        # Blurred background retains HUD, facecam and the entire gameplay frame.
-        filter_graph = (
-            "[0:v]split=2[bg0][fg0];"
-            "[bg0]scale=720:1280:force_original_aspect_ratio=increase,"
-            "crop=720:1280,boxblur=25:4[bg];"
-            "[fg0]scale=720:720:force_original_aspect_ratio=decrease,setsar=1[fg];"
-            "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
-        )
-    filter_graph += "[composed][1:v]overlay=0:0:format=auto,format=yuv420p[out]"
-    cmd = [
-        "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-        "-ss", str(start), "-t", str(length), "-i", str(source), "-i", str(overlay),
-        "-filter_complex_threads", "2", "-filter_complex", filter_graph,
-        "-map", "[out]", "-map", "0:a?",
-        "-t", str(length), "-r", "30", "-c:v", "libx264", "-preset", "veryfast",
-        "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-        "-movflags", "+faststart", "-shortest", str(destination),
-    ]
-    try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    # Blurred background retains HUD, facecam and the entire gameplay frame.
+    return (
+        "[0:v]split=2[bg0][fg0];"
+        "[bg0]scale=720:1280:force_original_aspect_ratio=increase,"
+        "crop=720:1280,boxblur=25:4[bg];"
+        "[fg0]scale=720:720:force_original_aspect_ratio=decrease,setsar=1[fg];"
+        "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed]"
+    )
+
+
+def _render_failure(diagnostics: BinaryIO, reason: str) -> ProcessingError:
+    size = diagnostics.seek(0, os.SEEK_END)
+    diagnostics.seek(max(0, size - 4096))
+    detail = " ".join(diagnostics.read().decode("utf-8", errors="replace").split())
+    if len(detail) > 240:
+        detail = f"{detail[:117].rstrip()} … {detail[-120:].lstrip()}"
+    detail = detail or "FFmpeg provided no diagnostic output."
+    return ProcessingError(f"Failed to render a clip. {reason} {detail}")
+
+
+def run_clip_render(command: list[str], output: Path) -> None:
+    with RENDER_LOCK, tempfile.TemporaryFile(dir=output.parent) as diagnostics:
+        try:
+            done = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=diagnostics,
+                                  timeout=RENDER_TIMEOUT_SECONDS, cwd=output.parent)
+        except subprocess.TimeoutExpired as exc:
+            reason = f"FFmpeg timed out after {RENDER_TIMEOUT_SECONDS} seconds."
+            raise _render_failure(diagnostics, reason) from exc
+        except FileNotFoundError as exc:
+            raise ProcessingError("Failed to render a clip. Install FFmpeg and make sure it is on PATH.") from exc
+        except OSError as exc:
+            raise ProcessingError(f"Failed to render a clip. Could not start FFmpeg. {exc}") from exc
         if done.returncode:
-            raise ProcessingError("Failed to render a clip: " + done.stderr[-700:])
-    finally:
-        overlay.unlink(missing_ok=True)
+            reason = f"FFmpeg exited with code {done.returncode}."
+            if done.returncode < 0 and os.name == "posix":
+                number = -done.returncode
+                try:
+                    label = f"{number} ({signal.Signals(number).name})"
+                except ValueError:
+                    label = str(number)
+                reason = f"FFmpeg was terminated by signal {label}."
+            raise _render_failure(diagnostics, reason)
+    if not output.is_file() or output.stat().st_size == 0:
+        raise ProcessingError("Failed to render a clip. FFmpeg produced no output file.")
+
+
+def render_short(source: Path, destination: Path, start: float, length: float,
+                 creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
+                 layout: str = "blur", focus: float = 50, facecam: str = "top-left",
+                 facecam_crop: FacecamCrop | None = None,
+                 gameplay_crop: FacecamCrop | None = None, hook: str = "") -> None:
+    """Render a 720x1280 Short in the requested layout."""
+    if layout not in ("blur", "focus", "auto", "split", *REEL_LAYOUTS):
+        raise ValueError("Unknown output layout")
+    if not math.isfinite(focus) or not 0 <= focus <= 100:
+        raise ValueError("Focus must be from 0 to 100")
+    facecam_crop = validate_facecam_crop(facecam_crop)
+    gameplay_crop = validate_gameplay_crop(gameplay_crop)
+    reel = layout in REEL_LAYOUTS
+    if reel and facecam_crop is None:
+        raise ValueError("Draw a facecam crop for this layout.")
+    if layout == "split" and facecam_crop is None and facecam not in FACE_CAM_PRESETS:
+        raise ValueError("Choose a facecam corner")
+    if layout == "auto":
+        focus = auto_focus(source, start, length)
+        layout = "focus"
+    if source.resolve() == destination.resolve():
+        raise ValueError("Choose a clip destination different from the recording.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".render-", dir=destination.parent) as scratch:
+        temp = Path(scratch)
+        inputs = []
+        title = None
+        if reel:
+            filter_graph = _reel_filter_graph(layout, facecam_crop, gameplay_crop)
+            if layout == "overlay":
+                mask = temp / "camera-mask.png"
+                _rounded_camera_mask(mask)
+                inputs.append(mask)
+            if hook.strip():
+                title = temp / "hook.png"
+                _render_hook(title, hook, 500 if layout == "stack" else 350)
+        else:
+            filter_graph = _legacy_filter_graph(layout, focus, facecam, facecam_crop)
+            title = temp / "branding.png"
+            create_overlay(title, creator, headline)
+        if title is not None:
+            inputs.append(title)
+            filter_graph += f";[composed][{len(inputs)}:v]overlay=0:0:format=auto,format=yuv420p[out]"
+        else:
+            filter_graph += ";[composed]format=yuv420p[out]"
+        output = temp / "clip.mp4"
+        cmd = [
+            "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+            "-ss", str(start), "-t", str(length), "-threads:v", "2", "-i", str(source.absolute()),
+            *(arg for path in inputs for arg in ("-i", str(path.absolute()))),
+            "-filter_complex_threads", "2", "-filter_complex", filter_graph,
+            "-map", "[out]", "-map", "0:a?",
+            "-t", str(length), "-r", "30", "-c:v", "libx264", "-threads:v", "4", "-preset", "veryfast",
+            "-crf", "22" if reel else "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+            "-movflags", "+faststart", "-shortest", "-abort_on", "empty_output", str(output.absolute()),
+        ]
+        run_clip_render(cmd, output)
+        output.replace(destination)
 
 
 def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5,
                     on_clip=None, layout: str = "blur",
                     focus: float = 50, headline: str = "LIVE HIGHLIGHT",
-                    facecam: str = "top-left", facecam_crop: FacecamCrop | None = None) -> list[dict]:
+                    facecam: str = "top-left", facecam_crop: FacecamCrop | None = None,
+                    gameplay_crop: FacecamCrop | None = None, hook: str = "") -> list[dict]:
     facecam_crop = validate_facecam_crop(facecam_crop)
+    gameplay_crop = validate_gameplay_crop(gameplay_crop)
     duration = ffprobe_duration(source)
     curve = energy_curve(source)
     picks = choose_highlights(curve, duration, count=count)
@@ -274,7 +437,8 @@ def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5
     for n, (start, length, score) in enumerate(picks, 1):
         destination = output_dir / f"highlight_{n:02d}.mp4"
         render_short(source, destination, start, length, creator, headline,
-                     layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop)
+                     layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop,
+                     gameplay_crop=gameplay_crop, hook=hook)
         result = {"name": destination.name, "path": str(destination), "start": round(start, 1),
                   "length": round(length, 1), "score": round(score, 5)}
         results.append(result)

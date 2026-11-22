@@ -22,14 +22,14 @@ def storage(tmp_path):
         return sqlite3.connect(database)
 
     with closing(connect()) as db, db:
-        db.execute("CREATE TABLE clips (id TEXT PRIMARY KEY, job_id TEXT, path TEXT)")
+        db.execute("CREATE TABLE clips (id TEXT PRIMARY KEY, job_id TEXT, path TEXT, edited_path TEXT DEFAULT '')")
         db.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY, platform TEXT, status TEXT, recording TEXT)")
     return connect, clips, uploads, recordings
 
 
 def insert_clip(connect, clip_id, job_id, clip):
     with closing(connect()) as db, db:
-        db.execute("INSERT INTO clips VALUES (?, ?, ?)", (clip_id, job_id, str(clip)))
+        db.execute("INSERT INTO clips (id,job_id,path) VALUES (?, ?, ?)", (clip_id, job_id, str(clip)))
 
 
 def insert_job(connect, job_id, platform, status, recording=""):
