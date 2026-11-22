@@ -212,12 +212,54 @@ def test_busy_chat_compares_distinct_viewers_with_its_own_baseline():
             reactions.observe(str(user), "KEKW", now)
         now += 2
     reactions.take_ready(100, finished=False)
-    assert reactions.snapshot()["required_viewers"] == 30
-    for user in range(32):
+    assert reactions.snapshot()["required_viewers"] == 35
+    for user in range(40):
         reactions.observe(str(user), "hahahaha 😂", 90)
     now += 2
     [burst] = reactions.take_ready(130, finished=False)
-    assert burst.viewers == 32
+    assert burst.viewers == 40
+
+
+def test_normal_wobble_in_a_mid_size_chat_is_not_a_burst():
+    now = 10
+    reactions = ChatReactions(lambda: now)
+    for _ in range(17):
+        for user in range(10):
+            reactions.observe(str(user), "KEKW", now)
+        now += 2
+    reactions.take_ready(100, finished=False)
+    required = reactions.snapshot()["required_viewers"]
+    assert required > 15  # the old flat 1.5x rule would have cut a clip at 15
+    for user in range(15):
+        reactions.observe(str(user), "hahahaha 😂", 90)
+    now += 2
+    assert reactions.take_ready(130, finished=False) == []
+
+
+def test_growing_burst_keeps_its_start_and_reports_its_peak():
+    now = 10.0
+    reactions = ChatReactions(lambda: now)
+    for user in range(5):
+        reactions.observe(str(user), "KEKW", 48)
+    now += 2
+    reactions.take_ready(60, finished=False)
+    for user in range(5, 13):
+        reactions.observe(str(user), "KEKW", 50)
+    now += 2
+    assert reactions.take_ready(60, finished=False) == []
+    [burst] = reactions.take_ready(70, finished=False)
+    assert (burst.at, burst.viewers, burst.score) == (44, 13, 1.0)
+
+
+def test_bot_commands_are_not_reactions():
+    now = 10.0
+    reactions = ChatReactions(lambda: now)
+    for user in range(8):
+        reactions.observe(str(user), "!lol", 48)
+        reactions.observe(str(user), "!clip it", 48)
+    now += 2
+    assert reactions.take_ready(90, finished=False) == []
+    assert reactions.snapshot()["reaction_messages"] == 0
 
 
 def test_explicit_clip_requests_from_three_people_trigger_even_in_a_quiet_chat():

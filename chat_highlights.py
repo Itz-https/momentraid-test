@@ -21,12 +21,15 @@ _REACTION = re.compile(
     r"bro what|a+y+o+)\b",
     re.IGNORECASE,
 )
+# Commands (!join, !discord) are bot traffic, not a reaction to the stream.
+_COMMAND = re.compile(r"\s*!")
 _CLIP_REQUEST = re.compile(r"\bclip\s+(?:it|that|this)\b", re.IGNORECASE)
 _BUCKET_SECONDS = 2
 _BURST_BUCKETS = 3
 _BASELINE_BUCKETS = 12
 _MIN_VIEWERS = 4
 _MIN_CLIP_REQUESTS = 3
+_Z = 3.0  # how many "normal wobbles" above usual counts as a burst
 _REACTION_LAG = 4
 _MIN_LENGTH = 25
 _CLIP_LENGTH = 35
@@ -55,6 +58,7 @@ class CapturePosition:
 class ChatBurst:
     at: float
     viewers: int
+    score: float = 0.0  # 0-1, how far above normal chat; lets clips be ranked
 
 
 @dataclass
@@ -111,7 +115,10 @@ class ChatReactions:
             window = [bucket.viewers for at, bucket in self._buckets.items() if end - _BURST_BUCKETS < at <= end]
             baseline.append(len(set().union(*window)))
         usual = median(baseline)
-        threshold = max(_MIN_VIEWERS, math.ceil(usual * 1.5), math.ceil(usual + 2))
+        # Chat is noisy: the wobble is at least sqrt(usual) (random arrivals) or the
+        # observed spread (MAD), so a fixed 1.5x let normal noise through in mid-size chats.
+        spread = max(math.sqrt(usual), 1.4826 * median(abs(x - usual) for x in baseline), 1.0)
+        threshold = max(_MIN_VIEWERS, math.ceil(usual * 1.5), math.ceil(usual + _Z * spread + 1))
         viewers = len(set().union(*(bucket.viewers for bucket in recent)))
         requests = len(set().union(*(bucket.clip_requests for bucket in recent)))
         self._recent_viewers = viewers
@@ -119,9 +126,13 @@ class ChatReactions:
         if viewers >= threshold or requests >= _MIN_CLIP_REQUESTS:
             position = max(bucket.position for bucket in recent)
             at = max(0.0, position - _REACTION_LAG)
+            score = min(1.0, max((viewers - usual) / spread / 10, requests / 6))
             if at - self._last_at >= _CLIP_LENGTH:
-                self._pending.append(ChatBurst(at, viewers))
+                self._pending.append(ChatBurst(at, viewers, score))
                 self._last_at = at
+            elif self._pending and self._pending[-1].at == self._last_at and score > self._pending[-1].score:
+                # Same moment still building: keep its start, record its peak strength.
+                self._pending[-1] = ChatBurst(self._last_at, viewers, score)
         oldest = slot - _BURST_BUCKETS - _BASELINE_BUCKETS
         self._buckets = {at: bucket for at, bucket in self._buckets.items() if at > oldest}
         self._slot = slot
@@ -129,6 +140,7 @@ class ChatReactions:
     def observe(self, user_id: str, message: str, position: float | None) -> None:
         clip_requested = bool(_CLIP_REQUEST.search(message))
         reaction = clip_requested or bool(_REACTION.search(message))
+        reaction &= not _COMMAND.match(message)
         now = self._clock()
         with self._lock:
             self._messages += 1
@@ -242,7 +254,7 @@ class ChatClipEditor:
                 check_active()
                 published = on_clip({
                     "path": str(destination), "start": round(start, 3), "length": length,
-                    "score": min(1.0, burst.viewers / 20), "title": "Twitch chat reaction",
+                    "score": burst.score, "title": "Twitch chat reaction",
                     "reason": f"{burst.viewers} different viewers reacted in six seconds of Twitch chat.",
                 })
             finally:

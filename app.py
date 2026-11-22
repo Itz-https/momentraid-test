@@ -6,6 +6,7 @@ The server is loopback-only by default and intentionally has no public auth.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -84,6 +85,7 @@ LIVE_SEGMENT_SECONDS = min(600, max(30, int(os.getenv("LIVE_SEGMENT_SECONDS", st
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024 * 2  # 2 GiB
 MIN_FREE_BYTES = max(0, int(os.getenv("MIN_FREE_DISK_MB", "256"))) * 1024 ** 2
 DELETE_SOURCE_AFTER_EXPORT = os.getenv("DELETE_SOURCE_AFTER_EXPORT", "").lower() in {"1", "true", "yes"}
+SAVE_CHAT_LOG = os.getenv("SAVE_CHAT_LOG", "").lower() in {"1", "true", "yes"}
 UPLOAD_PARTS = DATA / "upload_parts"
 UPLOAD_PARTS.mkdir(parents=True, exist_ok=True)
 CHUNK_SIZE_LIMIT = 1024 * 1024  # Smaller pieces avoid Codespaces proxy 413
@@ -996,6 +998,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
     job_stop = cancel_event_for(job_id)
     chat_stop = threading.Event()
     chat_thread = None
+    chat_log = []
     capture_position = CapturePosition()
     reactions = ChatReactions()
     chat_editor = ChatClipEditor(reactions)
@@ -1057,6 +1060,17 @@ def record_job(job_id: str, stream_url: str, creator: str):
 
         def message(user_id, content):
             reactions.observe(user_id, content, capture_position.seconds)
+            # Kept so `python replay_chat.py` can re-test detector settings on a real stream.
+            if not SAVE_CHAT_LOG:
+                return
+            try:
+                if not chat_log:
+                    chat_log.append((folder / "chat.jsonl").open("a", encoding="utf-8", buffering=1))
+                chat_log[0].write(json.dumps({
+                    "t": round(time.time(), 2), "u": hashlib.blake2s(user_id.encode(), digest_size=4).hexdigest(),
+                    "m": content[:200], "p": capture_position.seconds}) + "\n")
+            except (OSError, ValueError):
+                pass
 
         while not (chat_stop.is_set() or job_stop.is_set() or stop_event.is_set()):
             delay = 2
@@ -1331,6 +1345,8 @@ def record_job(job_id: str, stream_url: str, creator: str):
                                 "Capture/processing failed; see job details or the recorder log.")
     finally:
         chat_stop.set()
+        for handle in chat_log:
+            handle.close()
         for proc in (proc_ffmpeg, proc_stream):
             if proc is not None:
                 terminate_capture(proc)
