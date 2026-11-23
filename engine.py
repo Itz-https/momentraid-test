@@ -20,6 +20,7 @@ from auto_focus import auto_focus
 
 FACE_CAM_PRESETS = ("top-left", "top-right", "bottom-left", "bottom-right")
 REEL_LAYOUTS = ("stack", "overlay")
+PanelOffsets = dict[str, tuple[float, float]]
 FacecamCrop = tuple[float, float, float, float]
 RENDER_TIMEOUT_SECONDS = 900
 RENDER_LOCK = threading.Lock()
@@ -51,6 +52,24 @@ def _validate_crop(crop: FacecamCrop | list[float] | None, label: str) -> Faceca
             or x + width > 1 + 1e-9 or y + height > 1 + 1e-9):
         raise ValueError(f"The {label.lower()} crop must have a positive size and fit within the source frame.")
     return x, y, min(width, 1 - x), min(height, 1 - y)
+
+
+def validate_panel_offsets(offsets: PanelOffsets | None) -> PanelOffsets | None:
+    """Normalize optional shifts from the preset, as fractions of the output frame."""
+    if offsets is None:
+        return None
+    if not isinstance(offsets, dict):
+        raise ValueError("Choose valid facecam and gameplay positions.")
+    positions = {}
+    for area, values in offsets.items():
+        if (area not in {"facecam", "gameplay"} or not isinstance(values, (tuple, list)) or len(values) != 2
+                or any(isinstance(value, bool) or not isinstance(value, (float, int))
+                       or not -1 <= value <= 1 for value in values)):
+            raise ValueError("Choose valid facecam and gameplay positions.")
+        x, y = map(float, values)
+        if x or y:
+            positions[area] = x, y
+    return positions or None
 
 
 def ffprobe_duration(path: Path) -> float:
@@ -257,15 +276,26 @@ def _rounded_camera_mask(destination: Path) -> None:
     mask.resize(size, Image.Resampling.LANCZOS).save(destination)
 
 
-def _reel_filter_graph(layout: str, facecam: FacecamCrop, gameplay: FacecamCrop | None) -> str:
+def _reel_filter_graph(layout: str, facecam: FacecamCrop, gameplay: FacecamCrop | None,
+                       offsets: PanelOffsets | None) -> str:
     face = _crop_filter(facecam)
     game = f"{_crop_filter(gameplay)}," if gameplay is not None else ""
+    positions = offsets or {}
+    face_x, face_y = (round(value * size) for value, size in zip(positions.get("facecam", (0, 0)), (720, 1280)))
+    game_x, game_y = (round(value * size) for value, size in zip(positions.get("gameplay", (0, 0)), (720, 1280)))
     start = "[0:v]split=2[face_in][game_in];"
     if layout == "stack":
-        return (
-            start + f"[face_in]{face},{_cover(720, 540)},format=yuv420p[face];"
+        panels = (
+            f"[face_in]{face},{_cover(720, 540)},format=yuv420p[face];"
             f"[game_in]{game}{_cover(720, 740)},format=yuv420p[game];"
-            "[face][game]vstack=inputs=2[composed]"
+        )
+        if not positions:
+            return start + panels + "[face][game]vstack=inputs=2[composed]"
+        return (
+            "[0:v]split=3[face_in][game_in][base];" + panels
+            + "[base]scale=720:1280:flags=fast_bilinear,setsar=1,drawbox=c=0x101018:t=fill,format=yuv420p[backdrop];"
+            f"[backdrop][game]overlay={game_x}:{540 + game_y}[with_game];"
+            f"[with_game][face]overlay={face_x}:{face_y}[composed]"
         )
     return (
         start + f"[face_in]{face},{_cover(284, 200)},format=yuva420p[face];"
@@ -274,8 +304,8 @@ def _reel_filter_graph(layout: str, facecam: FacecamCrop, gameplay: FacecamCrop 
         f"[background]{_cover(180, 320)},boxblur=9:2,eq=brightness=-0.14:saturation=0.78,"
         "scale=720:1280,format=yuv420p[backdrop];"
         f"[foreground]{_fit(720, 588)},format=yuv420p[game];"
-        "[backdrop][game]overlay=(W-w)/2:462+(588-h)/2[with_game];"
-        "[with_game][rounded_face]overlay=398:96[composed]"
+        f"[backdrop][game]overlay=(W-w)/2{game_x:+d}:462+(588-h)/2{game_y:+d}[with_game];"
+        f"[with_game][rounded_face]overlay={398 + face_x}:{96 + face_y}[composed]"
     )
 
 
@@ -365,7 +395,8 @@ def render_short(source: Path, destination: Path, start: float, length: float,
                  creator: str = "YOUR VIDEO", headline: str = "LIVE HIGHLIGHT",
                  layout: str = "blur", focus: float = 50, facecam: str = "top-left",
                  facecam_crop: FacecamCrop | None = None,
-                 gameplay_crop: FacecamCrop | None = None, hook: str = "") -> None:
+                 gameplay_crop: FacecamCrop | None = None, hook: str = "",
+                 panel_offsets: PanelOffsets | None = None) -> None:
     """Render a 720x1280 Short in the requested layout."""
     if layout not in ("blur", "focus", "auto", "split", *REEL_LAYOUTS):
         raise ValueError("Unknown output layout")
@@ -373,6 +404,7 @@ def render_short(source: Path, destination: Path, start: float, length: float,
         raise ValueError("Focus must be from 0 to 100")
     facecam_crop = validate_facecam_crop(facecam_crop)
     gameplay_crop = validate_gameplay_crop(gameplay_crop)
+    panel_offsets = validate_panel_offsets(panel_offsets)
     reel = layout in REEL_LAYOUTS
     if reel and facecam_crop is None:
         raise ValueError("Draw a facecam crop for this layout.")
@@ -389,7 +421,7 @@ def render_short(source: Path, destination: Path, start: float, length: float,
         inputs = []
         title = None
         if reel:
-            filter_graph = _reel_filter_graph(layout, facecam_crop, gameplay_crop)
+            filter_graph = _reel_filter_graph(layout, facecam_crop, gameplay_crop, panel_offsets)
             if layout == "overlay":
                 mask = temp / "camera-mask.png"
                 _rounded_camera_mask(mask)
@@ -425,7 +457,8 @@ def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5
                     on_clip=None, layout: str = "blur",
                     focus: float = 50, headline: str = "LIVE HIGHLIGHT",
                     facecam: str = "top-left", facecam_crop: FacecamCrop | None = None,
-                    gameplay_crop: FacecamCrop | None = None, hook: str = "") -> list[dict]:
+                    gameplay_crop: FacecamCrop | None = None, hook: str = "",
+                    panel_offsets: PanelOffsets | None = None) -> list[dict]:
     facecam_crop = validate_facecam_crop(facecam_crop)
     gameplay_crop = validate_gameplay_crop(gameplay_crop)
     duration = ffprobe_duration(source)
@@ -434,11 +467,12 @@ def make_highlights(source: Path, output_dir: Path, creator: str, count: int = 5
     if not picks:
         raise ProcessingError("No usable highlights could be found")
     results = []
+    placement = {"panel_offsets": panel_offsets} if panel_offsets is not None else {}
     for n, (start, length, score) in enumerate(picks, 1):
         destination = output_dir / f"highlight_{n:02d}.mp4"
         render_short(source, destination, start, length, creator, headline,
                      layout=layout, focus=focus, facecam=facecam, facecam_crop=facecam_crop,
-                     gameplay_crop=gameplay_crop, hook=hook)
+                     gameplay_crop=gameplay_crop, hook=hook, **placement)
         result = {"name": destination.name, "path": str(destination), "start": round(start, 1),
                   "length": round(length, 1), "score": round(score, 5)}
         results.append(result)

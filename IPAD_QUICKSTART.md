@@ -20,6 +20,6 @@ In **Watchlist**, check **Live activity timeline** and wait for the first comple
 
 For Twitch chat clips, open a creator’s **Clip settings** and tap **Connect Twitch chat**. Enter the code on Twitch, approve chat access, then tap **Finish connection**. Select **Use Twitch chat reactions** and save. [Chat clipping setup](README.md#twitch-chat-reactions)
 
-Gemini review is optional. Set your key in `.env`, restart, and use **Activity → Gemini review → Test connection**. Enable review in the creator’s settings if you have permission to share their footage with Google. Gemini looks for a candidate, then checks that moment in a separate excerpt. A segment can yield one verified clip or no clip. [Gemini setup](README.md#optional-gemini-review)
+Gemini review is optional. Set your key in `.env`, restart, and use **Watchlist → Activity → Gemini setup and status → Test connection**. Enable review in the creator’s settings if you have permission to share their footage with Google. Gemini looks for a candidate, then checks that moment in a separate excerpt. A segment can yield one verified clip or no clip. [Gemini setup](README.md#optional-gemini-review)
 
 Closing Safari leaves the server running. Use **Stop capture** in the dashboard when needed. After downloading your clips, stop the server with Ctrl+C and stop the Codespace to avoid ongoing usage.

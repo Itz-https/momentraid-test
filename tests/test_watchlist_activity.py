@@ -103,7 +103,9 @@ def test_dashboard_is_watchlist_first_without_create_or_replay_buttons(isolated)
     html = service.INDEX.read_text(encoding="utf-8")
     assert 'data-nav="watch" aria-current="page"' in html
     assert 'data-nav="create"' not in html
+    assert 'data-nav="activity"' not in html
     assert 'id="liveDemoButton"' not in html
     assert 'id="watchTimeline"' in html
+    assert 'id="activity" aria-labelledby="activityTitle"' in html.split('id="watch" data-screen', 1)[1]
     assert 'id="create" aria-labelledby="createTitle" hidden' in html
     assert "const screen = requested?.matches('[data-screen]') ? requested : $('watch');" in html
