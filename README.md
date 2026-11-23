@@ -75,6 +75,12 @@ The burst threshold adapts to each chat: usual reactors plus three times the nor
 
 Chat mode clips locally and uses zero Gemini calls. Switch back to **Use Gemini to help rank highlights** in a creator’s settings for video review. The chat connection uses read-only access and stores its token privately with the app data. MomentRaid keeps reaction counts for clips and live viewer IDs only in memory, unless you opt in to the tuning log below. [Twitch chat subscriptions](https://dev.twitch.tv/docs/eventsub/reference/chat/#channel-chat-message)
 
+## YouTube Shorts captions
+
+Every new clip gets a Shorts-ready title (max 100 characters), description and hashtags. Open a clip in **Clip Library** and expand **YouTube Shorts caption**. Edit the text, then choose **Approve** or **Reject**. Nothing is uploaded yet; approval only marks the clip as ready.
+
+The first clip from a creator triggers one Gemini lookup (who they are, what they are known for, tone, hashtags). That profile is saved in the database and reused for 30 days, so later clips from the same creator add one small text request each. If Gemini is not configured or out of quota, a plain template is used instead. If Gemini does not recognise a creator it is told not to guess, so edit the caption yourself for small creators. The description always credits the source stream. Clips are 9:16, under 60 seconds, H.264 (720×1280).
+
 ## Optional Gemini review
 
 Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Activity → Gemini review → Connection and model**, **Test connection** checks model access. **Test video review** sends a six-second generated clip and reports which model can analyze it. The video test uses Gemini API quota. [Get a Gemini API key](https://aistudio.google.com/api-keys)

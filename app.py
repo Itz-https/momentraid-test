@@ -32,6 +32,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request,
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+import captions
 from chat_highlights import CapturePosition, ChatClipEditor, ChatReactions
 from clip_editor import ClipEdit, render_clip_edit, transcribe_clip
 from engine import (FACE_CAM_PRESETS, REEL_LAYOUTS, FacecamCrop, ProcessingError, ffprobe_duration,
@@ -184,7 +185,24 @@ def finish_stopped_job(job_id: str) -> None:
         record_job_activity(job_id, "stopped", "Recording stopped by user.")
 
 
-def save_clip_if_running(job_id: str, item: dict) -> bool:
+def write_caption(clip_id: str) -> None:
+    """Fill a new clip's YouTube title/description from the creator's saved profile. Never raises."""
+    try:
+        with captions.lock:
+            row = select("""SELECT jobs.creator,jobs.platform,jobs.title AS stream_title,clips.reason
+                            FROM clips JOIN jobs ON jobs.id=clips.job_id WHERE clips.id=?""", (clip_id,))
+            if not row:
+                return
+            row = row[0]
+            profile = captions.get_profile(connect, row["platform"], row["creator"], GEMINI_API_KEY, QUALITY_MODEL)
+            title, description = captions.make_caption(profile, row["creator"], row["platform"],
+                                                       row["stream_title"], row["reason"], GEMINI_API_KEY, QUALITY_MODEL)
+        modify("UPDATE clips SET yt_title=?, yt_description=? WHERE id=? AND yt_title=''", (title, description, clip_id))
+    except Exception as exc:  # A caption is a bonus; it must never break clip saving.
+        print(f"Caption generation failed ({type(exc).__name__}).", file=sys.stderr)
+
+
+def save_clip_if_running(job_id: str, item: dict) -> str | bool:
     if cancelled(job_id):
         return False
     clip_id = uuid.uuid4().hex[:16]
@@ -209,7 +227,8 @@ def save_clip_if_running(job_id: str, item: dict) -> bool:
                             datetime.now(timezone.utc).isoformat(timespec="seconds")))
             except sqlite3.Error:
                 pass  # The optional timeline must not prevent saving an export.
-    return True
+    threading.Thread(target=write_caption, args=(clip_id,), daemon=True, name="caption").start()
+    return clip_id
 
 
 def stop_live_jobs_for_channel(channel_id: str) -> None:
@@ -252,6 +271,9 @@ def setup_db():
             id TEXT PRIMARY KEY, job_id TEXT NOT NULL, path TEXT NOT NULL,
             start REAL DEFAULT 0, duration REAL DEFAULT 0, score REAL DEFAULT 0,
             created TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS creator_profiles (
+            platform TEXT NOT NULL, creator TEXT NOT NULL, profile TEXT NOT NULL, researched TEXT NOT NULL,
+            PRIMARY KEY(platform, creator))""")
         db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_platform_stream ON jobs(platform,stream_id)")
         db.execute("""CREATE TABLE IF NOT EXISTS activity_events (
@@ -277,7 +299,9 @@ def setup_db():
                       ("source_recovered", "INTEGER NOT NULL DEFAULT 0"))),
             ("clips", (("title", "TEXT NOT NULL DEFAULT ''"), ("reason", "TEXT NOT NULL DEFAULT ''"),
                        ("saved", "INTEGER NOT NULL DEFAULT 0"), ("edited_path", "TEXT NOT NULL DEFAULT ''"),
-                       ("edit_settings", "TEXT NOT NULL DEFAULT ''"), ("ordinal", "INTEGER NOT NULL DEFAULT 0"))),
+                       ("edit_settings", "TEXT NOT NULL DEFAULT ''"), ("ordinal", "INTEGER NOT NULL DEFAULT 0"),
+                       ("yt_title", "TEXT NOT NULL DEFAULT ''"), ("yt_description", "TEXT NOT NULL DEFAULT ''"),
+                       ("approval", "TEXT NOT NULL DEFAULT ''"))),
         ):
             existing = {column[1] for column in db.execute(f"PRAGMA table_info({table})")}
             for column, definition in definitions:
@@ -1727,6 +1751,7 @@ def overview():
         "clips": select("""SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,
                                    clips.created,jobs.creator,jobs.platform,jobs.channel_id AS channel_id,jobs.title AS source_title,
                                    clips.title,clips.reason,clips.saved,clips.ordinal,
+                                   clips.yt_title,clips.yt_description,clips.approval,
                                    SUBSTR(clips.edited_path,-20,16) AS edit_version,
                                    CASE WHEN clips.path LIKE '%ai_story_reel.mp4' THEN 2
                                         WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1
@@ -2278,6 +2303,20 @@ def save_clip_edit(clip_id: str, edit: ClipEdit):
     if not source.is_relative_to(CLIPS.resolve() / clip["job_id"]):
         raise HTTPException(409, "The clip is outside its job's storage folder.")
     return start_clip_task(clip_id, "save", lambda: publish_clip_edit(clip, source, edit))
+
+
+class CaptionEdit(BaseModel):
+    title: str = Field(max_length=100)
+    description: str = Field(max_length=5000)
+    approval: Literal["", "approved", "rejected"] = ""
+
+
+@app.post("/api/clips/{clip_id}/caption")
+def save_caption(clip_id: str, body: CaptionEdit):
+    library_clip(clip_id)
+    modify("UPDATE clips SET yt_title=?, yt_description=?, approval=? WHERE id=?",
+           (body.title.strip(), body.description.strip(), body.approval, clip_id))
+    return {"ok": True}
 
 
 @app.delete("/api/clips/{clip_id}")
