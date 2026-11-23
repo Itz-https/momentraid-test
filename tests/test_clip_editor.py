@@ -102,3 +102,21 @@ def test_clip_preview_settings_burn_subtitles_and_delete_both_exports(library, m
     assert response.status_code == 200
     assert response.json()["bytes_freed"] > 0
     assert not source.exists() and not second.exists()
+
+
+def test_new_clip_gets_a_caption_and_approval_is_saved(library, monkeypatch):
+    client, add = library
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "")  # template fallback, no network
+    add("cap")
+    service.write_caption("cap")
+    clip = client.get("/api/overview").json()["clips"][0]
+    assert clip["yt_title"].startswith("Creator:") and "#Shorts #Creator" in clip["yt_description"]
+    assert clip["approval"] == ""
+    body = {"title": "My title", "description": "My text", "approval": "approved"}
+    assert client.post("/api/clips/cap/caption", json=body).status_code == 200
+    clip = client.get("/api/overview").json()["clips"][0]
+    assert (clip["yt_title"], clip["approval"]) == ("My title", "approved")
+    service.write_caption("cap")  # must not overwrite a caption that already exists
+    assert client.get("/api/overview").json()["clips"][0]["yt_title"] == "My title"
+    assert client.post("/api/clips/cap/caption", json={**body, "approval": "maybe"}).status_code == 422
+    assert client.post("/api/clips/nope/caption", json=body).status_code == 404

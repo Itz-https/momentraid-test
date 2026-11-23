@@ -121,6 +121,8 @@
     .clip-bulk { padding: 9px 11px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; }
     .clip-pick { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
     .clip-card .clip-pick { margin: 0 0 7px; }
+    .yt-caption textarea { min-height: 96px; width: 100%; padding: 8px 11px; resize: vertical; border: 1px solid var(--field-line); border-radius: 10px; background: var(--input); color: var(--text); font: inherit; font-size: 16px; }
+    .yt-caption label { display: block; margin: 6px 0; }
     .clip-pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-text); }
     .clip-info { padding: 12px; }
     .clip-info b { display: block; overflow-wrap: anywhere; font-size: 14px; line-height: 1.3; }
@@ -1253,6 +1255,16 @@
           <div data-clip-offset hidden><dt></dt><dd></dd></div>
         </dl>
         <p class="hint clip-reason" hidden></p>
+        <details class="yt-caption">
+          <summary>YouTube Shorts caption <span data-yt-state class="hint"></span></summary>
+          <label>Title <input data-yt-title maxlength="100"></label>
+          <label>Description <textarea data-yt-desc maxlength="5000"></textarea></label>
+          <div class="actions">
+            <button class="button" type="button" data-yt="approved">Approve</button>
+            <button class="button danger" type="button" data-yt="rejected">Reject</button>
+            <button class="button" type="button" data-yt="">Save text</button>
+          </div>
+        </details>
         <div class="actions">
           ${rowButton('save-clip', id, 'Save')}
           ${rowButton('edit-clip', id, 'Edit clip')}
@@ -1261,6 +1273,23 @@
           ${rowButton('delete-clip', id, 'Delete clip', { danger: true })}
         </div>
       </div>`;
+    for (const button of article.querySelectorAll('[data-yt]')) {
+      button.addEventListener('click', async () => {
+        const approval = button.dataset.yt || (article.dataset.approval || '');
+        try {
+          await sendJson(`${route}/caption`, {
+            title: article.querySelector('[data-yt-title]').value,
+            description: article.querySelector('[data-yt-desc]').value,
+            approval,
+          });
+          article.dataset.approval = approval;
+          article.querySelector('[data-yt-state]').textContent = approval === 'approved' ? '· Approved' : approval === 'rejected' ? '· Rejected' : '';
+          notify(approval === 'approved' ? 'Approved for YouTube.' : approval === 'rejected' ? 'Rejected.' : 'Caption saved.');
+        } catch (error) {
+          notify(error.message || 'Could not save the caption.');
+        }
+      });
+    }
     article.querySelector('[data-select-clip] input').addEventListener('change', (event) => {
       if (event.currentTarget.checked) selectedClips.add(id);
       else selectedClips.delete(id);
@@ -1385,6 +1414,14 @@
       reason.hidden = !clip.reason;
       reason.textContent = clip.reason || '';
       card.querySelector('.cutlist').hidden = !(clip.has_cut_list || clip.montage);
+      const caption = card.querySelector('.yt-caption');
+      // Do not overwrite text while the person is typing in it.
+      if (!caption.contains(document.activeElement)) {
+        card.querySelector('[data-yt-title]').value = clip.yt_title || '';
+        card.querySelector('[data-yt-desc]').value = clip.yt_description || '';
+        card.dataset.approval = clip.approval || '';
+        card.querySelector('[data-yt-state]').textContent = clip.approval === 'approved' ? '· Approved' : clip.approval === 'rejected' ? '· Rejected' : clip.yt_title ? '· Needs review' : '· No caption yet';
+      }
       card.querySelector('[data-action="delete-clip"]').dataset.title = title;
       const save = card.querySelector('[data-action="save-clip"]');
       save.textContent = clip.saved ? 'Saved' : 'Save';
