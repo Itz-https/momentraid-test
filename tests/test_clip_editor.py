@@ -119,19 +119,28 @@ def test_clip_preview_settings_burn_subtitles_and_delete_both_exports(library, m
     assert not source.exists() and not second.exists()
 
 
-def test_new_clip_gets_a_caption_and_approval_is_saved(library, monkeypatch):
+def test_caption_button_approval_and_errors(library, monkeypatch):
     client, add = library
-    monkeypatch.setattr(service, "GEMINI_API_KEY", "")  # template fallback, no network
-    add("cap")
-    service.write_caption("cap")
-    clip = client.get("/api/overview").json()["clips"][0]
-    assert clip["yt_title"].startswith("Creator:") and "#Shorts #Creator" in clip["yt_description"]
-    assert clip["approval"] == ""
+    add("cap").write_bytes(b"clip")
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "")
+    assert client.post("/api/clips/cap/caption/generate").status_code == 502  # no key: say so, no fake caption
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "key")
+    monkeypatch.setattr(service.captions, "get_profile", lambda *a: {})
+    monkeypatch.setattr(service.captions, "make_caption", lambda *a: ("AI title", "AI text\n#Shorts"))
+    written = client.post("/api/clips/cap/caption/generate")
+    assert written.status_code == 200 and written.json()["title"] == "AI title"
     body = {"title": "My title", "description": "My text", "approval": "approved"}
     assert client.post("/api/clips/cap/caption", json=body).status_code == 200
+    assert service.write_caption("cap") == ("", "")  # automatic run must not overwrite an edited caption
     clip = client.get("/api/overview").json()["clips"][0]
     assert (clip["yt_title"], clip["approval"]) == ("My title", "approved")
-    service.write_caption("cap")  # must not overwrite a caption that already exists
-    assert client.get("/api/overview").json()["clips"][0]["yt_title"] == "My title"
+    client.post("/api/clips/cap/caption/generate")  # the button rewrites and clears the approval
+    clip = client.get("/api/overview").json()["clips"][0]
+    assert (clip["yt_title"], clip["approval"]) == ("AI title", "")
+    def refuse(*a): raise service.captions.CaptionError("Gemini quota exceeded.")
+    monkeypatch.setattr(service.captions, "make_caption", refuse)
+    failed = client.post("/api/clips/cap/caption/generate")
+    assert failed.status_code == 502 and "quota" in failed.json()["detail"]
     assert client.post("/api/clips/cap/caption", json={**body, "approval": "maybe"}).status_code == 422
     assert client.post("/api/clips/nope/caption", json=body).status_code == 404
+    assert client.post("/api/clips/nope/caption/generate").status_code == 404

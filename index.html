@@ -1587,6 +1587,7 @@
             <button class="button" type="button" data-yt="approved">Approve</button>
             <button class="button danger" type="button" data-yt="rejected">Reject</button>
             <button class="button" type="button" data-yt="">Save text</button>
+            <button class="button accent-button" type="button" data-yt-generate>Write with AI</button>
           </div>
         </details>
         <div class="actions clip-actions">
@@ -1598,6 +1599,22 @@
           ${rowButton('delete-clip', id, 'Delete clip', { danger: true })}
         </div>
       </div>`;
+    const writeButton = article.querySelector('[data-yt-generate]');
+    writeButton.addEventListener('click', async () => {
+      writeButton.disabled = true;
+      try {
+        const result = await sendJson(`${route}/caption/generate`, {});
+        article.querySelector('[data-yt-title]').value = result.title;
+        article.querySelector('[data-yt-desc]').value = result.description;
+        article.dataset.approval = '';
+        article.querySelector('[data-yt-state]').textContent = '· Needs review';
+        notify(result.notes ? `Caption written. ${result.notes}` : 'Caption written.');
+      } catch (error) {
+        notify(error.message || 'Could not write the caption.');
+      } finally {
+        writeButton.disabled = false;
+      }
+    });
     for (const button of article.querySelectorAll('[data-yt]')) {
       button.addEventListener('click', async () => {
         const approval = button.dataset.yt || (article.dataset.approval || '');

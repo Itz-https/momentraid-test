@@ -89,6 +89,8 @@ MAX_UPLOAD_BYTES = 1024 * 1024 * 1024 * 2  # 2 GiB
 MIN_FREE_BYTES = max(0, int(os.getenv("MIN_FREE_DISK_MB", "256"))) * 1024 ** 2
 DELETE_SOURCE_AFTER_EXPORT = os.getenv("DELETE_SOURCE_AFTER_EXPORT", "").lower() in {"1", "true", "yes"}
 SAVE_CHAT_LOG = os.getenv("SAVE_CHAT_LOG", "").lower() in {"1", "true", "yes"}
+# Strong clips get an AI caption automatically; weaker ones wait for the "Write with AI" button (saves Gemini quota).
+AUTO_CAPTION_MIN_SCORE = float(os.getenv("AUTO_CAPTION_MIN_SCORE", "0.6") or 0.6)
 UPLOAD_PARTS = DATA / "upload_parts"
 UPLOAD_PARTS.mkdir(parents=True, exist_ok=True)
 CHUNK_SIZE_LIMIT = 1024 * 1024  # Smaller pieces avoid Codespaces proxy 413
@@ -187,21 +189,34 @@ def finish_stopped_job(job_id: str) -> None:
         record_job_activity(job_id, "stopped", "Recording stopped by user.")
 
 
-def write_caption(clip_id: str) -> None:
-    """Fill a new clip's YouTube title/description from the creator's saved profile. Never raises."""
+def write_caption(clip_id: str, force: bool = False) -> tuple[str, str]:
+    """Have Gemini watch a clip and write its YouTube title/description. Returns (error, notes): error is ""
+    on success; notes name any extras (profile, trending tags) that were unavailable. Never raises.
+    force=True rewrites an existing caption (and clears its approval)."""
+    if not GEMINI_API_KEY:
+        return "Set GEMINI_API_KEY in .env and restart MomentRaid.", ""
     try:
         with captions.lock:
             row = select("""SELECT jobs.creator,jobs.platform,jobs.title AS stream_title,clips.reason
                             FROM clips JOIN jobs ON jobs.id=clips.job_id WHERE clips.id=?""", (clip_id,))
             if not row:
-                return
-            row = row[0]
-            profile = captions.get_profile(connect, row["platform"], row["creator"], GEMINI_API_KEY, QUALITY_MODEL)
-            title, description = captions.make_caption(profile, row["creator"], row["platform"],
-                                                       row["stream_title"], row["reason"], GEMINI_API_KEY, QUALITY_MODEL)
-        modify("UPDATE clips SET yt_title=?, yt_description=? WHERE id=? AND yt_title=''", (title, description, clip_id))
+                return "Clip not found.", ""
+            row, notes = row[0], []
+            models = GeminiReviewModels(QUALITY_MODEL, QUALITY_FALLBACK_MODEL)
+            profile = captions.get_profile(connect, row["platform"], row["creator"], GEMINI_API_KEY, QUALITY_MODEL, notes)
+            title, description = captions.make_caption(
+                library_clip_file(library_clip(clip_id)), profile, row["creator"], row["platform"], row["stream_title"],
+                row["reason"], GEMINI_API_KEY, models, connect, notes)
+        if force:
+            modify("UPDATE clips SET yt_title=?, yt_description=?, approval='' WHERE id=?", (title, description, clip_id))
+        else:
+            modify("UPDATE clips SET yt_title=?, yt_description=? WHERE id=? AND yt_title=''", (title, description, clip_id))
+        return "", " ".join(notes)
+    except captions.CaptionError as exc:
+        return str(exc), ""
     except Exception as exc:  # A caption is a bonus; it must never break clip saving.
         print(f"Caption generation failed ({type(exc).__name__}).", file=sys.stderr)
+        return "Could not write the caption.", ""
 
 
 def save_clip_if_running(job_id: str, item: dict) -> str | bool:
@@ -229,7 +244,8 @@ def save_clip_if_running(job_id: str, item: dict) -> str | bool:
                             datetime.now(timezone.utc).isoformat(timespec="seconds")))
             except sqlite3.Error:
                 pass  # The optional timeline must not prevent saving an export.
-    threading.Thread(target=write_caption, args=(clip_id,), daemon=True, name="caption").start()
+    if GEMINI_API_KEY and item.get("score", 0) >= AUTO_CAPTION_MIN_SCORE:
+        threading.Thread(target=write_caption, args=(clip_id,), daemon=True, name="caption").start()
     return clip_id
 
 
@@ -273,9 +289,8 @@ def setup_db():
             id TEXT PRIMARY KEY, job_id TEXT NOT NULL, path TEXT NOT NULL,
             start REAL DEFAULT 0, duration REAL DEFAULT 0, score REAL DEFAULT 0,
             created TEXT NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS creator_profiles (
-            platform TEXT NOT NULL, creator TEXT NOT NULL, profile TEXT NOT NULL, researched TEXT NOT NULL,
-            PRIMARY KEY(platform, creator))""")
+        for cache in ("profile_cache", "trend_cache"):  # creator research and trending tags, reused to save Gemini calls
+            db.execute(f"CREATE TABLE IF NOT EXISTS {cache} (key TEXT PRIMARY KEY, value TEXT NOT NULL, fetched TEXT NOT NULL)")
         db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_platform_stream ON jobs(platform,stream_id)")
         db.execute("""CREATE TABLE IF NOT EXISTS activity_events (
@@ -2355,6 +2370,16 @@ def save_caption(clip_id: str, body: CaptionEdit):
     modify("UPDATE clips SET yt_title=?, yt_description=?, approval=? WHERE id=?",
            (body.title.strip(), body.description.strip(), body.approval, clip_id))
     return {"ok": True}
+
+
+@app.post("/api/clips/{clip_id}/caption/generate")
+def generate_caption(clip_id: str):
+    library_clip(clip_id)
+    error, notes = write_caption(clip_id, force=True)
+    if error:
+        raise HTTPException(502, error)
+    row = select("SELECT yt_title,yt_description FROM clips WHERE id=?", (clip_id,))[0]
+    return {"title": row["yt_title"], "description": row["yt_description"], "notes": notes}
 
 
 @app.delete("/api/clips/{clip_id}")
