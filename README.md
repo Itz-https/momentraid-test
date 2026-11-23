@@ -83,6 +83,19 @@ In **Clip Library**, expand **YouTube Shorts caption** on a clip. Tap **Write wi
 
 To save quota, a creator is researched once and the profile is reused for 30 days; trending hashtags are looked up once a day per creator and game. Trending tags use Gemini's Google Search tool; if your key does not allow it, the caption still works and says trending tags were unavailable. If Gemini does not recognise a creator it is told not to guess, so edit the caption for small creators. Clips are 9:16, under 60 seconds, H.264 (720×1280).
 
+## YouTube upload
+
+Approve a clip's caption, then tap **Upload to YouTube** on its card. Uploads start **private** (`YOUTUBE_PRIVACY=private`), so nothing goes public until you open it in YouTube Studio and publish it. Set `unlisted` or `public` in `.env` once you trust it.
+
+One-time setup:
+1. In [Google Cloud Console](https://console.cloud.google.com) create a project and enable **YouTube Data API v3**.
+2. Under **OAuth consent screen** choose External, then add your own Google account as a test user.
+3. Under **Credentials** create an **OAuth client ID** of type **TVs and Limited Input devices**.
+4. Put its ID and secret in `.env` as `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`, then restart MomentRaid.
+5. Open **YouTube upload** in the settings panel, tap **Connect YouTube**, open the address shown on any device, enter the code and approve.
+
+The sign-in needs no redirect address, so it works in Codespaces and on an iPad. It asks for YouTube's broad `youtube` permission because the narrower upload-only one is not allowed for this sign-in type. The login is saved in `data/youtube_token.txt`; keep that file private. While the Google app is in Testing status, Google may expire the login after about 7 days; if so, connect again or set the app to In production. The Google account needs a YouTube channel. If YouTube reports the daily upload limit, wait a day.
+
 ## Optional Gemini review
 
 Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Watchlist → Activity → Gemini setup and status**, **Test connection** checks model access. **Test video review** sends a six-second generated clip and reports which model can analyze it. The video test uses Gemini API quota. [Get a Gemini API key](https://aistudio.google.com/api-keys)
