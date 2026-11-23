@@ -1,4 +1,5 @@
 """Exercise storage, recovery, and request protections through the app."""
+import re
 import shutil
 import subprocess
 import threading
@@ -55,6 +56,38 @@ def test_channel_writes_require_the_browser_origin(workspace, monkeypatch):
     assert forwarded.status_code == 200, forwarded.text
     wrong_port = {**gateway, "Origin": "https://private-workspace-8001.app.github.dev"}
     assert workspace.post("/api/channels", data=creator, headers=wrong_port).status_code == 403
+
+
+def test_watchlist_controls_use_the_dashboard_token_through_a_forwarded_port(workspace, monkeypatch):
+    # The forwarded URL and the internal Host differ, and the forwarding
+    # environment variables may be missing.
+    external = {"Origin": "https://private-workspace-8000.app.github.dev", "Sec-Fetch-Site": "same-origin"}
+    creator = {"platform": "twitch", "creator": "forwarded_creator", "rights": "true"}
+    page = workspace.get("/")
+    assert page.headers["cache-control"] == "no-store"
+    token = re.search(r'<meta name="momentraid-csrf" content="([\w-]+)">', page.text).group(1)
+    assert token != "__MOMENTRAID_CSRF__"
+    dashboard = {**external, "X-MomentRaid-CSRF": token}
+
+    for headers in (external, {**external, "X-MomentRaid-CSRF": "stale"},
+                    {**dashboard, "Origin": "https://other.example", "Sec-Fetch-Site": "cross-site"},
+                    {**dashboard, "Origin": "https://other-workspace-8000.app.github.dev", "Sec-Fetch-Site": "same-site"}):
+        assert workspace.post("/api/channels", data=creator, headers=headers).status_code == 403
+
+    assert workspace.post("/api/channels", data=creator, headers=dashboard).status_code == 200
+    channel_id = workspace.get("/api/overview").json()["channels"][0]["id"]
+    checks = []
+    monkeypatch.setattr(service, "run_channel_check", lambda channel, **options: checks.append(channel))
+    assert workspace.post(f"/api/channels/{channel_id}/check", headers=dashboard).status_code == 200
+    assert checks == [channel_id]
+
+    for action, result in (("pause", {"active": False}), ("resume", {"active": True}), ("remove", {"removed": True})):
+        # Browsers can send an opaque Origin under some referrer policies.
+        response = workspace.post("/api/channels/actions", headers={**dashboard, "Origin": "null"},
+                                  json={"channel_id": channel_id, "action": action})
+        assert response.status_code == 200, response.text
+        assert response.json() == {"ok": True, **result}
+    assert workspace.get("/api/overview").json()["channels"] == []
 
 
 def wait_until(check, timeout=12):

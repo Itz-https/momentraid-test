@@ -13,7 +13,7 @@ from typing import Callable
 
 import requests
 
-from engine import (REEL_LAYOUTS, RENDER_LOCK, FacecamCrop, ProcessingError, energy_curve, ffprobe_duration, render_short,
+from engine import (REEL_LAYOUTS, RENDER_LOCK, FacecamCrop, PanelOffsets, ProcessingError, energy_curve, ffprobe_duration, render_short,
                     validate_facecam_crop, validate_gameplay_crop)
 from montage import score_timeline, select_montage_segments, video_motion_curve
 
@@ -576,6 +576,7 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
                             *, count: int = 3, layout: str = "blur", focus: float = 50,
                             facecam: str = "top-left", facecam_crop: FacecamCrop | None = None,
                             gameplay_crop: FacecamCrop | None = None, headline: str = "", hook: str = "",
+                            panel_offsets: PanelOffsets | None = None,
                             model: str | GeminiReviewModels = DEFAULT_MODEL, live: bool = False,
                             check_active: Callable[[], None] | None = None,
                             on_clip: Callable[[dict], None] | None = None,
@@ -629,6 +630,8 @@ def make_quality_highlights(source: Path, output_dir: Path, creator: str, api_ke
                "facecam_crop": facecam_crop}
     if layout in REEL_LAYOUTS or gameplay_crop is not None:
         options.update(gameplay_crop=gameplay_crop, hook=hook or headline or selected["hook"])
+    if panel_offsets is not None:
+        options["panel_offsets"] = panel_offsets
     if on_render:
         on_render()
     render_short(source, destination, selected["start"], selected["duration"], creator,

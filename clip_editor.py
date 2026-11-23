@@ -5,6 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
@@ -16,6 +17,7 @@ class SubtitleCue(BaseModel):
     start: FiniteFloat = Field(ge=0)
     end: FiniteFloat = Field(gt=0)
     text: str = Field(min_length=1, max_length=280)
+    color: Literal["#ffffff", "#ffe066", "#67e8f9", "#f9a8d4", "#86efac"] = "#ffffff"
 
     @model_validator(mode="after")
     def valid_interval(self):
@@ -107,7 +109,10 @@ def _write_ass(path: Path, edit: ClipEdit) -> None:
         # Treat text from the transcriber or an imported file as plain text.
         body = r"\N".join(cue.text.translate(str.maketrans({"\\": "＼", "{": "｛", "}": "｝"})).splitlines())
         start, end = _ass_time(cue.start), _ass_time(max(cue.end, cue.start + .01))
-        rows.append(fr"Dialogue: 0,{start},{end},Subtitles,,0,0,0,,{{\an5\pos(360,{position})}}{body}")
+        # ASS color tags store the channels in blue, green, red order.
+        color = cue.color[5:7] + cue.color[3:5] + cue.color[1:3]
+        tags = fr"\an5\pos(360,{position})\1c&H{color}&"
+        rows.append(f"Dialogue: 0,{start},{end},Subtitles,,0,0,0,,{{{tags}}}{body}")
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 

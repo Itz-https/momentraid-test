@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from engine import (FacecamCrop, ProcessingError, energy_curve, ffprobe_duration, render_short,
+from engine import (FacecamCrop, PanelOffsets, ProcessingError, energy_curve, ffprobe_duration, render_short,
                     validate_facecam_crop, validate_gameplay_crop)
 
 
@@ -153,7 +153,7 @@ def make_montage(source: Path, output_dir: Path, creator: str,
                  headline: str = "BEST GAMING MOMENTS",
                  on_clip=None, facecam: str = "top-left",
                  facecam_crop: FacecamCrop | None = None, gameplay_crop: FacecamCrop | None = None,
-                 hook: str = "") -> list[dict]:
+                 hook: str = "", panel_offsets: PanelOffsets | None = None) -> list[dict]:
     """Analyze a video and produce ONE multi-cut edited Short plus JSON timestamps.
 
     The existing clip-library callback receives one standard clip dictionary.
@@ -178,6 +178,8 @@ def make_montage(source: Path, output_dir: Path, creator: str,
             dest=tmp / f"cut_{i:02d}.mp4"
             label = headline if i == 0 else f"MOMENT {i + 1} / {len(picks)}"
             reel_options = {"gameplay_crop": gameplay_crop} if gameplay_crop is not None else {}
+            if panel_offsets is not None:
+                reel_options["panel_offsets"] = panel_offsets
             if hook and i == 0:
                 reel_options["hook"] = hook
             render_short(source, dest, shot["start"], shot["duration"], creator,
