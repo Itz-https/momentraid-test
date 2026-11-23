@@ -512,6 +512,14 @@
             <span id="qualityTestResult" class="hint" role="status"></span>
           </div>
         </details>
+        <details class="divider" id="youtubePanel">
+          <summary>YouTube upload · <span id="youtubeState">Checking</span></summary>
+          <p class="hint" id="youtubeHelp"></p>
+          <p class="hint" id="youtubeCode" hidden></p>
+          <div class="actions">
+            <button class="button" id="youtubeConnect" type="button" disabled>Connect YouTube</button>
+          </div>
+        </details>
       </section>
     </div>
   </section>
@@ -1589,6 +1597,8 @@
             <button class="button" type="button" data-yt="">Save text</button>
             <button class="button accent-button" type="button" data-yt-generate>Write with AI</button>
           </div>
+          <p class="hint" data-yt-upload-state></p>
+          <div class="actions"><button class="button accent-button" type="button" data-yt-upload disabled>Upload to YouTube</button></div>
         </details>
         <div class="actions clip-actions">
           <a class="download" href="${route}/download">Download MP4</a>
@@ -1599,6 +1609,25 @@
           ${rowButton('delete-clip', id, 'Delete clip', { danger: true })}
         </div>
       </div>`;
+    const uploadButton = article.querySelector('[data-yt-upload]');
+    uploadButton.addEventListener('click', async () => {
+      uploadButton.disabled = true;
+      try {
+        await sendJson(`${route}/youtube`, {});
+        overview.youtube.uploads[id] = 'uploading';
+        updateClipLibrary(overview.clips);
+        notify('Uploading to YouTube. This can take a minute.');
+        // Check often while it uploads, so the result shows within seconds, not at the next 12 s refresh.
+        let checks = 0;
+        const watch = setInterval(() => {
+          if (overview.youtube.uploads[id] !== 'uploading' || ++checks > 200) clearInterval(watch);
+          else refresh();
+        }, 3000);
+      } catch (error) {
+        uploadButton.disabled = false;
+        notify(error.message || 'Could not start the upload.');
+      }
+    });
     const writeButton = article.querySelector('[data-yt-generate]');
     writeButton.addEventListener('click', async () => {
       writeButton.disabled = true;
@@ -1607,6 +1636,7 @@
         article.querySelector('[data-yt-title]').value = result.title;
         article.querySelector('[data-yt-desc]').value = result.description;
         article.dataset.approval = '';
+        rememberCaption(id, { yt_title: result.title, yt_description: result.description, approval: '' });
         article.querySelector('[data-yt-state]').textContent = '· Needs review';
         notify(result.notes ? `Caption written. ${result.notes}` : 'Caption written.');
       } catch (error) {
@@ -1625,6 +1655,10 @@
             approval,
           });
           article.dataset.approval = approval;
+          rememberCaption(id, {
+            yt_title: article.querySelector('[data-yt-title]').value,
+            yt_description: article.querySelector('[data-yt-desc]').value, approval,
+          });
           article.querySelector('[data-yt-state]').textContent = approval === 'approved' ? '· Approved' : approval === 'rejected' ? '· Rejected' : '';
           notify(approval === 'approved' ? 'Approved for YouTube.' : approval === 'rejected' ? 'Rejected.' : 'Caption saved.');
         } catch (error) {
@@ -1702,7 +1736,54 @@
     for (const button of selectionButtons) button.disabled = selectionBusy || !selectedClips.size;
   }
 
+  let youtubePoll = null;
+
+  // Keep the cached overview in step with a caption change so the card updates now, not at the next refresh.
+  function rememberCaption(id, fields) {
+    Object.assign(overview.clips.find(clip => clip.id === id) || {}, fields);
+    updateClipLibrary(overview.clips);
+  }
+
+  function renderYoutube() {
+    const yt = overview.youtube || {};
+    $('youtubeState').textContent = !yt.configured ? 'Keys required' : yt.connected ? 'Connected' : 'Not connected';
+    $('youtubeHelp').textContent = yt.configured
+      ? `Approved clips upload as ${yt.privacy}. Change YOUTUBE_PRIVACY in .env to unlisted or public.`
+      : 'Add YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET to .env and restart MomentRaid.';
+    $('youtubeConnect').disabled = !yt.configured || youtubePoll !== null;
+    $('youtubeConnect').textContent = yt.connected ? 'Reconnect YouTube' : 'Connect YouTube';
+  }
+
+  $('youtubeConnect').addEventListener('click', async () => {
+    try {
+      const login = await sendJson('/api/youtube/login', {});
+      const box = $('youtubeCode');
+      box.hidden = false;
+      box.textContent = `On any device open ${login.url} and enter the code ${login.code}. Waiting for you…`;
+      const stop = () => { clearInterval(youtubePoll); youtubePoll = null; box.hidden = true; renderYoutube(); };
+      const deadline = Date.now() + 15 * 60 * 1000;
+      youtubePoll = setInterval(async () => {
+        try {
+          const result = await sendJson('/api/youtube/login/check', {});
+          if (result.connected) {
+            overview.youtube.connected = true;
+            stop();
+            updateClipLibrary(overview.clips);
+            notify('YouTube connected.');
+          } else if (Date.now() > deadline) { stop(); notify('The YouTube code expired. Tap Connect again.'); }
+        } catch (error) {
+          stop();
+          notify(error.message || 'YouTube sign-in failed.');
+        }
+      }, 5000);
+      renderYoutube();
+    } catch (error) {
+      notify(error.message || 'Could not start the YouTube sign-in.');
+    }
+  });
+
   function updateClipLibrary(allClips) {
+    renderYoutube();
     const clips = shownClips(allClips);
     const saved = allClips.filter(clip => clip.saved).length;
     const space = overview.disk_free_bytes;
@@ -1760,6 +1841,23 @@
       reason.textContent = clip.reason || '';
       card.querySelector('.cutlist').hidden = !(clip.has_cut_list || clip.montage);
       const caption = card.querySelector('.yt-caption');
+      const yt = overview.youtube || {};
+      const uploadState = (yt.uploads || {})[clip.id];
+      const uploadNote = card.querySelector('[data-yt-upload-state]');
+      card.querySelector('[data-yt-upload]').disabled = !(yt.connected && clip.approval === 'approved')
+        || Boolean(clip.yt_video_id) || uploadState === 'uploading';
+      uploadNote.replaceChildren();
+      if (clip.yt_video_id) {
+        const link = document.createElement('a');
+        link.href = `https://youtu.be/${encodeURIComponent(clip.yt_video_id)}`;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = `On YouTube (${yt.privacy || 'private'}) · open`;
+        uploadNote.append(link);
+      } else if (uploadState === 'uploading') uploadNote.textContent = 'Uploading to YouTube…';
+      else if (uploadState) uploadNote.textContent = uploadState;
+      else if (!yt.connected) uploadNote.textContent = 'Connect YouTube in Settings first.';
+      else if (clip.approval !== 'approved') uploadNote.textContent = 'Approve the caption to upload.';
       // Do not overwrite text while the person is typing in it.
       if (!caption.contains(document.activeElement)) {
         card.querySelector('[data-yt-title]').value = clip.yt_title || '';

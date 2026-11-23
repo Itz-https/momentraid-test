@@ -144,3 +144,51 @@ def test_caption_button_approval_and_errors(library, monkeypatch):
     assert client.post("/api/clips/cap/caption", json={**body, "approval": "maybe"}).status_code == 422
     assert client.post("/api/clips/nope/caption", json=body).status_code == 404
     assert client.post("/api/clips/nope/caption/generate").status_code == 404
+
+
+def test_youtube_upload_needs_approval_and_runs_once(library, monkeypatch):
+    client, add = library
+    add("up").write_bytes(b"clip")
+    token = service.DB_PATH.parent / "yt.txt"
+    monkeypatch.setattr(service, "YOUTUBE_TOKEN", token)
+    monkeypatch.setattr(service, "youtube_uploads", {})
+    monkeypatch.setattr(service, "YOUTUBE_CLIENT_ID", "id")
+    monkeypatch.setattr(service, "YOUTUBE_CLIENT_SECRET", "secret")
+    assert client.post("/api/clips/up/youtube").status_code == 400  # not connected
+    token.write_text("refresh")
+    assert client.post("/api/clips/up/youtube").status_code == 400  # not approved
+    client.post("/api/clips/up/caption", json={"title": "T", "description": "D", "approval": "approved"})
+    calls = []
+    monkeypatch.setattr(service.youtube, "access_token", lambda *a: "tok")
+    monkeypatch.setattr(service.youtube, "upload", lambda path, title, desc, privacy, tok: calls.append((title, privacy)) or "vid1")
+    assert client.post("/api/clips/up/youtube").status_code == 200
+    for _ in range(50):
+        clip = client.get("/api/overview").json()
+        if clip["clips"][0]["yt_video_id"]:
+            break
+        time.sleep(0.05)
+    assert clip["clips"][0]["yt_video_id"] == "vid1" and calls == [("T", "private")]
+    assert clip["youtube"]["uploads"] == {} and clip["youtube"]["connected"] is True
+    assert client.post("/api/clips/up/youtube").status_code == 409  # already uploaded
+
+
+def test_youtube_upload_failure_is_reported(library, monkeypatch):
+    client, add = library
+    add("bad").write_bytes(b"clip")
+    token = service.DB_PATH.parent / "yt.txt"
+    monkeypatch.setattr(service, "YOUTUBE_TOKEN", token)
+    monkeypatch.setattr(service, "youtube_uploads", {})
+    token.write_text("refresh")
+    monkeypatch.setattr(service, "YOUTUBE_CLIENT_ID", "id")
+    monkeypatch.setattr(service, "YOUTUBE_CLIENT_SECRET", "secret")
+    client.post("/api/clips/bad/caption", json={"title": "T", "description": "D", "approval": "approved"})
+    def refuse(*a): raise service.youtube.YouTubeError("YouTube's daily upload limit for this project is used up.")
+    monkeypatch.setattr(service.youtube, "access_token", lambda *a: "tok")
+    monkeypatch.setattr(service.youtube, "upload", refuse)
+    assert client.post("/api/clips/bad/youtube").status_code == 200
+    for _ in range(50):
+        uploads = client.get("/api/overview").json()["youtube"]["uploads"]
+        if uploads.get("bad") != "uploading":
+            break
+        time.sleep(0.05)
+    assert "daily upload limit" in uploads["bad"]

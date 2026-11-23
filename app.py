@@ -34,6 +34,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 import captions
+import youtube
 from chat_highlights import CapturePosition, ChatClipEditor, ChatReactions
 from clip_editor import ClipEdit, render_clip_edit, transcribe_clip
 from engine import (FACE_CAM_PRESETS, REEL_LAYOUTS, FacecamCrop, PanelOffsets, ProcessingError,
@@ -76,6 +77,12 @@ YT_KEY = os.getenv("YOUTUBE_API_KEY", "")
 TWITCH_ID, TWITCH_SECRET = twitch_credentials(ENV_FILE if env_file_loaded else None)
 twitch_chat_auth = TwitchChatAuth(TWITCH_ID, TWITCH_SECRET, DATA / "twitch_chat_auth.json")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+YOUTUBE_CLIENT_ID = os.getenv("YOUTUBE_CLIENT_ID", "").strip()
+YOUTUBE_CLIENT_SECRET = os.getenv("YOUTUBE_CLIENT_SECRET", "").strip()
+# Uploads start private so nothing goes public until you check it; use unlisted or public once you trust it.
+YOUTUBE_PRIVACY = os.getenv("YOUTUBE_PRIVACY", "private").strip().lower()
+if YOUTUBE_PRIVACY not in {"private", "unlisted", "public"}:
+    YOUTUBE_PRIVACY = "private"
 TELEGRAM_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 QUALITY_MODEL = os.getenv("QUALITY_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
@@ -187,6 +194,23 @@ def finish_stopped_job(job_id: str) -> None:
            (utcnow(), job_id))
     if changed:
         record_job_activity(job_id, "stopped", "Recording stopped by user.")
+
+
+YOUTUBE_TOKEN = DATA / "youtube_token.txt"
+youtube_login: dict = {}     # the sign-in in progress (device code); lost on restart, which is fine
+youtube_uploads: dict = {}   # clip id -> "uploading" or the reason the last upload failed
+
+
+def youtube_refresh_token() -> str:
+    try:
+        return YOUTUBE_TOKEN.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def youtube_ready() -> None:
+    if not (YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET):
+        raise HTTPException(400, "Set YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET in .env and restart MomentRaid.")
 
 
 def write_caption(clip_id: str, force: bool = False) -> tuple[str, str]:
@@ -318,7 +342,7 @@ def setup_db():
             ("clips", (("title", "TEXT NOT NULL DEFAULT ''"), ("reason", "TEXT NOT NULL DEFAULT ''"),
                        ("saved", "INTEGER NOT NULL DEFAULT 0"), ("edited_path", "TEXT NOT NULL DEFAULT ''"),
                        ("edit_settings", "TEXT NOT NULL DEFAULT ''"), ("ordinal", "INTEGER NOT NULL DEFAULT 0"),
-                       ("yt_title", "TEXT NOT NULL DEFAULT ''"), ("yt_description", "TEXT NOT NULL DEFAULT ''"),
+                       ("yt_video_id", "TEXT NOT NULL DEFAULT ''"), ("yt_title", "TEXT NOT NULL DEFAULT ''"), ("yt_description", "TEXT NOT NULL DEFAULT ''"),
                        ("approval", "TEXT NOT NULL DEFAULT ''"))),
         ):
             existing = {column[1] for column in db.execute(f"PRAGMA table_info({table})")}
@@ -443,7 +467,7 @@ def safe_activity_detail(message: str) -> str:
     """Keep private URLs and known API keys out of public activity messages."""
     result = str(message).replace("\r", " ").replace("\n", " ")
     result = re.sub(r"https?://[^\s]+", "[video URL]", result)
-    for secret in (YT_KEY, TWITCH_ID, TWITCH_SECRET, GEMINI_API_KEY, TELEGRAM_TOKEN):
+    for secret in (YT_KEY, TWITCH_ID, TWITCH_SECRET, GEMINI_API_KEY, TELEGRAM_TOKEN, YOUTUBE_CLIENT_SECRET):
         if secret:
             result = result.replace(secret, "[redacted]")
     return result[:350]
@@ -1800,13 +1824,16 @@ def overview():
         "clips": select("""SELECT clips.id,clips.job_id,clips.start,clips.duration,clips.score,
                                    clips.created,jobs.creator,jobs.platform,jobs.channel_id AS channel_id,jobs.title AS source_title,
                                    clips.title,clips.reason,clips.saved,clips.ordinal,
-                                   clips.yt_title,clips.yt_description,clips.approval,
+                                   clips.yt_title,clips.yt_description,clips.approval,clips.yt_video_id,
                                    SUBSTR(clips.edited_path,-20,16) AS edit_version,
                                    CASE WHEN clips.path LIKE '%ai_story_reel.mp4' THEN 2
                                         WHEN clips.path LIKE '%highlight_montage.mp4' THEN 1
                                         ELSE 0 END AS montage,
                                    clips.path LIKE '%quality_%.mp4' AS has_cut_list
                             FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC"""),
+        "youtube": {"configured": bool(YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET),
+                    "connected": bool(youtube_refresh_token()), "privacy": YOUTUBE_PRIVACY,
+                    "uploads": dict(youtube_uploads)},
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "twitch_chat_connected": twitch_chat_auth.connected,
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
@@ -2380,6 +2407,68 @@ def generate_caption(clip_id: str):
         raise HTTPException(502, error)
     row = select("SELECT yt_title,yt_description FROM clips WHERE id=?", (clip_id,))[0]
     return {"title": row["yt_title"], "description": row["yt_description"], "notes": notes}
+
+
+@app.post("/api/youtube/login")
+def youtube_login_start():
+    youtube_ready()
+    try:
+        login = youtube.start_login(YOUTUBE_CLIENT_ID)
+    except youtube.YouTubeError as exc:
+        raise HTTPException(502, str(exc))
+    youtube_login["device_code"] = login["device_code"]
+    return {"url": login["verification_url"], "code": login["user_code"]}
+
+
+@app.post("/api/youtube/login/check")
+def youtube_login_check():
+    youtube_ready()
+    if "device_code" not in youtube_login:
+        raise HTTPException(400, "Start the YouTube sign-in first.")
+    try:
+        token = youtube.check_login(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, youtube_login["device_code"])
+    except youtube.YouTubeError as exc:
+        youtube_login.clear()
+        raise HTTPException(502, str(exc))
+    if token:
+        YOUTUBE_TOKEN.write_text(token, encoding="utf-8")
+        YOUTUBE_TOKEN.chmod(0o600)
+        youtube_login.clear()
+    return {"connected": bool(token)}
+
+
+def upload_to_youtube(clip_id: str, path: Path, title: str, description: str) -> None:
+    try:
+        token = youtube.access_token(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, youtube_refresh_token())
+        video_id = youtube.upload(path, title, description, YOUTUBE_PRIVACY, token)
+        modify("UPDATE clips SET yt_video_id=? WHERE id=?", (video_id, clip_id))
+        youtube_uploads.pop(clip_id, None)
+    except youtube.YouTubeError as exc:
+        youtube_uploads[clip_id] = str(exc)
+    except Exception as exc:  # The upload runs in a thread; report instead of dying silently.
+        print(f"YouTube upload failed ({type(exc).__name__}).", file=sys.stderr)
+        youtube_uploads[clip_id] = "The upload failed. Try again."
+
+
+@app.post("/api/clips/{clip_id}/youtube")
+def youtube_upload(clip_id: str):
+    youtube_ready()
+    clip = library_clip(clip_id)
+    row = select("SELECT yt_title,yt_description,approval,yt_video_id FROM clips WHERE id=?", (clip_id,))[0]
+    if not youtube_refresh_token():
+        raise HTTPException(400, "Connect YouTube first.")
+    if row["approval"] != "approved":
+        raise HTTPException(400, "Approve the caption before uploading.")
+    if row["yt_video_id"]:
+        raise HTTPException(409, "This clip is already on YouTube.")
+    path = library_clip_file(clip)  # before marking it busy, so a missing file cannot leave it stuck
+    with control_lock:
+        if youtube_uploads.get(clip_id) == "uploading":
+            raise HTTPException(409, "This clip is already uploading.")
+        youtube_uploads[clip_id] = "uploading"
+    threading.Thread(target=upload_to_youtube, name="youtube-upload", daemon=True,
+                     args=(clip_id, path, row["yt_title"], row["yt_description"])).start()
+    return {"ok": True}
 
 
 @app.delete("/api/clips/{clip_id}")
