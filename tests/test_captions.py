@@ -1,17 +1,13 @@
 import sqlite3
+from pathlib import Path
+
+import pytest
 
 import captions
+from engine import ProcessingError
 
 
-def store():
-    conn = sqlite3.connect(":memory:", check_same_thread=False)
-    conn.execute("""CREATE TABLE creator_profiles (platform TEXT, creator TEXT, profile TEXT, researched TEXT,
-                    PRIMARY KEY(platform, creator))""")
-    connect = lambda: NoClose(conn)
-    return conn, connect
-
-
-class NoClose:  # closing() in get_profile would close the shared in-memory db
+class Shared:  # captions closes its connection; keep one in-memory db alive across calls
     def __init__(self, conn): self.conn = conn
     def __getattr__(self, name): return getattr(self.conn, name)
     def close(self): pass
@@ -19,31 +15,68 @@ class NoClose:  # closing() in get_profile would close the shared in-memory db
     def __exit__(self, *a): return self.conn.__exit__(*a)
 
 
-def test_creator_is_researched_once_then_reused(monkeypatch):
-    conn, connect = store()
+@pytest.fixture
+def connect():
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    for table in ("profile_cache", "trend_cache"):
+        conn.execute(f"CREATE TABLE {table} (key TEXT PRIMARY KEY, value TEXT NOT NULL, fetched TEXT NOT NULL)")
+    return lambda: Shared(conn)
+
+
+class Reply:
+    status_code = 200
+    def json(self):  # a newer model: "thinking" arrives before the answer
+        return {"candidates": [{"content": {"parts": [{"thought": True, "text": "hmm"}, {"text": '{"a": 1}'}]}}]}
+
+
+def test_ask_ignores_thinking_parts(monkeypatch):
+    monkeypatch.setattr(captions.requests, "post", lambda *a, **k: Reply())
+    assert captions._ask("key", "m", "hi") == '{"a": 1}'
+
+
+def test_creator_is_researched_once_then_reused(connect, monkeypatch):
     calls = []
-    monkeypatch.setattr(captions, "_ask", lambda *a: calls.append(a) or {"known": True, "hashtags": ["IShowSpeed"]})
-    first = captions.get_profile(connect, "twitch", "IShowSpeed", "key", "m")
-    second = captions.get_profile(connect, "twitch", "ishowspeed", "key", "m")
-    assert first == second and first["known"] and len(calls) == 1
+    monkeypatch.setattr(captions, "_ask", lambda *a, **k: calls.append(a) or '{"known": true, "hashtags": ["CaseOh"]}')
+    first = captions.get_profile(connect, "twitch", "CaseOh_", "key", "m", [])
+    assert captions.get_profile(connect, "twitch", "caseoh_", "key", "m", []) == first and len(calls) == 1
 
 
-def test_failed_research_is_not_cached(monkeypatch):
-    conn, connect = store()
-    def boom(*a): raise ValueError("quota")
+def test_failed_research_is_noted_and_not_cached(connect, monkeypatch):
+    def boom(*a, **k): raise captions.CaptionError("quota")
     monkeypatch.setattr(captions, "_ask", boom)
-    assert captions.get_profile(connect, "twitch", "x", "key", "m") == {}
-    assert conn.execute("SELECT COUNT(*) FROM creator_profiles").fetchone()[0] == 0
+    notes = []
+    assert captions.get_profile(connect, "twitch", "x", "key", "m", notes) == {}
+    assert notes == ["Creator profile unavailable (quota)"]
+    assert connect().execute("SELECT COUNT(*) FROM profile_cache").fetchone()[0] == 0
 
 
-def test_caption_uses_generated_text_with_shorts_tags(monkeypatch):
-    monkeypatch.setattr(captions, "_ask", lambda *a: {
-        "title": "He did WHAT?! " + "x" * 200, "description": "Chat lost it.", "hashtags": ["Speed", "fun time", "Speed"]})
-    title, description = captions.make_caption({"known": True}, "speed", "twitch", "Big stream", "chat reacted", "key", "m")
-    assert len(title) == 100
-    assert description.endswith("#Shorts #speed #funtime") and "Clip from speed's twitch stream." in description
+def test_trending_tags_are_looked_up_once_a_day(connect, monkeypatch):
+    calls = []
+    monkeypatch.setattr(captions, "_ask", lambda *a, **k: calls.append(k) or "#Shorts #GTA6 #fyp, #CaseOh")
+    assert captions.trending_tags(connect, "CaseOh_", "GTA", "key", "m", []) == ["Shorts", "GTA6", "fyp", "CaseOh"]
+    captions.trending_tags(connect, "caseoh_", "gta", "key", "m", [])
+    assert len(calls) == 1 and calls[0]["search"] is True
 
 
-def test_caption_falls_back_to_a_template_without_gemini():
-    title, description = captions.make_caption({"hashtags": ["Gaming"]}, "speed", "twitch", "Big stream", "chat reacted", "", "m")
-    assert title == "speed: chat reacted" and "#Shorts #speed #Gaming" in description
+def test_caption_comes_from_the_clip_game_and_trends(connect, monkeypatch):
+    monkeypatch.setattr(captions, "_encode_preview", lambda *a, **k: None)
+    monkeypatch.setattr(captions, "ffprobe_duration", lambda path: 35)
+    monkeypatch.setattr(captions, "_request_review", lambda *a, **k: {
+        "what_happens": "He falls", "game": "Grand Theft Auto V", "title": "He FELL " + "x" * 200,
+        "description": "Chat lost it.", "hashtags": ["funny", "caseoh_"]})
+    monkeypatch.setattr(captions, "trending_tags", lambda *a: ["fyp", "gaming", "viral", "extra"])
+    models = type("M", (), {"primary": "m"})()
+    title, description = captions.make_caption(Path("c.mp4"), {"hashtags": ["Streamer"]}, "caseoh_", "twitch",
+                                               "Big stream", "chat reacted", "key", models, connect, [])
+    assert len(title) == 100 and title.startswith("He FELL")
+    assert description.endswith("#Shorts #caseoh_ #GrandTheftAutoV #fyp #gaming #viral #funny")
+    assert "Clip from caseoh_'s twitch stream." in description and description.startswith("Chat lost it.")
+
+
+def test_caption_error_when_gemini_cannot_watch_the_clip(connect, monkeypatch):
+    monkeypatch.setattr(captions, "_encode_preview", lambda *a, **k: None)
+    monkeypatch.setattr(captions, "ffprobe_duration", lambda path: 35)
+    def refuse(*a, **k): raise ProcessingError("Gemini quota exceeded.")
+    monkeypatch.setattr(captions, "_request_review", refuse)
+    with pytest.raises(captions.CaptionError, match="quota"):
+        captions.make_caption(Path("c.mp4"), {}, "x", "twitch", "", "", "key", None, connect, [])

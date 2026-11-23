@@ -77,9 +77,11 @@ Chat mode clips locally and uses zero Gemini calls. Switch back to **Use Gemini 
 
 ## YouTube Shorts captions
 
-Every new clip gets a Shorts-ready title (max 100 characters), description and hashtags. Open a clip in **Clip Library** and expand **YouTube Shorts caption**. Edit the text, then choose **Approve** or **Reject**. Nothing is uploaded yet; approval only marks the clip as ready.
+Gemini watches and listens to the clip, then writes a Shorts title (max 100 characters), a description and hashtags about what actually happens. It also uses the creator's saved profile, the game on screen and trending hashtags. The description always credits the source stream.
 
-The first clip from a creator triggers one Gemini lookup (who they are, what they are known for, tone, hashtags). That profile is saved in the database and reused for 30 days, so later clips from the same creator add one small text request each. If Gemini is not configured or out of quota, a plain template is used instead. If Gemini does not recognise a creator it is told not to guess, so edit the caption yourself for small creators. The description always credits the source stream. Clips are 9:16, under 60 seconds, H.264 (720×1280).
+In **Clip Library**, expand **YouTube Shorts caption** on a clip. Tap **Write with AI** to write or rewrite it, edit the text, then **Approve** or **Reject**. Nothing is uploaded yet; approval only marks the clip ready. Clips scoring at least `AUTO_CAPTION_MIN_SCORE` (default 0.6) are captioned automatically; weaker ones wait for the button, so Gemini quota is spent on good clips only. This needs `GEMINI_API_KEY` in `.env`. If Gemini fails (quota, network), the real reason is shown and no placeholder caption is saved.
+
+To save quota, a creator is researched once and the profile is reused for 30 days; trending hashtags are looked up once a day per creator and game. Trending tags use Gemini's Google Search tool; if your key does not allow it, the caption still works and says trending tags were unavailable. If Gemini does not recognise a creator it is told not to guess, so edit the caption for small creators. Clips are 9:16, under 60 seconds, H.264 (720×1280).
 
 ## Optional Gemini review
 
