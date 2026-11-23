@@ -27,6 +27,8 @@ docker run --rm --env-file .env -e MOMENTRAID_HOST=0.0.0.0 -e PORT=8000 \
   -e MOMENTRAID_DATA_DIR=/data -p 127.0.0.1:8000:8000 -v momentraid-data:/data momentraid
 ```
 
+To keep it running without a terminal, replace `--rm` with `-d --restart unless-stopped --name momentraid`. Docker then starts it after a reboot until you run `docker stop momentraid`. Docker Desktop must be set to start at login. A sleeping laptop stops recording, so turn off sleep while plugged in.
+
 ## Monitor a creator
 
 Copy `.env.example` to `.env`. Set credentials for the platform and restart MomentRaid. Keep your `.env` private.
@@ -67,7 +69,11 @@ Open a Twitch creator’s **Clip settings**, choose **Connect Twitch chat**, and
 
 MomentRaid looks for laughter and surprise from at least four distinct viewers in six seconds, with a higher threshold when chat is already busy. Three different viewers asking to clip the moment can also trigger an export. Watchlist shows whether chat is connected, how many messages arrived, and how the latest reaction window compares with the current threshold. MomentRaid uses the recorder’s media position to look back before the burst and keep the reaction afterward. Most exports are 35 seconds, including clips that cross a recording segment boundary. Shorter clips can be 25–35 seconds near the end of a broadcast. Exports appear in **Clip Library** with the reaction count and recording timestamp.
 
-Chat mode clips locally and uses zero Gemini calls. Switch back to **Use Gemini to help rank highlights** in a creator’s settings for video review. The chat connection uses read-only access and stores its token privately with the app data. MomentRaid keeps reaction counts for clips and live viewer IDs only in memory. [Twitch chat subscriptions](https://dev.twitch.tv/docs/eventsub/reference/chat/#channel-chat-message)
+The burst threshold adapts to each chat: usual reactors plus three times the normal wobble, so random fluctuation in a mid-size chat does not cut clips. A burst that keeps growing within one 35-second clip stays a single clip, scored by its peak (`0`–`1`, shown as the clip score).
+
+**Tune it on your own streams.** Set `SAVE_CHAT_LOG=true` to save each stream's chat to `chat.jsonl` in its recording folder (hashed user IDs and message text, local only). Then run `python replay_chat.py data/recordings/<job>/chat.jsonl` to list where clips would be cut, compare with the recording, and adjust the constants at the top of `chat_highlights.py`.
+
+Chat mode clips locally and uses zero Gemini calls. Switch back to **Use Gemini to help rank highlights** in a creator’s settings for video review. The chat connection uses read-only access and stores its token privately with the app data. MomentRaid keeps reaction counts for clips and live viewer IDs only in memory, unless you opt in to the tuning log below. [Twitch chat subscriptions](https://dev.twitch.tv/docs/eventsub/reference/chat/#channel-chat-message)
 
 ## Optional Gemini review
 
