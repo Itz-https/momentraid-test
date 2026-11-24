@@ -248,3 +248,27 @@ def test_publish_writes_caption_then_uploads_with_chosen_privacy(library, monkey
     assert clip["yt_video_id"] == "v9" and clip["approval"] == "approved" and sent == [("AI title", "unlisted")]
     assert client.post("/api/clips/pub/publish").status_code == 409
     assert client.post("/api/youtube/auto", json={"enabled": True, "min_score": 0.6, "per_day": 3, "privacy": "secret"}).status_code == 422
+
+
+def test_rejected_clips_are_deleted_after_the_chosen_days(library):
+    client, add = library
+    paths = {name: add(name) for name in ("old", "saved", "undone", "fresh", "approved")}
+    for path in paths.values():
+        path.write_bytes(b"clip")
+    reject = lambda name: client.post(f"/api/clips/{name}/caption", json={"title": "", "description": "", "approval": "rejected"})
+    for name in ("old", "saved", "undone", "fresh"):
+        reject(name)
+    client.post("/api/clips/approved/caption", json={"title": "T", "description": "D", "approval": "approved"})
+    client.post("/api/clips/saved/caption", json={"title": "", "description": "", "approval": "rejected"})
+    service.modify("UPDATE clips SET saved=1 WHERE id='saved'")
+    client.post("/api/clips/undone/caption", json={"title": "", "description": "", "approval": ""})  # changed mind
+    old = "2020-01-01T00:00:00+00:00"
+    service.modify("UPDATE clips SET rejected_at=? WHERE id IN ('old','saved','fresh')", (old,))
+    service.modify("UPDATE clips SET rejected_at='' WHERE id='fresh'")  # reject time unknown: kept
+    service.purge_rejected()
+    assert paths["old"].exists()  # setting is off
+    assert client.post("/api/cleanup", json={"reject_days": 7}).json() == {"reject_days": 7}
+    assert not paths["old"].exists()
+    assert all(paths[name].exists() for name in ("saved", "undone", "fresh", "approved"))
+    assert client.get("/api/overview").json()["reject_days"] == 7
+    assert client.post("/api/cleanup", json={"reject_days": -1}).status_code == 422
