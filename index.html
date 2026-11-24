@@ -170,6 +170,25 @@
     #activity > details { margin-top: 5px; }
     #activity > details > summary { padding-block: 10px; }
     #activity .row-list { margin-top: 8px; }
+    .auto-box { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .auto-box label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .auto-box .auto-switch { justify-content: flex-start; font-weight: 650; }
+    .auto-box input[type=number] { width: 90px; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; background: var(--surface); color: var(--muted); }
+    .badge.ok { background: color-mix(in srgb, var(--green) 20%, transparent); color: var(--green); }
+    .badge.bad { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
+    .badge.busy { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-text); }
+    .clip-badge { margin-top: 9px; }
+    .activity-entry.ok::before { background: var(--green); }
+    .activity-entry.ok { border-left-color: var(--green); }
+    .activity-entry.busy::before { background: var(--accent); }
+    .activity-entry.busy { border-left-color: var(--accent); }
+    .steps { display: flex; gap: 4px; margin: 8px 0 2px; }
+    .steps i { flex: 1; height: 5px; border-radius: 3px; background: var(--line-strong); }
+    .steps i.done { background: var(--green); }
+    .steps i.now { background: var(--accent); }
+    .steps.bad i.now { background: var(--red); }
+    .steps-label { display: flex; justify-content: space-between; color: var(--muted); font-size: 10.5px; }
     .clip-preview { position: relative; border-bottom: 1px solid var(--line); background: var(--media); }
     .clip-duration { position: absolute; top: 8px; right: 8px; padding: 4px 6px; border-radius: 5px; background: #090b10e8; color: white; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; pointer-events: none; }
     .clip-preview .clip-pick { position: absolute; top: 8px; left: 8px; padding: 6px; border-radius: 5px; background: #090b10e8; }
@@ -183,7 +202,7 @@
     .clip-info .clip-utilities { gap: 9px; }
     .clip-utilities .button, .clip-utilities .download { min-height: 28px; padding-inline: 2px; border: 0; background: transparent; }
     .clip-utilities a:hover, .clip-utilities button:hover { text-decoration: underline; }
-    .clip-timing div { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 6px; }
+    .clip-timing div { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 6px; }
     .clip-timing dt { font-weight: 680; color: var(--text); }
     .clip-timing dd { margin: 0; }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -371,6 +390,7 @@
     <nav aria-label="Workspace">
       <a href="#watch" data-nav="watch" aria-current="page">Watchlist</a>
       <a href="#library" data-nav="library">Clip Library</a>
+      <a href="#settings" data-nav="settings">Settings</a>
     </nav>
     <span id="engine">Checking engine</span>
   </div>
@@ -497,7 +517,13 @@
           <summary>Recording jobs</summary>
           <div id="jobs" class="row-list"><div class="empty">Loading jobs…</div></div>
         </details>
-        <details class="divider" id="qualityPanel">
+      </section>
+    </div>
+  </section>
+  <section class="screen" id="settings" data-screen aria-labelledby="settingsTitle" hidden>
+    <div class="screen-heading"><div><h1 id="settingsTitle" tabindex="-1">Settings</h1><p>Gemini AI and YouTube upload.</p></div></div>
+    <section class="panel">
+        <details class="divider" id="qualityPanel" open>
           <summary>Gemini setup and status · <span id="qualityConfigured">Checking settings</span></summary>
           <dl class="quality-status-list">
             <div><dt>Latest job</dt><dd id="qualityLatest">Loading review history…</dd></div>
@@ -512,23 +538,22 @@
             <span id="qualityTestResult" class="hint" role="status"></span>
           </div>
         </details>
-        <details class="divider" id="youtubePanel">
+        <details class="divider" id="youtubePanel" open>
           <summary>YouTube upload · <span id="youtubeState">Checking</span></summary>
           <p class="hint" id="youtubeHelp"></p>
           <p class="hint" id="youtubeCode" hidden></p>
           <div class="actions">
             <button class="button" id="youtubeConnect" type="button" disabled>Connect YouTube</button>
           </div>
-          <div class="divider">
-            <label><input type="checkbox" id="autoUpload"> Auto-upload strong clips (always private)</label>
+          <div class="auto-box">
+            <label class="auto-switch"><input type="checkbox" id="autoUpload"> Auto-upload strong clips (always private)</label>
             <p class="hint">Needs a Gemini caption. Clips below the caption score never get one. Review them in YouTube Studio.</p>
             <label>Minimum score (0 to 1) <input type="number" id="autoScore" min="0" max="1" step="0.05" value="0.6"></label>
             <label>Max uploads per day <input type="number" id="autoPerDay" min="1" max="20" step="1" value="3"></label>
             <p class="hint" id="autoToday"></p>
           </div>
         </details>
-      </section>
-    </div>
+    </section>
   </section>
 </main>
 <dialog id="addCreatorPanel" class="workspace-dialog" aria-labelledby="addCreatorTitle">
@@ -1589,6 +1614,7 @@
           <div><b class="clip-title"></b><p class="hint clip-meta"></p></div>
           ${rowButton('save-clip', id, 'Save')}
         </div>
+        <span class="badge clip-badge" data-badge></span>
         <dl class="clip-timing">
           <div data-clip-saved hidden><dt>Exported</dt><dd><time></time></dd></div>
           <div data-clip-offset hidden><dt></dt><dd></dd></div>
@@ -1852,7 +1878,7 @@
       const title = clip.title || clip.source_title || clip.creator || 'Highlight';
       const type = clip.montage ? 'Highlight reel' : clip.ordinal ? 'Clip ' + clip.ordinal : 'Highlight';
       const version = clip.edit_version || '';
-      const metadata = [clip.creator !== title && clip.creator, type, version && 'Edited'];
+      const metadata = [clip.creator !== title && clip.creator, type, version && 'Edited', clip.score > 0 && 'Score ' + clip.score.toFixed(2)];
       const video = card.querySelector('video');
       const videoUrl = '/api/clips/' + encodeURIComponent(id) + '/video' + (version ? '?edit=' + encodeURIComponent(version) : '');
       if (video.getAttribute('src') !== videoUrl) video.src = videoUrl;
@@ -1871,6 +1897,12 @@
       const yt = overview.youtube || {};
       const uploadState = (yt.uploads || {})[clip.id];
       const uploadNote = card.querySelector('[data-yt-upload-state]');
+      const badge = card.querySelector('[data-badge]');
+      const [badgeText, badgeTone] = clip.yt_video_id ? ['On YouTube', 'ok'] : uploadState === 'uploading' ? ['Uploading…', 'busy']
+        : uploadState ? ['Upload failed', 'bad'] : clip.approval === 'approved' ? ['Approved · not uploaded', '']
+        : clip.approval === 'rejected' ? ['Rejected', 'bad'] : clip.yt_title ? ['Needs review', ''] : ['No caption', ''];
+      badge.textContent = badgeText;
+      badge.className = 'badge clip-badge ' + badgeTone;
       card.querySelector('[data-yt-upload]').disabled = !(yt.connected && clip.approval === 'approved')
         || Boolean(clip.yt_video_id) || uploadState === 'uploading';
       uploadNote.replaceChildren();
@@ -2334,9 +2366,31 @@
     })[stage] || String(stage || 'Update').replace(/_/g,' ');
   }
 
+  // ok = green, warning = red, busy = working, '' = neutral
+  function stageTone(stage) {
+    if (/failed|error|warning|retry_limit|interrupted|check_error/.test(stage)) return 'warning';
+    if (['clip_saved', 'finished', 'selected', 'chat_connected', 'source_recovered'].includes(stage)) return 'ok';
+    if (['recording', 'connecting', 'segment_ready', 'reviewing', 'review_retry', 'chat_editing', 'chat_waiting', 'finishing', 'fallback', 'detected'].includes(stage)) return 'busy';
+    return '';
+  }
+
+  const pipeline = ['Watching', 'Recording', 'Editing', 'Clip saved'];
+  function pipelineStep(stage) {
+    if (['clip_saved', 'finished'].includes(stage)) return 3;
+    if (['segment_ready', 'reviewing', 'review_retry', 'chat_editing', 'chat_waiting', 'selected', 'no_highlight', 'finishing', 'fallback', 'review_paused'].includes(stage)) return 2;
+    if (['connecting', 'recording', 'chat_connected', 'capture_active'].includes(stage)) return 1;
+    return 0;
+  }
+
+  function progressLine(stage) {
+    const step = pipelineStep(stage), bad = stageTone(stage) === 'warning';
+    return `<div class="steps${bad ? ' bad' : ''}" role="img" aria-label="${pipeline[step]}${bad ? ' (problem)' : ''}">${
+      pipeline.map((_, index) => `<i class="${index < step ? 'done' : index === step ? 'now' : ''}"></i>`).join('')}</div>
+      <div class="steps-label">${pipeline.map((name) => `<span>${name}</span>`).join('')}</div>`;
+  }
+
   function activityRow(entry, channelName) {
-    const isWarning = /failed|error|warning|retry_limit|interrupted/.test(entry.stage);
-    const tone = isWarning ? 'warning' : { clip_saved: 'clip-saved', recording: 'recording' }[entry.stage] || '';
+    const tone = stageTone(entry.stage);
     return `<div class="activity-entry ${escapeHtml(tone)}">
       <b>${escapeHtml(activityName(entry.stage))}</b>
       <div class="activity-meta">${escapeHtml(channelName)} · <time datetime="${escapeHtml(entry.created)}">${escapeHtml(eventStamp(entry.created))}</time></div>
@@ -2400,6 +2454,7 @@
         <p class="hint">${latest ? '<b>' + escapeHtml(activityName(latest.stage)) + '</b>' : ''}${escapeHtml(update)}</p>
         <span class="hint clip-total">${count} ${count === 1 ? 'clip' : 'clips'}</span>
       </div>
+      ${latest ? progressLine(latest.stage) : ''}
       ${chat ? `<p class="hint${chat.state === 'error' ? ' job-error' : ''}">Twitch chat · ${escapeHtml(chatStatusText(chat))}</p>` : ''}
       <details class="creator-details" data-creator-details="${escapeHtml(channel.id)}">
         <summary>Capture details</summary>
