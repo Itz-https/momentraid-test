@@ -519,6 +519,13 @@
           <div class="actions">
             <button class="button" id="youtubeConnect" type="button" disabled>Connect YouTube</button>
           </div>
+          <div class="divider">
+            <label><input type="checkbox" id="autoUpload"> Auto-upload strong clips (always private)</label>
+            <p class="hint">Needs a Gemini caption. Clips below the caption score never get one. Review them in YouTube Studio.</p>
+            <label>Minimum score (0 to 1) <input type="number" id="autoScore" min="0" max="1" step="0.05" value="0.6"></label>
+            <label>Max uploads per day <input type="number" id="autoPerDay" min="1" max="20" step="1" value="3"></label>
+            <p class="hint" id="autoToday"></p>
+          </div>
         </details>
       </section>
     </div>
@@ -1750,9 +1757,29 @@
     $('youtubeHelp').textContent = yt.configured
       ? `Approved clips upload as ${yt.privacy}. Change YOUTUBE_PRIVACY in .env to unlisted or public.`
       : 'Add YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET to .env and restart MomentRaid.';
+    const auto = yt.auto || {};
+    if (document.activeElement !== $('autoScore') && document.activeElement !== $('autoPerDay')) {
+      $('autoScore').value = auto.min_score ?? 0.6;
+      $('autoPerDay').value = auto.per_day ?? 3;
+    }
+    $('autoUpload').checked = !!auto.enabled;
+    $('autoUpload').disabled = !yt.connected;
+    $('autoToday').textContent = auto.enabled ? `Auto-uploaded today: ${auto.today} of ${auto.per_day}.` : 'Auto-upload is off.';
     $('youtubeConnect').disabled = !yt.configured || youtubePoll !== null;
     $('youtubeConnect').textContent = yt.connected ? 'Reconnect YouTube' : 'Connect YouTube';
   }
+
+  async function saveAuto() {
+    try {
+      overview.youtube.auto = await sendJson('/api/youtube/auto', {
+        enabled: $('autoUpload').checked, min_score: Number($('autoScore').value), per_day: Number($('autoPerDay').value)});
+      renderYoutube();
+    } catch (error) {
+      notify(error.message || 'Could not save auto-upload.');
+      renderYoutube();
+    }
+  }
+  ['autoUpload', 'autoScore', 'autoPerDay'].forEach(id => $(id).addEventListener('change', saveAuto));
 
   $('youtubeConnect').addEventListener('click', async () => {
     try {

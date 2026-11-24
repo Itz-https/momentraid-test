@@ -22,7 +22,7 @@ import unicodedata
 import uuid
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager, closing, suppress
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable, Literal
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -243,6 +243,58 @@ def write_caption(clip_id: str, force: bool = False) -> tuple[str, str]:
         return "Could not write the caption.", ""
 
 
+def app_setting(key: str, default: str = "") -> str:
+    rows = select("SELECT value FROM app_settings WHERE key=?", (key,))
+    return rows[0]["value"] if rows else default
+
+
+def set_app_setting(key: str, value) -> None:
+    modify("INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)", (key, str(value)))
+
+
+def auto_upload_settings() -> dict:
+    return {"enabled": app_setting("auto_upload") == "1", "min_score": float(app_setting("auto_min_score", "0.6")),
+            "per_day": int(app_setting("auto_per_day", "3"))}
+
+
+def auto_upload_today() -> int:
+    return int(app_setting("auto_count", "0")) if app_setting("auto_day") == date.today().isoformat() else 0
+
+
+def auto_upload(clip_id: str, score: float) -> None:
+    """Upload a captioned clip as private when auto-upload is on, the score is high enough and today's cap is not used up."""
+    settings = auto_upload_settings()
+    if not settings["enabled"] or score < settings["min_score"] or not youtube_refresh_token():
+        return
+    if not (YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET):
+        return
+    rows = select("SELECT yt_title,yt_description,yt_video_id FROM clips WHERE id=?", (clip_id,))
+    if not rows or not rows[0]["yt_title"] or rows[0]["yt_video_id"]:
+        return
+    with control_lock:  # reserve a slot so clips finishing together cannot pass the cap
+        used = auto_upload_today()
+        if used >= settings["per_day"] or youtube_uploads.get(clip_id) == "uploading":
+            return
+        set_app_setting("auto_day", date.today().isoformat())  # shortcut: server-local day, not YouTube's Pacific quota day
+        set_app_setting("auto_count", used + 1)
+        youtube_uploads[clip_id] = "uploading"
+    try:
+        path = library_clip_file(library_clip(clip_id))
+    except HTTPException:
+        youtube_uploads.pop(clip_id, None)
+        set_app_setting("auto_count", max(0, auto_upload_today() - 1))
+        return
+    modify("UPDATE clips SET approval='approved' WHERE id=?", (clip_id,))
+    upload_to_youtube(clip_id, path, rows[0]["yt_title"], rows[0]["yt_description"], "private")
+    if not select("SELECT yt_video_id FROM clips WHERE id=?", (clip_id,))[0]["yt_video_id"]:  # failed: give the slot back
+        set_app_setting("auto_count", max(0, auto_upload_today() - 1))
+
+
+def caption_then_upload(clip_id: str, score: float) -> None:
+    if not write_caption(clip_id)[0]:
+        auto_upload(clip_id, score)
+
+
 def save_clip_if_running(job_id: str, item: dict) -> str | bool:
     if cancelled(job_id):
         return False
@@ -269,7 +321,7 @@ def save_clip_if_running(job_id: str, item: dict) -> str | bool:
             except sqlite3.Error:
                 pass  # The optional timeline must not prevent saving an export.
     if GEMINI_API_KEY and item.get("score", 0) >= AUTO_CAPTION_MIN_SCORE:
-        threading.Thread(target=write_caption, args=(clip_id,), daemon=True, name="caption").start()
+        threading.Thread(target=caption_then_upload, args=(clip_id, item.get("score", 0)), daemon=True, name="caption").start()
     return clip_id
 
 
@@ -315,6 +367,7 @@ def setup_db():
             created TEXT NOT NULL)""")
         for cache in ("profile_cache", "trend_cache"):  # creator research and trending tags, reused to save Gemini calls
             db.execute(f"CREATE TABLE IF NOT EXISTS {cache} (key TEXT PRIMARY KEY, value TEXT NOT NULL, fetched TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execute("CREATE INDEX IF NOT EXISTS clips_job ON clips(job_id)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_platform_stream ON jobs(platform,stream_id)")
         db.execute("""CREATE TABLE IF NOT EXISTS activity_events (
@@ -1833,7 +1886,8 @@ def overview():
                             FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC"""),
         "youtube": {"configured": bool(YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET),
                     "connected": bool(youtube_refresh_token()), "privacy": YOUTUBE_PRIVACY,
-                    "uploads": dict(youtube_uploads)},
+                    "uploads": dict(youtube_uploads),
+                    "auto": {**auto_upload_settings(), "today": auto_upload_today()}},
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "twitch_chat_connected": twitch_chat_auth.connected,
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
@@ -2437,10 +2491,10 @@ def youtube_login_check():
     return {"connected": bool(token)}
 
 
-def upload_to_youtube(clip_id: str, path: Path, title: str, description: str) -> None:
+def upload_to_youtube(clip_id: str, path: Path, title: str, description: str, privacy: str = "") -> None:
     try:
         token = youtube.access_token(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, youtube_refresh_token())
-        video_id = youtube.upload(path, title, description, YOUTUBE_PRIVACY, token)
+        video_id = youtube.upload(path, title, description, privacy or YOUTUBE_PRIVACY, token)
         modify("UPDATE clips SET yt_video_id=? WHERE id=?", (video_id, clip_id))
         youtube_uploads.pop(clip_id, None)
     except youtube.YouTubeError as exc:
@@ -2448,6 +2502,20 @@ def upload_to_youtube(clip_id: str, path: Path, title: str, description: str) ->
     except Exception as exc:  # The upload runs in a thread; report instead of dying silently.
         print(f"YouTube upload failed ({type(exc).__name__}).", file=sys.stderr)
         youtube_uploads[clip_id] = "The upload failed. Try again."
+
+
+class AutoUpload(BaseModel):
+    enabled: bool
+    min_score: float = Field(0.6, ge=0, le=1)
+    per_day: int = Field(3, ge=1, le=20)
+
+
+@app.post("/api/youtube/auto")
+def youtube_auto(body: AutoUpload):
+    set_app_setting("auto_upload", "1" if body.enabled else "0")
+    set_app_setting("auto_min_score", body.min_score)
+    set_app_setting("auto_per_day", body.per_day)
+    return {**auto_upload_settings(), "today": auto_upload_today()}
 
 
 @app.post("/api/clips/{clip_id}/youtube")
