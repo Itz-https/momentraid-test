@@ -85,7 +85,7 @@ To save quota, a creator is researched once and the profile is reused for 30 day
 
 ## YouTube upload
 
-Approve a clip's caption, then tap **Upload to YouTube** on its card. Uploads start **private** (`YOUTUBE_PRIVACY=private`), so nothing goes public until you open it in YouTube Studio and publish it. Set `unlisted` or `public` in `.env` once you trust it.
+Tap **Approve & upload** on a clip. If it has no caption yet, Gemini writes one first, then it uploads. Choose **Upload videos as** Private, Unlisted or Public in **Settings**; it applies to manual and auto-upload. Private is the default, so nothing goes public until you pick it.
 
 One-time setup:
 1. In [Google Cloud Console](https://console.cloud.google.com) create a project and enable **YouTube Data API v3**.
@@ -96,7 +96,7 @@ One-time setup:
 
 The sign-in needs no redirect address, so it works in Codespaces and on an iPad. It asks for YouTube's broad `youtube` permission because the narrower upload-only one is not allowed for this sign-in type. The login is saved in `data/youtube_token.txt`; keep that file private. While the Google app is in Testing status, Google may expire the login after about 7 days; if so, connect again or set the app to In production. The Google account needs a YouTube channel. If YouTube reports the daily upload limit, wait a day.
 
-**Auto-upload (off by default).** After connecting, tick **Auto-upload strong clips** in the same panel. Clips that get a Gemini caption and score at least your minimum upload by themselves, always as `private`, up to your daily maximum. Review them in YouTube Studio and publish the good ones. Clips below `AUTO_CAPTION_MIN_SCORE` never get a caption, so they never auto-upload. Untick the box to stop.
+**Auto-upload (off by default).** After connecting, tick **Auto-upload strong clips** in the same panel. Clips that get a Gemini caption and score at least your minimum upload by themselves, using the same Upload-as choice, up to your daily maximum. Review them in YouTube Studio and publish the good ones. Clips below `AUTO_CAPTION_MIN_SCORE` never get a caption, so they never auto-upload. Untick the box to stop.
 
 ## Optional Gemini review
 

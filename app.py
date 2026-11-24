@@ -252,9 +252,13 @@ def set_app_setting(key: str, value) -> None:
     modify("INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)", (key, str(value)))
 
 
+def youtube_privacy() -> str:
+    return app_setting("privacy", YOUTUBE_PRIVACY)
+
+
 def auto_upload_settings() -> dict:
     return {"enabled": app_setting("auto_upload") == "1", "min_score": float(app_setting("auto_min_score", "0.6")),
-            "per_day": int(app_setting("auto_per_day", "3"))}
+            "per_day": int(app_setting("auto_per_day", "3")), "privacy": youtube_privacy()}
 
 
 def auto_upload_today() -> int:
@@ -262,7 +266,7 @@ def auto_upload_today() -> int:
 
 
 def auto_upload(clip_id: str, score: float) -> None:
-    """Upload a captioned clip as private when auto-upload is on, the score is high enough and today's cap is not used up."""
+    """Upload a captioned clip (private, unlisted or public, as set on the dashboard) when auto-upload is on, the score is high enough and today's cap is not used up."""
     settings = auto_upload_settings()
     if not settings["enabled"] or score < settings["min_score"] or not youtube_refresh_token():
         return
@@ -285,7 +289,7 @@ def auto_upload(clip_id: str, score: float) -> None:
         set_app_setting("auto_count", max(0, auto_upload_today() - 1))
         return
     modify("UPDATE clips SET approval='approved' WHERE id=?", (clip_id,))
-    upload_to_youtube(clip_id, path, rows[0]["yt_title"], rows[0]["yt_description"], "private")
+    upload_to_youtube(clip_id, path, rows[0]["yt_title"], rows[0]["yt_description"])
     if not select("SELECT yt_video_id FROM clips WHERE id=?", (clip_id,))[0]["yt_video_id"]:  # failed: give the slot back
         set_app_setting("auto_count", max(0, auto_upload_today() - 1))
 
@@ -1885,7 +1889,7 @@ def overview():
                                    clips.path LIKE '%quality_%.mp4' AS has_cut_list
                             FROM clips JOIN jobs ON clips.job_id=jobs.id ORDER BY clips.rowid DESC"""),
         "youtube": {"configured": bool(YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET),
-                    "connected": bool(youtube_refresh_token()), "privacy": YOUTUBE_PRIVACY,
+                    "connected": bool(youtube_refresh_token()), "privacy": youtube_privacy(),
                     "uploads": dict(youtube_uploads),
                     "auto": {**auto_upload_settings(), "today": auto_upload_today()}},
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
@@ -2494,7 +2498,7 @@ def youtube_login_check():
 def upload_to_youtube(clip_id: str, path: Path, title: str, description: str, privacy: str = "") -> None:
     try:
         token = youtube.access_token(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, youtube_refresh_token())
-        video_id = youtube.upload(path, title, description, privacy or YOUTUBE_PRIVACY, token)
+        video_id = youtube.upload(path, title, description, privacy or youtube_privacy(), token)
         modify("UPDATE clips SET yt_video_id=? WHERE id=?", (video_id, clip_id))
         youtube_uploads.pop(clip_id, None)
     except youtube.YouTubeError as exc:
@@ -2508,6 +2512,7 @@ class AutoUpload(BaseModel):
     enabled: bool
     min_score: float = Field(0.6, ge=0, le=1)
     per_day: int = Field(3, ge=1, le=20)
+    privacy: Literal["private", "unlisted", "public"] = "private"
 
 
 @app.post("/api/youtube/auto")
@@ -2515,6 +2520,7 @@ def youtube_auto(body: AutoUpload):
     set_app_setting("auto_upload", "1" if body.enabled else "0")
     set_app_setting("auto_min_score", body.min_score)
     set_app_setting("auto_per_day", body.per_day)
+    set_app_setting("privacy", body.privacy)
     return {**auto_upload_settings(), "today": auto_upload_today()}
 
 
@@ -2536,6 +2542,36 @@ def youtube_upload(clip_id: str):
         youtube_uploads[clip_id] = "uploading"
     threading.Thread(target=upload_to_youtube, name="youtube-upload", daemon=True,
                      args=(clip_id, path, row["yt_title"], row["yt_description"])).start()
+    return {"ok": True}
+
+
+def publish_clip(clip_id: str, path: Path) -> None:
+    """Write the caption if the clip has none, approve it, then upload."""
+    row = select("SELECT yt_title,yt_description FROM clips WHERE id=?", (clip_id,))[0]
+    if not row["yt_title"]:
+        error, _ = write_caption(clip_id)
+        if error:
+            youtube_uploads[clip_id] = error
+            return
+        row = select("SELECT yt_title,yt_description FROM clips WHERE id=?", (clip_id,))[0]
+    modify("UPDATE clips SET approval='approved' WHERE id=?", (clip_id,))
+    upload_to_youtube(clip_id, path, row["yt_title"], row["yt_description"])
+
+
+@app.post("/api/clips/{clip_id}/publish")
+def youtube_publish(clip_id: str):
+    youtube_ready()
+    clip = library_clip(clip_id)
+    if not youtube_refresh_token():
+        raise HTTPException(400, "Connect YouTube first.")
+    if select("SELECT yt_video_id FROM clips WHERE id=?", (clip_id,))[0]["yt_video_id"]:
+        raise HTTPException(409, "This clip is already on YouTube.")
+    path = library_clip_file(clip)
+    with control_lock:
+        if youtube_uploads.get(clip_id) == "uploading":
+            raise HTTPException(409, "This clip is already uploading.")
+        youtube_uploads[clip_id] = "uploading"
+    threading.Thread(target=publish_clip, name="youtube-publish", daemon=True, args=(clip_id, path)).start()
     return {"ok": True}
 
 
