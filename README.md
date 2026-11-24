@@ -96,6 +96,8 @@ One-time setup:
 
 The sign-in needs no redirect address, so it works in Codespaces and on an iPad. It asks for YouTube's broad `youtube` permission because the narrower upload-only one is not allowed for this sign-in type. The login is saved in `data/youtube_token.txt`; keep that file private. While the Google app is in Testing status, Google may expire the login after about 7 days; if so, connect again or set the app to In production. The Google account needs a YouTube channel. If YouTube reports the daily upload limit, wait a day.
 
+**Auto-upload (off by default).** After connecting, tick **Auto-upload strong clips** in the same panel. Clips that get a Gemini caption and score at least your minimum upload by themselves, always as `private`, up to your daily maximum. Review them in YouTube Studio and publish the good ones. Clips below `AUTO_CAPTION_MIN_SCORE` never get a caption, so they never auto-upload. Untick the box to stop.
+
 ## Optional Gemini review
 
 Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Watchlist → Activity → Gemini setup and status**, **Test connection** checks model access. **Test video review** sends a six-second generated clip and reports which model can analyze it. The video test uses Gemini API quota. [Get a Gemini API key](https://aistudio.google.com/api-keys)

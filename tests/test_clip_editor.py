@@ -192,3 +192,30 @@ def test_youtube_upload_failure_is_reported(library, monkeypatch):
             break
         time.sleep(0.05)
     assert "daily upload limit" in uploads["bad"]
+
+
+def test_auto_upload_is_off_until_enabled_and_respects_score_and_daily_cap(library, monkeypatch):
+    client, add = library
+    for name in ("a1", "a2", "a3"):
+        add(name).write_bytes(b"clip")
+        service.modify("UPDATE clips SET yt_title='T', yt_description='D' WHERE id=?", (name,))
+    monkeypatch.setattr(service, "youtube_uploads", {})
+    monkeypatch.setattr(service, "YOUTUBE_CLIENT_ID", "id")
+    monkeypatch.setattr(service, "YOUTUBE_CLIENT_SECRET", "secret")
+    monkeypatch.setattr(service, "youtube_refresh_token", lambda: "refresh")
+    monkeypatch.setattr(service.youtube, "access_token", lambda *a: "tok")
+    sent = []
+    monkeypatch.setattr(service.youtube, "upload", lambda path, title, desc, privacy, tok: sent.append(privacy) or "vid")
+
+    service.auto_upload("a1", 0.9)
+    assert sent == []  # off by default
+    saved = client.post("/api/youtube/auto", json={"enabled": True, "min_score": 0.7, "per_day": 1}).json()
+    assert saved["enabled"] and saved["today"] == 0
+    service.auto_upload("a1", 0.5)
+    assert sent == []  # score too low
+    service.auto_upload("a1", 0.9)
+    assert sent == ["private"]  # strong clip, always private
+    service.auto_upload("a2", 0.9)
+    assert sent == ["private"]  # daily cap of 1 reached
+    assert client.get("/api/overview").json()["youtube"]["auto"]["today"] == 1
+    assert client.post("/api/youtube/auto", json={"enabled": True, "min_score": 2, "per_day": 1}).status_code == 422
