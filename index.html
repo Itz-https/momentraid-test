@@ -546,7 +546,9 @@
             <button class="button" id="youtubeConnect" type="button" disabled>Connect YouTube</button>
           </div>
           <div class="auto-box">
-            <label class="auto-switch"><input type="checkbox" id="autoUpload"> Auto-upload strong clips (always private)</label>
+            <label>Upload videos as
+              <select id="autoPrivacy"><option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public (goes live now)</option></select></label>
+            <label class="auto-switch"><input type="checkbox" id="autoUpload"> Auto-upload strong clips</label>
             <p class="hint">Needs a Gemini caption. Clips below the caption score never get one. Review them in YouTube Studio.</p>
             <label>Minimum score (0 to 1) <input type="number" id="autoScore" min="0" max="1" step="0.05" value="0.6"></label>
             <label>Max uploads per day <input type="number" id="autoPerDay" min="1" max="20" step="1" value="3"></label>
@@ -1625,13 +1627,12 @@
           <label>Title <input data-yt-title maxlength="100"></label>
           <label>Description <textarea data-yt-desc maxlength="5000"></textarea></label>
           <div class="actions">
-            <button class="button" type="button" data-yt="approved">Approve</button>
+            <button class="button accent-button" type="button" data-yt-upload disabled>Approve &amp; upload</button>
             <button class="button danger" type="button" data-yt="rejected">Reject</button>
             <button class="button" type="button" data-yt="">Save text</button>
             <button class="button accent-button" type="button" data-yt-generate>Write with AI</button>
           </div>
           <p class="hint" data-yt-upload-state></p>
-          <div class="actions"><button class="button accent-button" type="button" data-yt-upload disabled>Upload to YouTube</button></div>
         </details>
         <div class="actions clip-actions">
           <a class="download" href="${route}/download">Download MP4</a>
@@ -1646,10 +1647,12 @@
     uploadButton.addEventListener('click', async () => {
       uploadButton.disabled = true;
       try {
-        await sendJson(`${route}/youtube`, {});
+        const title = article.querySelector('[data-yt-title]').value, description = article.querySelector('[data-yt-desc]').value;
+        if (title.trim()) await sendJson(`${route}/caption`, { title, description, approval: 'approved' });
+        await sendJson(`${route}/publish`, {});
         overview.youtube.uploads[id] = 'uploading';
         updateClipLibrary(overview.clips);
-        notify('Uploading to YouTube. This can take a minute.');
+        notify('Writing the caption if needed, then uploading. This can take a minute.');
         // Check often while it uploads, so the result shows within seconds, not at the next 12 s refresh.
         let checks = 0;
         const watch = setInterval(() => {
@@ -1781,13 +1784,14 @@
     const yt = overview.youtube || {};
     $('youtubeState').textContent = !yt.configured ? 'Keys required' : yt.connected ? 'Connected' : 'Not connected';
     $('youtubeHelp').textContent = yt.configured
-      ? `Approved clips upload as ${yt.privacy}. Change YOUTUBE_PRIVACY in .env to unlisted or public.`
+      ? 'Tap Approve & upload on a clip, or turn on auto-upload below.'
       : 'Add YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET to .env and restart MomentRaid.';
     const auto = yt.auto || {};
     if (document.activeElement !== $('autoScore') && document.activeElement !== $('autoPerDay')) {
       $('autoScore').value = auto.min_score ?? 0.6;
       $('autoPerDay').value = auto.per_day ?? 3;
     }
+    $('autoPrivacy').value = auto.privacy || 'private';
     $('autoUpload').checked = !!auto.enabled;
     $('autoUpload').disabled = !yt.connected;
     $('autoToday').textContent = auto.enabled ? `Auto-uploaded today: ${auto.today} of ${auto.per_day}.` : 'Auto-upload is off.';
@@ -1798,14 +1802,14 @@
   async function saveAuto() {
     try {
       overview.youtube.auto = await sendJson('/api/youtube/auto', {
-        enabled: $('autoUpload').checked, min_score: Number($('autoScore').value), per_day: Number($('autoPerDay').value)});
+        enabled: $('autoUpload').checked, min_score: Number($('autoScore').value), per_day: Number($('autoPerDay').value), privacy: $('autoPrivacy').value});
       renderYoutube();
     } catch (error) {
       notify(error.message || 'Could not save auto-upload.');
       renderYoutube();
     }
   }
-  ['autoUpload', 'autoScore', 'autoPerDay'].forEach(id => $(id).addEventListener('change', saveAuto));
+  ['autoUpload', 'autoScore', 'autoPerDay', 'autoPrivacy'].forEach(id => $(id).addEventListener('change', saveAuto));
 
   $('youtubeConnect').addEventListener('click', async () => {
     try {
@@ -1899,24 +1903,22 @@
       const uploadNote = card.querySelector('[data-yt-upload-state]');
       const badge = card.querySelector('[data-badge]');
       const [badgeText, badgeTone] = clip.yt_video_id ? ['On YouTube', 'ok'] : uploadState === 'uploading' ? ['Uploading…', 'busy']
-        : uploadState ? ['Upload failed', 'bad'] : clip.approval === 'approved' ? ['Approved · not uploaded', '']
+        : uploadState ? ['Upload failed', 'bad'] : clip.approval === 'approved' ? ['Approved · not uploaded', 'bad']
         : clip.approval === 'rejected' ? ['Rejected', 'bad'] : clip.yt_title ? ['Needs review', ''] : ['No caption', ''];
       badge.textContent = badgeText;
       badge.className = 'badge clip-badge ' + badgeTone;
-      card.querySelector('[data-yt-upload]').disabled = !(yt.connected && clip.approval === 'approved')
-        || Boolean(clip.yt_video_id) || uploadState === 'uploading';
+      card.querySelector('[data-yt-upload]').disabled = !yt.connected || Boolean(clip.yt_video_id) || uploadState === 'uploading';
       uploadNote.replaceChildren();
       if (clip.yt_video_id) {
         const link = document.createElement('a');
         link.href = `https://youtu.be/${encodeURIComponent(clip.yt_video_id)}`;
         link.target = '_blank';
         link.rel = 'noopener';
-        link.textContent = `On YouTube (${yt.privacy || 'private'}) · open`;
+        link.textContent = 'On YouTube · open';
         uploadNote.append(link);
       } else if (uploadState === 'uploading') uploadNote.textContent = 'Uploading to YouTube…';
       else if (uploadState) uploadNote.textContent = uploadState;
       else if (!yt.connected) uploadNote.textContent = 'Connect YouTube in Settings first.';
-      else if (clip.approval !== 'approved') uploadNote.textContent = 'Approve the caption to upload.';
       // Do not overwrite text while the person is typing in it.
       if (!caption.contains(document.activeElement)) {
         card.querySelector('[data-yt-title]').value = clip.yt_title || '';

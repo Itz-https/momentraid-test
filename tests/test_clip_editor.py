@@ -219,3 +219,32 @@ def test_auto_upload_is_off_until_enabled_and_respects_score_and_daily_cap(libra
     assert sent == ["private"]  # daily cap of 1 reached
     assert client.get("/api/overview").json()["youtube"]["auto"]["today"] == 1
     assert client.post("/api/youtube/auto", json={"enabled": True, "min_score": 2, "per_day": 1}).status_code == 422
+
+
+def test_publish_writes_caption_then_uploads_with_chosen_privacy(library, monkeypatch):
+    client, add = library
+    add("pub").write_bytes(b"clip")
+    token = service.DB_PATH.parent / "yt2.txt"
+    token.write_text("refresh")
+    monkeypatch.setattr(service, "YOUTUBE_TOKEN", token)
+    monkeypatch.setattr(service, "youtube_uploads", {})
+    monkeypatch.setattr(service, "YOUTUBE_CLIENT_ID", "id")
+    monkeypatch.setattr(service, "YOUTUBE_CLIENT_SECRET", "secret")
+    monkeypatch.setattr(service.youtube, "access_token", lambda *a: "tok")
+    sent = []
+    monkeypatch.setattr(service.youtube, "upload", lambda path, title, desc, privacy, tok: sent.append((title, privacy)) or "v9")
+
+    def fake_caption(clip_id, force=False):
+        service.modify("UPDATE clips SET yt_title='AI title', yt_description='AI desc' WHERE id=?", (clip_id,))
+        return "", ""
+    monkeypatch.setattr(service, "write_caption", fake_caption)
+    client.post("/api/youtube/auto", json={"enabled": False, "min_score": 0.6, "per_day": 3, "privacy": "unlisted"})
+    assert client.post("/api/clips/pub/publish").status_code == 200  # no caption yet: written, approved, uploaded
+    for _ in range(50):
+        clip = client.get("/api/overview").json()["clips"][0]
+        if clip["yt_video_id"]:
+            break
+        time.sleep(0.05)
+    assert clip["yt_video_id"] == "v9" and clip["approval"] == "approved" and sent == [("AI title", "unlisted")]
+    assert client.post("/api/clips/pub/publish").status_code == 409
+    assert client.post("/api/youtube/auto", json={"enabled": True, "min_score": 0.6, "per_day": 3, "privacy": "secret"}).status_code == 422
