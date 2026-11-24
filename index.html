@@ -555,6 +555,13 @@
             <p class="hint" id="autoToday"></p>
           </div>
         </details>
+        <details class="divider" id="storagePanel" open>
+          <summary>Storage</summary>
+          <div class="auto-box">
+            <label>Delete rejected clips after (days, 0 = never) <input type="number" id="rejectDays" min="0" max="365" step="1" value="0"></label>
+            <p class="hint">Only clips you tapped Reject on. Saved clips are never deleted. Deleting cannot be undone.</p>
+          </div>
+        </details>
     </section>
   </section>
 </main>
@@ -1791,6 +1798,7 @@
       $('autoScore').value = auto.min_score ?? 0.6;
       $('autoPerDay').value = auto.per_day ?? 3;
     }
+    if (document.activeElement !== $('rejectDays')) $('rejectDays').value = overview.reject_days || 0;
     $('autoPrivacy').value = auto.privacy || 'private';
     $('autoUpload').checked = !!auto.enabled;
     $('autoUpload').disabled = !yt.connected;
@@ -1809,6 +1817,14 @@
       renderYoutube();
     }
   }
+  $('rejectDays').addEventListener('change', async () => {
+    try {
+      overview.reject_days = (await sendJson('/api/cleanup', { reject_days: Number($('rejectDays').value) })).reject_days;
+      notify($('rejectDays').value > 0 ? 'Rejected clips will be deleted after ' + $('rejectDays').value + ' days.' : 'Rejected clips are kept.');
+    } catch (error) {
+      notify(error.message || 'Could not save.');
+    }
+  });
   ['autoUpload', 'autoScore', 'autoPerDay', 'autoPrivacy'].forEach(id => $(id).addEventListener('change', saveAuto));
 
   $('youtubeConnect').addEventListener('click', async () => {

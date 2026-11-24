@@ -98,6 +98,8 @@ The sign-in needs no redirect address, so it works in Codespaces and on an iPad.
 
 **Auto-upload (off by default).** After connecting, tick **Auto-upload strong clips** in the same panel. Clips that get a Gemini caption and score at least your minimum upload by themselves, using the same Upload-as choice, up to your daily maximum. Review them in YouTube Studio and publish the good ones. Clips below `AUTO_CAPTION_MIN_SCORE` never get a caption, so they never auto-upload. Untick the box to stop.
 
+**Storage.** In **Settings → Storage**, set "Delete rejected clips after" a number of days (0 = never). Clips you tap Reject on are deleted, video file included, once that many days pass. Saved clips are never deleted, and changing your mind before the time is up keeps the clip. Clips rejected before this feature existed are kept.
+
 ## Optional Gemini review
 
 Create a Gemini API key, set `GEMINI_API_KEY` in your private `.env`, and restart MomentRaid. `QUALITY_MODEL` defaults to `gemini-3.8-flash`. In **Watchlist → Activity → Gemini setup and status**, **Test connection** checks model access. **Test video review** sends a six-second generated clip and reports which model can analyze it. The video test uses Gemini API quota. [Get a Gemini API key](https://aistudio.google.com/api-keys)

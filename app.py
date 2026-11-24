@@ -22,7 +22,7 @@ import unicodedata
 import uuid
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager, closing, suppress
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Literal
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -232,7 +232,7 @@ def write_caption(clip_id: str, force: bool = False) -> tuple[str, str]:
                 library_clip_file(library_clip(clip_id)), profile, row["creator"], row["platform"], row["stream_title"],
                 row["reason"], GEMINI_API_KEY, models, connect, notes)
         if force:
-            modify("UPDATE clips SET yt_title=?, yt_description=?, approval='' WHERE id=?", (title, description, clip_id))
+            modify("UPDATE clips SET yt_title=?, yt_description=?, approval='', rejected_at='' WHERE id=?", (title, description, clip_id))
         else:
             modify("UPDATE clips SET yt_title=?, yt_description=? WHERE id=? AND yt_title=''", (title, description, clip_id))
         return "", " ".join(notes)
@@ -288,7 +288,7 @@ def auto_upload(clip_id: str, score: float) -> None:
         youtube_uploads.pop(clip_id, None)
         set_app_setting("auto_count", max(0, auto_upload_today() - 1))
         return
-    modify("UPDATE clips SET approval='approved' WHERE id=?", (clip_id,))
+    modify("UPDATE clips SET approval='approved', rejected_at='' WHERE id=?", (clip_id,))
     upload_to_youtube(clip_id, path, rows[0]["yt_title"], rows[0]["yt_description"])
     if not select("SELECT yt_video_id FROM clips WHERE id=?", (clip_id,))[0]["yt_video_id"]:  # failed: give the slot back
         set_app_setting("auto_count", max(0, auto_upload_today() - 1))
@@ -400,7 +400,7 @@ def setup_db():
                        ("saved", "INTEGER NOT NULL DEFAULT 0"), ("edited_path", "TEXT NOT NULL DEFAULT ''"),
                        ("edit_settings", "TEXT NOT NULL DEFAULT ''"), ("ordinal", "INTEGER NOT NULL DEFAULT 0"),
                        ("yt_video_id", "TEXT NOT NULL DEFAULT ''"), ("yt_title", "TEXT NOT NULL DEFAULT ''"), ("yt_description", "TEXT NOT NULL DEFAULT ''"),
-                       ("approval", "TEXT NOT NULL DEFAULT ''"))),
+                       ("approval", "TEXT NOT NULL DEFAULT ''"), ("rejected_at", "TEXT NOT NULL DEFAULT ''"))),
         ):
             existing = {column[1] for column in db.execute(f"PRAGMA table_info({table})")}
             for column, definition in definitions:
@@ -1700,8 +1700,28 @@ def run_channel_check(channel_id: str, *, manual: bool = False,
         record_activity(channel_id, None, "check_error", message)
 
 
+def purge_rejected() -> None:
+    """Delete clips rejected more than the chosen number of days ago. Never touches Saved clips. 0 = off."""
+    days = int(app_setting("reject_days", "0"))
+    if days < 1:
+        return
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    for row in select("SELECT id FROM clips WHERE approval='rejected' AND saved=0 AND rejected_at!='' AND rejected_at<?", (cutoff,)):
+        try:
+            delete_saved_clip(connect, CLIPS, row["id"])
+        except StorageError as exc:
+            print(f"Could not delete a rejected clip ({exc}).", file=sys.stderr)
+
+
 def watcher():
+    last_purge = 0.0
     while not stop_event.is_set():
+        if time.monotonic() - last_purge > 3600:
+            last_purge = time.monotonic()
+            try:
+                purge_rejected()
+            except sqlite3.Error as exc:
+                print(f"Rejected-clip cleanup will retry ({type(exc).__name__}).", file=sys.stderr)
         # Clear before reading the watchlist so additions during a scan wake the next pass.
         watcher_wakeup.clear()
         try:
@@ -1892,6 +1912,7 @@ def overview():
                     "connected": bool(youtube_refresh_token()), "privacy": youtube_privacy(),
                     "uploads": dict(youtube_uploads),
                     "auto": {**auto_upload_settings(), "today": auto_upload_today()}},
+        "reject_days": int(app_setting("reject_days", "0")),
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "twitch_chat_connected": twitch_chat_auth.connected,
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
@@ -2452,8 +2473,11 @@ class CaptionEdit(BaseModel):
 @app.post("/api/clips/{clip_id}/caption")
 def save_caption(clip_id: str, body: CaptionEdit):
     library_clip(clip_id)
-    modify("UPDATE clips SET yt_title=?, yt_description=?, approval=? WHERE id=?",
-           (body.title.strip(), body.description.strip(), body.approval, clip_id))
+    # Rejecting starts the delete clock once; any other choice stops it.
+    modify("""UPDATE clips SET yt_title=?, yt_description=?,
+              rejected_at=CASE WHEN ?='rejected' THEN CASE WHEN approval='rejected' AND rejected_at!='' THEN rejected_at ELSE ? END ELSE '' END,
+              approval=? WHERE id=?""",
+           (body.title.strip(), body.description.strip(), body.approval, datetime.now(timezone.utc).isoformat(), body.approval, clip_id))
     return {"ok": True}
 
 
@@ -2524,6 +2548,17 @@ def youtube_auto(body: AutoUpload):
     return {**auto_upload_settings(), "today": auto_upload_today()}
 
 
+class Cleanup(BaseModel):
+    reject_days: int = Field(0, ge=0, le=365)
+
+
+@app.post("/api/cleanup")
+def set_cleanup(body: Cleanup):
+    set_app_setting("reject_days", body.reject_days)
+    purge_rejected()
+    return {"reject_days": body.reject_days}
+
+
 @app.post("/api/clips/{clip_id}/youtube")
 def youtube_upload(clip_id: str):
     youtube_ready()
@@ -2554,7 +2589,7 @@ def publish_clip(clip_id: str, path: Path) -> None:
             youtube_uploads[clip_id] = error
             return
         row = select("SELECT yt_title,yt_description FROM clips WHERE id=?", (clip_id,))[0]
-    modify("UPDATE clips SET approval='approved' WHERE id=?", (clip_id,))
+    modify("UPDATE clips SET approval='approved', rejected_at='' WHERE id=?", (clip_id,))
     upload_to_youtube(clip_id, path, row["yt_title"], row["yt_description"])
 
 
