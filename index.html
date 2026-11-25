@@ -555,6 +555,14 @@
             <p class="hint" id="autoToday"></p>
           </div>
         </details>
+        <details class="divider" id="captionPanel" open>
+          <summary>Captions</summary>
+          <div class="auto-box">
+            <label>How Gemini writes captions
+              <select id="captionMode"><option value="watch">Watch the clip (best)</option><option value="text">Text only (saves Gemini)</option></select></label>
+            <p class="hint">Text only sends Gemini the creator, chat reaction and what was said, not the video. Much cheaper, but it can't see what happens on screen.</p>
+          </div>
+        </details>
         <details class="divider" id="storagePanel" open>
           <summary>Storage</summary>
           <div class="auto-box">
@@ -1798,6 +1806,7 @@
       $('autoScore').value = auto.min_score ?? 0.6;
       $('autoPerDay').value = auto.per_day ?? 3;
     }
+    if (document.activeElement !== $('captionMode')) $('captionMode').value = overview.caption_mode || 'watch';
     if (document.activeElement !== $('rejectDays')) $('rejectDays').value = overview.reject_days || 0;
     $('autoPrivacy').value = auto.privacy || 'private';
     $('autoUpload').checked = !!auto.enabled;
@@ -1817,6 +1826,14 @@
       renderYoutube();
     }
   }
+  $('captionMode').addEventListener('change', async () => {
+    try {
+      await sendJson('/api/captions/mode', { mode: $('captionMode').value });
+      notify($('captionMode').value === 'text' ? 'Captions use text only now.' : 'Gemini will watch each clip for captions.');
+    } catch (error) {
+      notify(error.message || 'Could not save.');
+    }
+  });
   $('rejectDays').addEventListener('change', async () => {
     try {
       overview.reject_days = (await sendJson('/api/cleanup', { reject_days: Number($('rejectDays').value) })).reject_days;

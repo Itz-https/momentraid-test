@@ -227,10 +227,17 @@ def write_caption(clip_id: str, force: bool = False) -> tuple[str, str]:
                 return "Clip not found.", ""
             row, notes = row[0], []
             models = GeminiReviewModels(QUALITY_MODEL, QUALITY_FALLBACK_MODEL)
+            transcript = None
+            if app_setting("caption_mode") == "text":  # no video sent to Gemini; speech comes from the local transcriber
+                try:
+                    cues = transcribe_clip(library_clip_file(library_clip(clip_id)), DATA / "speech_models")
+                    transcript = " ".join(cue.text for cue in cues)
+                except ProcessingError:
+                    transcript = ""
             profile = captions.get_profile(connect, row["platform"], row["creator"], GEMINI_API_KEY, QUALITY_MODEL, notes)
             title, description = captions.make_caption(
                 library_clip_file(library_clip(clip_id)), profile, row["creator"], row["platform"], row["stream_title"],
-                row["reason"], GEMINI_API_KEY, models, connect, notes)
+                row["reason"], GEMINI_API_KEY, models, connect, notes, transcript)
         if force:
             modify("UPDATE clips SET yt_title=?, yt_description=?, approval='', rejected_at='' WHERE id=?", (title, description, clip_id))
         else:
@@ -1913,6 +1920,7 @@ def overview():
                     "uploads": dict(youtube_uploads),
                     "auto": {**auto_upload_settings(), "today": auto_upload_today()}},
         "reject_days": int(app_setting("reject_days", "0")),
+        "caption_mode": app_setting("caption_mode", "watch"),
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "twitch_chat_connected": twitch_chat_auth.connected,
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
@@ -2557,6 +2565,16 @@ def set_cleanup(body: Cleanup):
     set_app_setting("reject_days", body.reject_days)
     purge_rejected()
     return {"reject_days": body.reject_days}
+
+
+class CaptionMode(BaseModel):
+    mode: Literal["watch", "text"]
+
+
+@app.post("/api/captions/mode")
+def set_caption_mode(body: CaptionMode):
+    set_app_setting("caption_mode", body.mode)
+    return {"mode": body.mode}
 
 
 @app.post("/api/clips/{clip_id}/youtube")
