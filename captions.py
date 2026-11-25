@@ -134,8 +134,9 @@ def _tags(*groups) -> list[str]:
 
 
 def make_caption(clip: Path, profile: dict, creator: str, platform: str, stream_title: str, reason: str,
-                 api_key: str, models, connect: Callable, notes: list) -> tuple[str, str]:
-    """(title, description). Raises CaptionError if Gemini cannot watch the clip."""
+                 api_key: str, models, connect: Callable, notes: list, transcript: str | None = None) -> tuple[str, str]:
+    """(title, description). Raises CaptionError if Gemini cannot watch the clip.
+    transcript=None: Gemini watches the clip. A string (even empty): text only, no video, which costs far fewer tokens."""
     prompt = (f"Write a YouTube Shorts caption for this clip from {creator}'s {platform} stream.\n"
               f"Creator profile: {json.dumps(profile) if profile.get('known') else 'unknown'}.\n"
               f"Stream title: {stream_title or 'unknown'}. Chat context: {reason or 'chat reacted strongly'}.\n"
@@ -143,14 +144,23 @@ def make_caption(clip: Path, profile: dict, creator: str, platform: str, stream_
               "activity on screen, or empty if unclear. title: max 70 chars, a hook about the real moment, in the "
               "creator's style, no hashtags, no clickbait lies. description: 1-2 sentences. hashtags: 3-5 relevant, "
               "no # sign. Use only what you see, hear or are told; never invent quotes or events.")
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            preview = Path(tmp) / "clip.mp4"
-            _encode_preview(clip, preview, 0, min(ffprobe_duration(clip), 60), fps=2, size=480)
-            out = _request_review(preview, api_key, models, instructions="You write accurate, engaging short-video captions.",
-                                  prompt=prompt, schema=_CAPTION_SCHEMA, fps=2, action="caption")
-    except ProcessingError as exc:
-        raise CaptionError(str(exc)) from None
+    if transcript is not None:
+        prompt = prompt.replace("Watch and listen to the clip. ", "You cannot see the clip. ").replace(
+            "game: the game or activity on screen, or empty if unclear.", "game: only if the stream title or speech names it, else empty.")
+        prompt += f"\nWhat was said in the clip: {transcript[:700] or '(nothing clear)'}"
+        try:
+            out = json.loads(_ask(api_key, models.fallback or models.primary, prompt, schema=_CAPTION_SCHEMA))
+        except ValueError:
+            raise CaptionError("Gemini sent an unreadable answer.") from None
+    else:
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                preview = Path(tmp) / "clip.mp4"
+                _encode_preview(clip, preview, 0, min(ffprobe_duration(clip), 60), fps=2, size=480)
+                out = _request_review(preview, api_key, models, instructions="You write accurate, engaging short-video captions.",
+                                      prompt=prompt, schema=_CAPTION_SCHEMA, fps=2, action="caption")
+        except ProcessingError as exc:
+            raise CaptionError(str(exc)) from None
     game = str(out.get("game") or "").strip()
     trends = trending_tags(connect, creator, game, api_key, models.primary, notes)
     tags = _tags([creator], [game] if game else [], trends[:3], out.get("hashtags") or [], profile.get("hashtags") or [])[:6]

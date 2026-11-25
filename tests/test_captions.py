@@ -80,3 +80,24 @@ def test_caption_error_when_gemini_cannot_watch_the_clip(connect, monkeypatch):
     monkeypatch.setattr(captions, "_request_review", refuse)
     with pytest.raises(captions.CaptionError, match="quota"):
         captions.make_caption(Path("c.mp4"), {}, "x", "twitch", "", "", "key", None, connect, [])
+
+
+def test_text_only_caption_never_sends_the_video(connect, monkeypatch, tmp_path):
+    asked = []
+
+    def fake_ask(api_key, model, prompt, **kwargs):
+        asked.append((model, prompt))
+        if kwargs.get("search"):
+            return "#Trend1"
+        return '{"what_happens": "x", "game": "", "title": "Chat went wild", "description": "Big moment.", "hashtags": ["Wild"]}'
+    monkeypatch.setattr(captions, "_ask", fake_ask)
+    monkeypatch.setattr(captions, "_encode_preview", lambda *a, **k: pytest.fail("video must not be encoded"))
+    monkeypatch.setattr(captions, "_request_review", lambda *a, **k: pytest.fail("video must not be sent"))
+
+    class Models:
+        primary, fallback = "big", "small"
+    title, description = captions.make_caption(tmp_path / "c.mp4", {}, "CaseOh_", "twitch", "stream", "7 chatters",
+                                               "key", Models, connect, [], transcript="oh no he fell")
+    assert title == "Chat went wild" and "#Wild" in description and "#Shorts" in description
+    caption_call = next(call for call in asked if "oh no he fell" in call[1])
+    assert caption_call[0] == "small" and "You cannot see the clip" in caption_call[1]

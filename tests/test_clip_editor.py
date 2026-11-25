@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import subprocess
 import time
 from pathlib import Path
@@ -279,3 +280,26 @@ def test_bad_privacy_value_in_env_falls_back_to_private(library, monkeypatch):
     assert service.youtube_privacy() == "private"
     monkeypatch.setattr(service, "YOUTUBE_PRIVACY", "unlisted")
     assert service.youtube_privacy() == "unlisted"
+
+
+def test_caption_mode_setting_saves_and_rejects_unknown_values(library):
+    client, _ = library
+    assert client.get("/api/overview").json()["caption_mode"] == "watch"
+    assert client.post("/api/captions/mode", json={"mode": "text"}).json() == {"mode": "text"}
+    assert client.get("/api/overview").json()["caption_mode"] == "text"
+    assert client.post("/api/captions/mode", json={"mode": "other"}).status_code == 422
+
+
+def test_text_mode_caption_uses_the_transcript_not_the_video(library, monkeypatch):
+    client, add = library
+    add("t1").write_bytes(b"clip")
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "key")
+    monkeypatch.setattr(service, "transcribe_clip", lambda *a: [SimpleNamespace(text="no way")])
+    monkeypatch.setattr(service.captions, "get_profile", lambda *a: {})
+    seen = []
+    monkeypatch.setattr(service.captions, "make_caption", lambda *a: seen.append(a[-1]) or ("Title", "Desc"))
+    client.post("/api/captions/mode", json={"mode": "text"})
+    assert service.write_caption("t1") == ("", "") and seen == ["no way"]
+    client.post("/api/captions/mode", json={"mode": "watch"})
+    service.write_caption("t1", force=True)
+    assert seen[-1] is None
