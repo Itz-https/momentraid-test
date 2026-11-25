@@ -1,0 +1,17 @@
+# Always-on: `docker compose up -d --build`. Stop with `docker compose down` (your data stays in the volume).
+services:
+  momentraid:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MOMENTRAID_HOST: 0.0.0.0
+      PORT: "8000"
+      MOMENTRAID_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:8000:8000"  # this computer only; reach it from other devices with Tailscale, never a public port
+    volumes:
+      - momentraid-data:/data
+
+volumes:
+  momentraid-data:

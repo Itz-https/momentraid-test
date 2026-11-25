@@ -253,7 +253,8 @@ def set_app_setting(key: str, value) -> None:
 
 
 def youtube_privacy() -> str:
-    return app_setting("privacy", YOUTUBE_PRIVACY)
+    value = app_setting("privacy", YOUTUBE_PRIVACY)
+    return value if value in ("private", "unlisted", "public") else "private"  # a bad .env value must not break uploads
 
 
 def auto_upload_settings() -> dict:
