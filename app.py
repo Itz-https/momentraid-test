@@ -7,6 +7,7 @@ The server is loopback-only by default and intentionally has no public auth.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -34,6 +36,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 import captions
+import logo
 import youtube
 from chat_highlights import CapturePosition, ChatClipEditor, ChatReactions
 from clip_editor import ClipEdit, render_clip_edit, transcribe_clip
@@ -1921,6 +1924,7 @@ def overview():
                     "uploads": dict(youtube_uploads),
                     "auto": {**auto_upload_settings(), "today": auto_upload_today()}},
         "reject_days": int(app_setting("reject_days", "0")),
+        "logo": {"exists": LOGO_FILE.exists(), **logo_settings()},
         "caption_mode": app_setting("caption_mode", "watch"),
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "twitch_chat_connected": twitch_chat_auth.connected,
@@ -2402,6 +2406,8 @@ def start_clip_task(clip_id: str, action: str, work) -> dict:
         try:
             result = {**task, "status": "done", **work()}
         except ProcessingError as exc:
+            if exc.__cause__:  # the person sees a short message; the terminal gets the real reason
+                print(f"Clip editor ({action}): {exc} Cause: {type(exc.__cause__).__name__}: {str(exc.__cause__)[:300]}", file=sys.stderr)
             result = {**task, "status": "error", "detail": str(exc)}
         except Exception as exc:
             print(f"Clip editor failed ({type(exc).__name__}).", file=sys.stderr)
@@ -2531,14 +2537,72 @@ def youtube_login_check():
 def upload_to_youtube(clip_id: str, path: Path, title: str, description: str, privacy: str = "") -> None:
     try:
         token = youtube.access_token(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, youtube_refresh_token())
-        video_id = youtube.upload(path, title, description, privacy or youtube_privacy(), token)
+        with tempfile.TemporaryDirectory() as tmp:  # the logo goes on a copy; the saved clip stays clean
+            settings = logo_settings()
+            if settings["on"] and LOGO_FILE.exists():
+                stamped = Path(tmp) / "with-logo.mp4"
+                logo.render(path, stamped, LOGO_FILE, settings)
+                path = stamped
+            video_id = youtube.upload(path, title, description, privacy or youtube_privacy(), token)
         modify("UPDATE clips SET yt_video_id=? WHERE id=?", (video_id, clip_id))
         youtube_uploads.pop(clip_id, None)
-    except youtube.YouTubeError as exc:
+    except (youtube.YouTubeError, ProcessingError) as exc:
         youtube_uploads[clip_id] = str(exc)
     except Exception as exc:  # The upload runs in a thread; report instead of dying silently.
         print(f"YouTube upload failed ({type(exc).__name__}).", file=sys.stderr)
         youtube_uploads[clip_id] = "The upload failed. Try again."
+
+
+LOGO_FILE = DATA / "logo.png"
+
+
+class LogoSettings(BaseModel):
+    on: bool = False
+    x: float = Field(.85, ge=0, le=1)  # centre of the logo, as a fraction of the frame
+    y: float = Field(.1, ge=0, le=1)
+    size: float = Field(.2, ge=.05, le=.6)  # width as a fraction of the frame width
+    opacity: float = Field(1, ge=.1, le=1)
+    shape: Literal["square", "rounded", "circle"] = "square"
+
+
+def logo_settings() -> dict:
+    try:
+        return LogoSettings(**json.loads(app_setting("logo", "{}"))).model_dump()
+    except (ValueError, TypeError):
+        return LogoSettings().model_dump()
+
+
+@app.post("/api/logo")
+def logo_upload(file: UploadFile = File(...)):
+    try:
+        logo.save_upload(file.file.read(logo.MAX_BYTES + 1), LOGO_FILE)
+    except ProcessingError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"ok": True}
+
+
+@app.put("/api/logo/settings")
+def logo_save(body: LogoSettings):
+    if body.on and not LOGO_FILE.exists():
+        raise HTTPException(400, "Upload a logo first.")
+    set_app_setting("logo", body.model_dump_json())
+    return body
+
+
+@app.delete("/api/logo")
+def logo_delete():
+    LOGO_FILE.unlink(missing_ok=True)
+    set_app_setting("logo", LogoSettings().model_dump_json())
+    return {"ok": True}
+
+
+@app.get("/api/logo/image")
+def logo_image(shape: Literal["square", "rounded", "circle"] = "square"):
+    if not LOGO_FILE.exists():
+        raise HTTPException(404, "No logo uploaded.")
+    buffer = io.BytesIO()
+    logo.shaped(LOGO_FILE, shape).save(buffer, "PNG")
+    return Response(buffer.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 class AutoUpload(BaseModel):

@@ -1,4 +1,6 @@
 from types import SimpleNamespace
+import io
+from PIL import Image
 import subprocess
 import time
 from pathlib import Path
@@ -303,3 +305,40 @@ def test_text_mode_caption_uses_the_transcript_not_the_video(library, monkeypatc
     client.post("/api/captions/mode", json={"mode": "watch"})
     service.write_caption("t1", force=True)
     assert seen[-1] is None
+
+
+def test_logo_upload_settings_and_stamped_youtube_upload(library, monkeypatch, tmp_path):
+    client, add = library
+    monkeypatch.setattr(service, "LOGO_FILE", tmp_path / "logo.png")
+    assert client.get("/api/overview").json()["logo"]["exists"] is False
+    assert client.put("/api/logo/settings", json={"on": True}).status_code == 400  # nothing uploaded yet
+    assert client.post("/api/logo", files={"file": ("a.txt", b"hello", "text/plain")}).status_code == 400
+    buffer = io.BytesIO()
+    Image.new("RGB", (50, 50), (0, 255, 0)).save(buffer, "PNG")
+    assert client.post("/api/logo", files={"file": ("l.png", buffer.getvalue(), "image/png")}).status_code == 200
+    assert client.get("/api/logo/image?shape=circle").headers["content-type"] == "image/png"
+    assert client.put("/api/logo/settings", json={"on": True, "size": 5}).status_code == 422
+    saved = client.put("/api/logo/settings", json={"on": True, "x": .2, "y": .9, "size": .3, "shape": "circle"}).json()
+    assert saved["on"] and client.get("/api/overview").json()["logo"]["shape"] == "circle"
+
+    add("lg").write_bytes(b"clip")
+    token = tmp_path / "yt.txt"
+    token.write_text("refresh")
+    monkeypatch.setattr(service, "YOUTUBE_TOKEN", token)
+    monkeypatch.setattr(service, "youtube_uploads", {})
+    monkeypatch.setattr(service.youtube, "access_token", lambda *a: "tok")
+    uploaded = []
+
+    def fake_render(src, dest, logo_file, settings):
+        dest.write_bytes(b"stamped")
+        uploaded.append(("render", settings["shape"]))
+    monkeypatch.setattr(service.logo, "render", fake_render)
+    monkeypatch.setattr(service.youtube, "upload", lambda path, *a: uploaded.append(("upload", path.read_bytes())) or "v1")
+    clip_path = service.library_clip_file(service.library_clip("lg"))
+    service.upload_to_youtube("lg", clip_path, "T", "D")
+    assert uploaded == [("render", "circle"), ("upload", b"stamped")] and clip_path.read_bytes() == b"clip"
+    uploaded.clear()
+    client.put("/api/logo/settings", json={"on": False})
+    service.upload_to_youtube("lg", clip_path, "T", "D")
+    assert uploaded == [("upload", b"clip")]  # off: the original goes up
+    assert client.delete("/api/logo").status_code == 200 and not service.LOGO_FILE.exists()
