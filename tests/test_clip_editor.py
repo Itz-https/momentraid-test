@@ -275,6 +275,13 @@ def test_rejected_clips_are_deleted_after_the_chosen_days(library):
     assert client.post("/api/cleanup", json={"reject_days": -1}).status_code == 422
 
 
+def test_bad_privacy_value_in_env_falls_back_to_private(library, monkeypatch):
+    monkeypatch.setattr(service, "YOUTUBE_PRIVACY", "private  # starting value only")
+    assert service.youtube_privacy() == "private"
+    monkeypatch.setattr(service, "YOUTUBE_PRIVACY", "unlisted")
+    assert service.youtube_privacy() == "unlisted"
+
+
 def test_caption_mode_setting_saves_and_rejects_unknown_values(library):
     client, _ = library
     assert client.get("/api/overview").json()["caption_mode"] == "watch"

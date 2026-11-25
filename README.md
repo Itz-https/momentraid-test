@@ -27,6 +27,8 @@ docker run --rm --env-file .env -e MOMENTRAID_HOST=0.0.0.0 -e PORT=8000 \
   -e MOMENTRAID_DATA_DIR=/data -p 127.0.0.1:8000:8000 -v momentraid-data:/data momentraid
 ```
 
+For hands-off use on a laptop or PC, follow [Run always-on](docs/ALWAYS_ON.md), which uses `docker compose up -d --build` and Tailscale for iPad access.
+
 To keep it running without a terminal, replace `--rm` with `-d --restart unless-stopped --name momentraid`. Docker then starts it after a reboot until you run `docker stop momentraid`. Docker Desktop must be set to start at login. A sleeping laptop stops recording, so turn off sleep while plugged in.
 
 ## Monitor a creator
