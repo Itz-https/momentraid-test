@@ -102,6 +102,8 @@ The sign-in needs no redirect address, so it works in Codespaces and on an iPad.
 
 **Cheaper captions.** In **Settings → Captions**, choose **Text only (saves Gemini)**. Gemini then gets the creator, the chat reaction and a local transcript of what was said, not the video, and uses the lighter fallback model. It costs far fewer tokens but can't see what happens on screen. The first text-only caption downloads the speech model, so it is slower once.
 
+**Logo / watermark.** In **Settings → Logo**, upload a PNG, JPG or WebP, drag it onto the vertical preview, and set its size, opacity and shape (square, rounded, circle). Tick **Put this logo on every YouTube upload** and tap **Save logo**. The logo is added to a copy of each clip as it uploads, so saved clips and downloads stay clean.
+
 **Storage.** In **Settings → Storage**, set "Delete rejected clips after" a number of days (0 = never). Clips you tap Reject on are deleted, video file included, once that many days pass. Saved clips are never deleted, and changing your mind before the time is up keeps the clip. Clips rejected before this feature existed are kept.
 
 ## Optional Gemini review

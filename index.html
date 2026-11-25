@@ -174,6 +174,12 @@
     .auto-box label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .auto-box .auto-switch { justify-content: flex-start; font-weight: 650; }
     .auto-box input[type=number] { width: 90px; }
+    .logo-stage { position: relative; width: 190px; aspect-ratio: 9 / 16; margin: 6px 0; overflow: hidden; border-radius: 14px; touch-action: none;
+      background: linear-gradient(160deg, #2b3a55, #121826); }
+    .logo-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .logo-stage img { position: absolute; transform: translate(-50%, -50%); cursor: grab; user-select: none; -webkit-user-drag: none; }
+    .auto-box output { min-width: 3ch; text-align: right; color: var(--muted); }
+    .auto-box input[type=range] { flex: 1; }
     .badge { display: inline-block; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; background: var(--surface); color: var(--muted); }
     .badge.ok { background: color-mix(in srgb, var(--green) 20%, transparent); color: var(--green); }
     .badge.bad { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
@@ -553,6 +559,28 @@
             <label>Minimum score (0 to 1) <input type="number" id="autoScore" min="0" max="1" step="0.05" value="0.6"></label>
             <label>Max uploads per day <input type="number" id="autoPerDay" min="1" max="20" step="1" value="3"></label>
             <p class="hint" id="autoToday"></p>
+          </div>
+        </details>
+        <details class="divider" id="logoPanel" open>
+          <summary>Logo</summary>
+          <div class="auto-box">
+            <label>Upload a PNG, JPG or WebP <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp"></label>
+            <div id="logoEditor" hidden>
+              <p class="hint">Drag the logo to place it. Preview of a vertical clip:</p>
+              <div class="logo-stage" id="logoStage">
+                <video id="logoBackdrop" muted playsinline preload="metadata" hidden></video>
+                <img id="logoImg" alt="Logo preview" draggable="false">
+              </div>
+              <label>Size <input type="range" id="logoSize" min="5" max="60" step="1"> <output id="logoSizeOut"></output></label>
+              <label>Opacity <input type="range" id="logoOpacity" min="10" max="100" step="5"> <output id="logoOpacityOut"></output></label>
+              <label>Shape <select id="logoShape"><option value="square">Square</option><option value="rounded">Rounded</option><option value="circle">Circle</option></select></label>
+              <label class="auto-switch"><input type="checkbox" id="logoOn"> Put this logo on every YouTube upload</label>
+              <p class="hint">The logo is added to a copy of each clip when it uploads. Your saved clips stay unchanged.</p>
+              <div class="actions">
+                <button class="button accent-button" type="button" id="logoSave">Save logo</button>
+                <button class="button danger" type="button" id="logoRemove">Remove logo</button>
+              </div>
+            </div>
           </div>
         </details>
         <details class="divider" id="captionPanel" open>
@@ -1806,6 +1834,7 @@
       $('autoScore').value = auto.min_score ?? 0.6;
       $('autoPerDay').value = auto.per_day ?? 3;
     }
+    renderLogo();
     if (document.activeElement !== $('captionMode')) $('captionMode').value = overview.caption_mode || 'watch';
     if (document.activeElement !== $('rejectDays')) $('rejectDays').value = overview.reject_days || 0;
     $('autoPrivacy').value = auto.privacy || 'private';
@@ -1826,6 +1855,104 @@
       renderYoutube();
     }
   }
+  // Logo: upload, drag to place, size, opacity, shape; saved with one button.
+  let logoDraft = null, logoDirty = false, logoVersion = 0, logoDrag = null, logoImageKey = '';
+  function logoPlace() {
+    const image = $('logoImg'), stage = $('logoStage');
+    image.style.width = (logoDraft.size * 100) + '%';
+    const halfW = logoDraft.size / 2, halfH = image.offsetHeight / 2 / (stage.offsetHeight || 1);
+    logoDraft.x = clamp(logoDraft.x, halfW, 1 - halfW);
+    logoDraft.y = clamp(logoDraft.y, halfH, 1 - halfH);
+    image.style.left = (logoDraft.x * 100) + '%';
+    image.style.top = (logoDraft.y * 100) + '%';
+    image.style.opacity = logoDraft.opacity;
+  }
+  function logoShow() {
+    $('logoSize').value = Math.round(logoDraft.size * 100);
+    $('logoSizeOut').textContent = $('logoSize').value + '%';
+    $('logoOpacity').value = Math.round(logoDraft.opacity * 100);
+    $('logoOpacityOut').textContent = $('logoOpacity').value + '%';
+    $('logoShape').value = logoDraft.shape;
+    $('logoOn').checked = logoDraft.on;
+    const key = logoDraft.shape + logoVersion;
+    if (key !== logoImageKey) {
+      logoImageKey = key;
+      $('logoImg').onload = logoPlace;
+      $('logoImg').src = '/api/logo/image?shape=' + logoDraft.shape + '&v=' + logoVersion;
+    }
+    logoPlace();
+  }
+  function renderLogo() {
+    const info = overview.logo || {};
+    $('logoEditor').hidden = !info.exists;
+    if (!info.exists) { logoDraft = null; logoDirty = false; return; }
+    if (!logoDraft || !logoDirty) {
+      logoDraft = { on: info.on, x: info.x, y: info.y, size: info.size, opacity: info.opacity, shape: info.shape };
+      logoShow();
+    }
+    const backdrop = $('logoBackdrop'), first = overview.clips[0];
+    if (first && !backdrop.dataset.clip) {
+      backdrop.dataset.clip = first.id;
+      backdrop.src = '/api/clips/' + encodeURIComponent(first.id) + '/video#t=0.5';
+      backdrop.hidden = false;
+    }
+  }
+  function logoChanged() { logoDirty = true; logoShow(); }
+  $('logoSize').addEventListener('input', () => { logoDraft.size = $('logoSize').value / 100; logoChanged(); });
+  $('logoOpacity').addEventListener('input', () => { logoDraft.opacity = $('logoOpacity').value / 100; logoChanged(); });
+  $('logoShape').addEventListener('change', () => { logoDraft.shape = $('logoShape').value; logoChanged(); });
+  $('logoOn').addEventListener('change', () => { logoDraft.on = $('logoOn').checked; logoDirty = true; });
+  $('logoImg').addEventListener('pointerdown', (event) => {
+    if (!logoDraft || !event.isPrimary) return;
+    logoDrag = { id: event.pointerId };
+    $('logoImg').setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  $('logoImg').addEventListener('pointermove', (event) => {
+    if (!logoDrag || logoDrag.id !== event.pointerId) return;
+    const box = $('logoStage').getBoundingClientRect();
+    logoDraft.x = (event.clientX - box.left) / box.width;
+    logoDraft.y = (event.clientY - box.top) / box.height;
+    logoDirty = true;
+    logoPlace();
+  });
+  $('logoImg').addEventListener('lostpointercapture', () => { logoDrag = null; });
+  $('logoFile').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      await send('/api/logo', 'POST', form);
+      logoVersion += 1; logoDirty = false;
+      notify('Logo uploaded. Drag it where you want it, then tap Save logo.');
+      await refresh();
+    } catch (error) {
+      notify(error.message || 'Could not upload the logo.');
+    }
+  });
+  $('logoSave').addEventListener('click', async () => {
+    try {
+      const saved = await send('/api/logo/settings', 'PUT', JSON.stringify(logoDraft), { 'Content-Type': 'application/json' });
+      overview.logo = { exists: true, ...saved };
+      logoDirty = false;
+      notify(saved.on ? 'Logo saved. It goes on every YouTube upload.' : 'Logo saved. It is off for uploads.');
+    } catch (error) {
+      notify(error.message || 'Could not save the logo.');
+    }
+  });
+  $('logoRemove').addEventListener('click', async () => {
+    if (!confirm('Remove the logo?')) return;
+    try {
+      await send('/api/logo', 'DELETE');
+      overview.logo = { exists: false }; logoDirty = false; logoDraft = null; $('logoEditor').hidden = true;
+      notify('Logo removed.');
+    } catch (error) {
+      notify(error.message || 'Could not remove the logo.');
+    }
+  });
+
   $('captionMode').addEventListener('change', async () => {
     try {
       await sendJson('/api/captions/mode', { mode: $('captionMode').value });
