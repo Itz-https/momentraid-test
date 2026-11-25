@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import subprocess
 import time
 from pathlib import Path
@@ -272,3 +273,26 @@ def test_rejected_clips_are_deleted_after_the_chosen_days(library):
     assert all(paths[name].exists() for name in ("saved", "undone", "fresh", "approved"))
     assert client.get("/api/overview").json()["reject_days"] == 7
     assert client.post("/api/cleanup", json={"reject_days": -1}).status_code == 422
+
+
+def test_caption_mode_setting_saves_and_rejects_unknown_values(library):
+    client, _ = library
+    assert client.get("/api/overview").json()["caption_mode"] == "watch"
+    assert client.post("/api/captions/mode", json={"mode": "text"}).json() == {"mode": "text"}
+    assert client.get("/api/overview").json()["caption_mode"] == "text"
+    assert client.post("/api/captions/mode", json={"mode": "other"}).status_code == 422
+
+
+def test_text_mode_caption_uses_the_transcript_not_the_video(library, monkeypatch):
+    client, add = library
+    add("t1").write_bytes(b"clip")
+    monkeypatch.setattr(service, "GEMINI_API_KEY", "key")
+    monkeypatch.setattr(service, "transcribe_clip", lambda *a: [SimpleNamespace(text="no way")])
+    monkeypatch.setattr(service.captions, "get_profile", lambda *a: {})
+    seen = []
+    monkeypatch.setattr(service.captions, "make_caption", lambda *a: seen.append(a[-1]) or ("Title", "Desc"))
+    client.post("/api/captions/mode", json={"mode": "text"})
+    assert service.write_caption("t1") == ("", "") and seen == ["no way"]
+    client.post("/api/captions/mode", json={"mode": "watch"})
+    service.write_caption("t1", force=True)
+    assert seen[-1] is None
