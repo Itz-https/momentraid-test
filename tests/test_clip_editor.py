@@ -342,3 +342,13 @@ def test_logo_upload_settings_and_stamped_youtube_upload(library, monkeypatch, t
     service.upload_to_youtube("lg", clip_path, "T", "D")
     assert uploaded == [("upload", b"clip")]  # off: the original goes up
     assert client.delete("/api/logo").status_code == 200 and not service.LOGO_FILE.exists()
+
+
+def test_chat_mode_setting_saves_and_the_detector_uses_it(library):
+    client, _ = library
+    assert client.get("/api/overview").json()["chat"]["mode"] == "reactions"
+    assert service.chat_words() == ""  # default: only laughing and shock
+    assert client.post("/api/chat/mode", json={"mode": "action", "words": "rob, car"}).json()["mode"] == "action"
+    assert service.chat_words() == "rob, car"
+    assert client.get("/api/overview").json()["chat"] == {"mode": "action", "words": "rob, car"}
+    assert client.post("/api/chat/mode", json={"mode": "bad", "words": ""}).status_code == 422

@@ -313,7 +313,7 @@ def test_watchlist_chat_mode_exports_cross_segment_reel_without_gemini(tmp_path,
     position = CapturePosition()
     now = 10.0
     monkeypatch.setattr(service, "CapturePosition", lambda: position)
-    monkeypatch.setattr(service, "ChatReactions", lambda: ChatReactions(lambda: now))
+    monkeypatch.setattr(service, "ChatReactions", lambda **options: ChatReactions(lambda: now, **options))
     reacted = threading.Event()
 
     def simulated_chat(auth, handle, *, keep_running, on_connected, on_message):
@@ -408,3 +408,23 @@ sys.stdout.buffer.write(data[second:])
             wait_for(lambda: service.select("SELECT id FROM jobs WHERE id=? AND status IN ('done','failed','cancelled')",
                                             (job_id,)))
         client.close()
+
+
+def _replay(messages, **options):
+    now = 0.0
+    chat = ChatReactions(lambda: now, **options)
+    for t, user, text in messages:
+        now = t
+        chat.observe(user, text, t)
+    return chat.take_ready(0, finished=True)
+
+
+def test_action_words_and_any_spike_modes_catch_gta_style_chat():
+    quiet = [(t, f"viewer{t % 3}", "nice stream") for t in range(0, 130, 6)]
+    rob = [(130 + i * 0.4, f"fan{i}", "rob him now") for i in range(12)]
+    messages = quiet + rob
+    assert _replay(messages) == []  # no laughing words: the old behaviour misses it
+    assert len(_replay(messages, words="rob, car")) == 1
+    assert len(_replay(messages, anything=True)) == 1
+    assert _replay(quiet + [(130 + i * 0.4, f"fan{i}", "!rob") for i in range(12)], words="rob") == []  # commands never count
+    assert _replay([(1, "a", "robbery")], words="rob") == []  # whole words only

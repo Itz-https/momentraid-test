@@ -21,6 +21,13 @@ _REACTION = re.compile(
     r"bro what|a+y+o+)\b",
     re.IGNORECASE,
 )
+def _word_pattern(words: str) -> re.Pattern | None:
+    """Comma or line separated words and phrases, matched as whole words; at most 50, 30 characters each."""
+    items = [item.strip() for item in re.split(r"[,\n]", words) if item.strip()][:50]
+    items = [re.escape(item[:30]) for item in items]
+    return re.compile(r"(?<!\w)(?:" + "|".join(items) + r")(?!\w)", re.IGNORECASE) if items else None
+
+
 # Commands (!join, !discord) are bot traffic, not a reaction to the stream.
 _COMMAND = re.compile(r"\s*!")
 _CLIP_REQUEST = re.compile(r"\bclip\s+(?:it|that|this)\b", re.IGNORECASE)
@@ -70,8 +77,10 @@ class ReactionBucket:
 
 class ChatReactions:
     """Keep a short rolling window of distinct reactors and queue disjoint cuts."""
-    def __init__(self, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, clock: Callable[[], float] = time.monotonic, words: str = "", anything: bool = False):
         self._clock = clock
+        self._extra = _word_pattern(words)  # e.g. "rob, car, cops" for action games
+        self._anything = anything  # every non-command message counts
         self._lock = threading.Lock()
         self._buckets: dict[int, ReactionBucket] = {}
         self._pending: deque[ChatBurst] = deque(maxlen=64)
@@ -139,7 +148,8 @@ class ChatReactions:
 
     def observe(self, user_id: str, message: str, position: float | None) -> None:
         clip_requested = bool(_CLIP_REQUEST.search(message))
-        reaction = clip_requested or bool(_REACTION.search(message))
+        reaction = (clip_requested or self._anything or bool(_REACTION.search(message))
+                    or bool(self._extra and self._extra.search(message)))
         reaction &= not _COMMAND.match(message)
         now = self._clock()
         with self._lock:

@@ -583,6 +583,20 @@
             </div>
           </div>
         </details>
+        <details class="divider" id="chatPanel" open>
+          <summary>Chat detection</summary>
+          <div class="auto-box">
+            <label>What counts as an exciting moment
+              <select id="chatMode">
+                <option value="reactions">Laughing and shock (LOL, KEKW, OMG)</option>
+                <option value="action">Also action words (good for GTA)</option>
+                <option value="any">Any chat spike (everything)</option>
+              </select></label>
+            <label>Action words, separated by commas <textarea id="chatWords" rows="3" maxlength="1000"></textarea></label>
+            <p class="hint">A clip is made when many different people use these words at once, far above how busy chat normally is. "Any chat spike" can also catch raids and giveaways. Changes apply from the next recording.</p>
+            <div class="actions"><button class="button accent-button" type="button" id="chatSave">Save</button></div>
+          </div>
+        </details>
         <details class="divider" id="captionPanel" open>
           <summary>Captions</summary>
           <div class="auto-box">
@@ -1835,6 +1849,11 @@
       $('autoPerDay').value = auto.per_day ?? 3;
     }
     renderLogo();
+    if (document.activeElement !== $('chatMode') && document.activeElement !== $('chatWords')) {
+      $('chatMode').value = overview.chat?.mode || 'reactions';
+      $('chatWords').value = overview.chat?.words ?? '';
+      $('chatWords').disabled = $('chatMode').value !== 'action';
+    }
     if (document.activeElement !== $('captionMode')) $('captionMode').value = overview.caption_mode || 'watch';
     if (document.activeElement !== $('rejectDays')) $('rejectDays').value = overview.reject_days || 0;
     $('autoPrivacy').value = auto.privacy || 'private';
@@ -1953,6 +1972,15 @@
     }
   });
 
+  $('chatMode').addEventListener('change', () => { $('chatWords').disabled = $('chatMode').value !== 'action'; });
+  $('chatSave').addEventListener('click', async () => {
+    try {
+      overview.chat = await sendJson('/api/chat/mode', { mode: $('chatMode').value, words: $('chatWords').value });
+      notify('Saved. It applies from the next recording.');
+    } catch (error) {
+      notify(error.message || 'Could not save.');
+    }
+  });
   $('captionMode').addEventListener('change', async () => {
     try {
       await sendJson('/api/captions/mode', { mode: $('captionMode').value });
