@@ -72,6 +72,19 @@ def validate_panel_offsets(offsets: PanelOffsets | None) -> PanelOffsets | None:
     return positions or None
 
 
+def _video_start(path: Path) -> float:
+    """Seconds into the file where the first video frame is; 0 if unknown."""
+    if not path.is_file():
+        return 0.0
+    result = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time",
+                             "-of", "default=noprint_wrappers=1:nokey=1", str(path)], capture_output=True, text=True, timeout=45)
+    try:
+        value = float(result.stdout.strip())
+    except ValueError:
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
 def ffprobe_duration(path: Path) -> float:
     result = subprocess.run([
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -415,6 +428,8 @@ def render_short(source: Path, destination: Path, start: float, length: float,
         layout = "focus"
     if source.resolve() == destination.resolve():
         raise ValueError("Choose a clip destination different from the recording.")
+    # Recorded segments can start video a few seconds after audio; cutting before the first video frame freezes the start.
+    start = max(start, _video_start(source))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".render-", dir=destination.parent) as scratch:
         temp = Path(scratch)

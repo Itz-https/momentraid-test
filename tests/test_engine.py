@@ -157,3 +157,17 @@ def test_split_layout_fits_entire_custom_facecam_crop(tmp_path):
 def test_facecam_crop_rejects_invalid_rectangles(crop):
     with pytest.raises(ValueError):
         validate_facecam_crop(crop)
+
+
+def test_clip_does_not_freeze_when_video_starts_after_audio(tmp_path):
+    import subprocess
+    from engine import render_short
+    audio, segment, clip = tmp_path / "a.m4a", tmp_path / "seg.mkv", tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=12", "-c:a", "aac", str(audio)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-itsoffset", "3", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=9",
+                    "-i", str(audio), "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-c:a", "copy", str(segment)], check=True)
+    render_short(segment, clip, 1, 6)  # asks to start 2 s before the first video frame
+    frames = subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-frames:v", "45", "-f", "framemd5", "-"],
+                            capture_output=True, text=True, check=True).stdout
+    hashes = [line.split(",")[-1].strip() for line in frames.splitlines() if not line.startswith("#")]
+    assert len(set(hashes)) > 40  # a frozen start repeats the first frame dozens of times
