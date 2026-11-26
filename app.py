@@ -1366,7 +1366,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
         folder.mkdir(parents=True, exist_ok=True)
         with log_path.open("wb") as log:
             proc_stream = subprocess.Popen([
-                sys.executable, "-m", "streamlink", "--stdout", stream_url, "best",
+                sys.executable, "-m", "streamlink", "--stdout", stream_url, RECORD_QUALITY[app_setting("record_quality", "best")],
             ], stdout=subprocess.PIPE, stderr=log)
             register_recorder_process(job_id, proc_stream)
             with proc_stream.stdout:
@@ -1926,6 +1926,7 @@ def overview():
         "reject_days": int(app_setting("reject_days", "0")),
         "logo": {"exists": LOGO_FILE.exists(), **logo_settings()},
         "caption_mode": app_setting("caption_mode", "watch"),
+        "record_quality": app_setting("record_quality", "best"),
         "chat": {"mode": app_setting("chat_mode", "reactions"), "words": app_setting("chat_words", ACTION_WORDS)},
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "twitch_chat_connected": twitch_chat_auth.connected,
@@ -2650,6 +2651,21 @@ def set_chat_mode(body: ChatMode):
     set_app_setting("chat_mode", body.mode)
     set_app_setting("chat_words", body.words)
     return {"mode": body.mode, "words": body.words}
+
+
+# Lower qualities keep a slow laptop or connection from falling behind live and dropping segments.
+RECORD_QUALITY = {"best": "best", "720p60": "720p60,720p,best",
+                  "720p30": "720p,720p60,best", "480p": "480p,360p,best"}
+
+
+class RecordQuality(BaseModel):
+    quality: Literal["best", "720p60", "720p30", "480p"]
+
+
+@app.post("/api/recording/quality")
+def set_record_quality(body: RecordQuality):
+    set_app_setting("record_quality", body.quality)
+    return {"quality": body.quality}
 
 
 class CaptionMode(BaseModel):

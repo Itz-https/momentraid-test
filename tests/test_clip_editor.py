@@ -352,3 +352,11 @@ def test_chat_mode_setting_saves_and_the_detector_uses_it(library):
     assert service.chat_words() == "rob, car"
     assert client.get("/api/overview").json()["chat"] == {"mode": "action", "words": "rob, car"}
     assert client.post("/api/chat/mode", json={"mode": "bad", "words": ""}).status_code == 422
+
+
+def test_record_quality_setting_saves_and_rejects_unknown_values(library):
+    client, _ = library
+    assert client.get("/api/overview").json()["record_quality"] == "best"
+    assert client.post("/api/recording/quality", json={"quality": "720p30"}).json() == {"quality": "720p30"}
+    assert client.get("/api/overview").json()["record_quality"] == "720p30"
+    assert client.post("/api/recording/quality", json={"quality": "4k"}).status_code == 422
