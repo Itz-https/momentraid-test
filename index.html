@@ -597,6 +597,14 @@
             <div class="actions"><button class="button accent-button" type="button" id="chatSave">Save</button></div>
           </div>
         </details>
+        <details class="divider" id="recordPanel" open>
+          <summary>Recording</summary>
+          <div class="auto-box">
+            <label>Stream quality
+              <select id="recordQuality"><option value="best">Best (1080p60)</option><option value="720p60">720p 60fps</option><option value="720p30">720p 30fps</option><option value="480p">480p</option></select></label>
+            <p class="hint">Applies to the next recording. If clips freeze or the log shows "Sequence gap", your laptop or internet can't keep up: pick 720p 30fps.</p>
+          </div>
+        </details>
         <details class="divider" id="captionPanel" open>
           <summary>Captions</summary>
           <div class="auto-box">
@@ -1854,6 +1862,7 @@
       $('chatWords').value = overview.chat?.words ?? '';
       $('chatWords').disabled = $('chatMode').value !== 'action';
     }
+    if (document.activeElement !== $('recordQuality')) $('recordQuality').value = overview.record_quality || 'best';
     if (document.activeElement !== $('captionMode')) $('captionMode').value = overview.caption_mode || 'watch';
     if (document.activeElement !== $('rejectDays')) $('rejectDays').value = overview.reject_days || 0;
     $('autoPrivacy').value = auto.privacy || 'private';
@@ -1977,6 +1986,14 @@
     try {
       overview.chat = await sendJson('/api/chat/mode', { mode: $('chatMode').value, words: $('chatWords').value });
       notify('Saved. It applies from the next recording.');
+    } catch (error) {
+      notify(error.message || 'Could not save.');
+    }
+  });
+  $('recordQuality').addEventListener('change', async () => {
+    try {
+      await sendJson('/api/recording/quality', { quality: $('recordQuality').value });
+      notify('Next recording uses this quality.');
     } catch (error) {
       notify(error.message || 'Could not save.');
     }

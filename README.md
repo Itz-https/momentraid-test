@@ -143,3 +143,7 @@ python -m pytest -q
 
 MIT licensed.
 
+
+## Recording quality
+
+Settings → Recording picks the Twitch quality used for the next recording (Best 1080p60, 720p60, 720p30, 480p). If `recorder.log` shows `Sequence gap of N segments`, the laptop or internet can't keep up with the stream and clips can freeze at the start: choose 720p 30fps.
