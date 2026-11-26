@@ -104,6 +104,8 @@ The sign-in needs no redirect address, so it works in Codespaces and on an iPad.
 
 **Logo / watermark.** In **Settings → Logo**, upload a PNG, JPG or WebP, drag it onto the vertical preview, and set its size, opacity and shape (square, rounded, circle). Tick **Put this logo on every YouTube upload** and tap **Save logo**. The logo is added to a copy of each clip as it uploads, so saved clips and downloads stay clean.
 
+**Chat detection.** In **Settings → Chat detection** choose what counts as an exciting moment: laughing and shock (the default), plus action words you list (for games like GTA where chat shouts "rob him" or "get the car"), or any chat spike. The same safeguards apply: a clip needs many different people at once, far above normal chat, and commands starting with `!` never count. It applies from the next recording. To tune it on real chat, set `SAVE_CHAT_LOG=1`, then run `python replay_chat.py data/recordings/<job>/chat.jsonl`.
+
 **Storage.** In **Settings → Storage**, set "Delete rejected clips after" a number of days (0 = never). Clips you tap Reject on are deleted, video file included, once that many days pass. Saved clips are never deleted, and changing your mind before the time is up keeps the clip. Clips rejected before this feature existed are kept.
 
 ## Optional Gemini review

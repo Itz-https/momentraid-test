@@ -1145,7 +1145,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
     chat_thread = None
     chat_log = []
     capture_position = CapturePosition()
-    reactions = ChatReactions()
+    reactions = ChatReactions(words=chat_words(), anything=app_setting("chat_mode") == "any")
     chat_editor = ChatClipEditor(reactions)
     live_clips = [0]
     log_lock = threading.Lock()
@@ -1926,6 +1926,7 @@ def overview():
         "reject_days": int(app_setting("reject_days", "0")),
         "logo": {"exists": LOGO_FILE.exists(), **logo_settings()},
         "caption_mode": app_setting("caption_mode", "watch"),
+        "chat": {"mode": app_setting("chat_mode", "reactions"), "words": app_setting("chat_words", ACTION_WORDS)},
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "twitch_chat_connected": twitch_chat_auth.connected,
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
@@ -2630,6 +2631,25 @@ def set_cleanup(body: Cleanup):
     set_app_setting("reject_days", body.reject_days)
     purge_rejected()
     return {"reject_days": body.reject_days}
+
+
+ACTION_WORDS = "rob, steal, shoot, kill, car, cops, police, run, go go, jump, drive, do it, send it, kidnap, escape, grab"
+
+
+def chat_words() -> str:
+    return app_setting("chat_words", ACTION_WORDS) if app_setting("chat_mode") == "action" else ""
+
+
+class ChatMode(BaseModel):
+    mode: Literal["reactions", "action", "any"]
+    words: str = Field(ACTION_WORDS, max_length=1000)
+
+
+@app.post("/api/chat/mode")
+def set_chat_mode(body: ChatMode):
+    set_app_setting("chat_mode", body.mode)
+    set_app_setting("chat_words", body.words)
+    return {"mode": body.mode, "words": body.words}
 
 
 class CaptionMode(BaseModel):
