@@ -360,3 +360,35 @@ def test_record_quality_setting_saves_and_rejects_unknown_values(library):
     assert client.post("/api/recording/quality", json={"quality": "720p30"}).json() == {"quality": "720p30"}
     assert client.get("/api/overview").json()["record_quality"] == "720p30"
     assert client.post("/api/recording/quality", json={"quality": "4k"}).status_code == 422
+
+
+from clip_editor import SubtitleCue
+
+
+def test_upload_adds_hashtags_and_burns_subtitles_when_on(library, monkeypatch, tmp_path):
+    client, add = library
+    add("hs").write_bytes(b"clip")
+    token = tmp_path / "yt2.txt"
+    token.write_text("refresh")
+    monkeypatch.setattr(service, "YOUTUBE_TOKEN", token)
+    monkeypatch.setattr(service, "youtube_uploads", {})
+    monkeypatch.setattr(service.youtube, "access_token", lambda *a: "tok")
+    sent = []
+    monkeypatch.setattr(service.youtube, "upload", lambda path, title, desc, privacy, tok: sent.append((path.read_bytes(), desc)) or "v1")
+    cue = SubtitleCue(start=0, end=1, text="hi")
+    monkeypatch.setattr(service, "transcribe_clip", lambda src, cache: [cue])
+
+    def fake_render(src, dest, edit):
+        assert edit.subtitle_position == .5
+        dest.write_bytes(b"subbed")
+    monkeypatch.setattr(service, "render_clip_edit", fake_render)
+    path = service.library_clip_file(service.library_clip("hs"))
+    saved = client.post("/api/upload/options", json={"hashtags": "gta6, #clipup #GTA6", "subtitles": True, "subtitle_pos": .5}).json()
+    assert saved["subtitles"] and client.get("/api/overview").json()["upload_options"]["hashtags"] == "gta6, #clipup #GTA6"
+    service.upload_to_youtube("hs", path, "T", "Nice clip")
+    assert sent == [(b"subbed", "Nice clip\n\n#gta6 #clipup")]  # duplicate tag skipped, tags get a # prefix
+    sent.clear()
+    client.post("/api/upload/options", json={"hashtags": "", "subtitles": False})
+    service.upload_to_youtube("hs", path, "T", "Nice clip #x")
+    assert sent == [(b"clip", "Nice clip #x")]
+    assert client.post("/api/upload/options", json={"subtitle_pos": 2}).status_code == 422

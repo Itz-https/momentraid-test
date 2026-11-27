@@ -180,12 +180,9 @@
     .logo-stage img { position: absolute; transform: translate(-50%, -50%); cursor: grab; user-select: none; -webkit-user-drag: none; }
     .auto-box output { min-width: 3ch; text-align: right; color: var(--muted); }
     .auto-box input[type=range] { flex: 1; }
-    .review-card { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--input); }
-    .review-card video { display: block; width: 100%; aspect-ratio: 9 / 16; max-height: 60vh; object-fit: contain; background: var(--media); }
-    .review-card .review-body { padding: 14px; display: grid; gap: 8px; }
-    .review-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .review-buttons .wide { grid-column: 1 / -1; }
-    .review-buttons .button { min-height: 48px; font-size: 16px; }
+    .statsbar { position: sticky; top: 0; z-index: 4; border-bottom: 1px solid var(--line); background: var(--bar); font-size: 12px; font-weight: 650; }
+    .statsbar .shell { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-block: 7px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .statsbar .on { color: var(--green); }
     .badge { display: inline-block; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; background: var(--surface); color: var(--muted); }
     .badge.ok { background: color-mix(in srgb, var(--green) 20%, transparent); color: var(--green); }
     .badge.bad { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
@@ -401,13 +398,13 @@
     <a href="#watch" class="brand"><span class="mark" aria-hidden="true">↯</span><span>Moment<span class="brand-accent">Raid</span></span></a>
     <nav aria-label="Workspace">
       <a href="#watch" data-nav="watch" aria-current="page">Watchlist</a>
-      <a href="#review" data-nav="review">Review</a>
       <a href="#library" data-nav="library">Clip Library</a>
       <a href="#settings" data-nav="settings">Settings</a>
     </nav>
     <span id="engine">Checking engine</span>
   </div>
 </header>
+<div class="statsbar" id="statsBar" aria-live="polite"><div class="shell"><span id="statRecording">Recording 0</span><span id="statToUpload">To upload 0</span><span id="statUploading">Uploading 0</span><span id="statLive">On YouTube 0</span></div></div>
 <main class="shell">
   <section class="screen" id="library" data-screen aria-labelledby="libraryTitle" hidden>
     <div class="screen-heading">
@@ -533,10 +530,6 @@
       </section>
     </div>
   </section>
-  <section class="screen screen-narrow" id="review" data-screen aria-labelledby="reviewTitle" hidden>
-    <div class="screen-heading"><div><h1 id="reviewTitle" tabindex="-1">Review</h1><p id="reviewCount">Loading…</p></div></div>
-    <div id="reviewBox"></div>
-  </section>
   <section class="screen" id="settings" data-screen aria-labelledby="settingsTitle" hidden>
     <div class="screen-heading"><div><h1 id="settingsTitle" tabindex="-1">Settings</h1><p>Tap a section to open it.</p></div></div>
     <section class="panel">
@@ -570,6 +563,15 @@
             <label>Minimum score (0 to 1) <input type="number" id="autoScore" min="0" max="1" step="0.05" value="0.6"></label>
             <label>Max uploads per day <input type="number" id="autoPerDay" min="1" max="20" step="1" value="3"></label>
             <p class="hint" id="autoToday"></p>
+          </div>
+        </details>
+        <details class="divider" id="uploadPanel">
+          <summary>Every upload <span class="hint" id="uploadSum"></span></summary>
+          <div class="auto-box">
+            <label>Hashtags added to every description <input id="upHashtags" maxlength="300" placeholder="#gta6 #clipup"></label>
+            <label class="checkline"><input type="checkbox" id="upSubtitles"> Burn subtitles into every upload</label>
+            <label>Subtitle height <input type="range" id="upSubPos" min="10" max="90" step="2"></label>
+            <p class="hint">Subtitles come from the clip's speech, made on this computer (free). Turn this off if you already added subtitles in Edit clip, or they will show twice. Drag the slider to move them up or down.</p>
           </div>
         </details>
         <details class="divider" id="logoPanel">
@@ -622,13 +624,6 @@
             <label>How Gemini writes captions
               <select id="captionMode"><option value="watch">Watch the clip (best)</option><option value="text">Text only (saves Gemini)</option></select></label>
             <p class="hint">Text only sends Gemini the creator, chat reaction and what was said, not the video. Much cheaper, but it can't see what happens on screen.</p>
-          </div>
-        </details>
-        <details class="divider" id="storagePanel">
-          <summary>Storage <span class="hint" id="storageSum"></span></summary>
-          <div class="auto-box">
-            <label>Delete rejected clips after (days, 0 = never) <input type="number" id="rejectDays" min="0" max="365" step="1" value="0"></label>
-            <p class="hint">Only clips you tapped Reject on. Saved clips are never deleted. Deleting cannot be undone.</p>
           </div>
         </details>
     </section>
@@ -1686,56 +1681,6 @@
     }, 3000);
   }
 
-  const reviewSkipped = new Set();
-  let reviewShown = '';
-
-  function renderReview(clips) {
-    const yt = overview.youtube || {}, uploads = yt.uploads || {}, box = $('reviewBox');
-    const queue = clips.filter(c => !c.yt_video_id && c.approval !== 'rejected' && uploads[c.id] !== 'uploading' && !reviewSkipped.has(c.id));
-    $('reviewCount').textContent = queue.length ? queue.length + ' waiting' : 'Nothing waiting';
-    document.querySelector('[data-nav="review"]').textContent = queue.length ? `Review (${queue.length})` : 'Review';
-    const clip = queue.find(c => c.id === reviewShown) || queue[0];
-    if (!clip) { reviewShown = ''; box.innerHTML = empty('<b>All caught up</b>New clips show up here.'); return; }
-    if (clip.id === reviewShown) return; // keep the video playing while the page refreshes
-    reviewShown = clip.id;
-    const route = `/api/clips/${encodeURIComponent(clip.id)}`;
-    box.innerHTML = `<div class="review-card">
-      <video controls playsinline preload="metadata" src="${route}/video"></video>
-      <div class="review-body">
-        <b>${escapeHtml(clip.yt_title || clip.title || clip.creator || 'Highlight')}</b>
-        <p class="hint">${escapeHtml(clip.reason || '')}</p>
-        <p class="hint">${yt.connected ? '' : 'Connect YouTube in Settings to upload.'}</p>
-        <div class="review-buttons">
-          <button class="button accent-button wide" type="button" data-review="approve" ${yt.connected ? '' : 'disabled'}>Approve &amp; upload</button>
-          <button class="button danger" type="button" data-review="reject">Reject</button>
-          <button class="button" type="button" data-review="skip">Skip</button>
-        </div>
-      </div></div>`;
-    for (const button of box.querySelectorAll('[data-review]')) {
-      button.addEventListener('click', async () => {
-        const live = overview.clips.find(c => c.id === clip.id) || clip, action = button.dataset.review;
-        button.disabled = true;
-        try {
-          if (action === 'approve') {
-            if ((live.yt_title || '').trim()) await sendJson(`${route}/caption`, { title: live.yt_title, description: live.yt_description || '', approval: 'approved' });
-            await sendJson(`${route}/publish`, {});
-            overview.youtube.uploads[clip.id] = 'uploading';
-            notify('Uploading. This can take a minute.');
-            watchUpload(clip.id);
-          } else if (action === 'reject') {
-            await sendJson(`${route}/caption`, { title: live.yt_title || '', description: live.yt_description || '', approval: 'rejected' });
-            live.approval = 'rejected';
-          } else reviewSkipped.add(clip.id);
-          reviewShown = '';
-          updateClipLibrary(overview.clips);
-        } catch (error) {
-          button.disabled = false;
-          notify(error.message || 'That did not work.');
-        }
-      });
-    }
-  }
-
   function clipCard(id) {
     const article = document.createElement('article');
     article.className = 'clip-card';
@@ -1763,7 +1708,6 @@
           <label>Description <textarea data-yt-desc maxlength="5000"></textarea></label>
           <div class="actions">
             <button class="button accent-button" type="button" data-yt-upload disabled>Approve &amp; upload</button>
-            <button class="button danger" type="button" data-yt="rejected">Reject</button>
             <button class="button" type="button" data-yt="">Save text</button>
             <button class="button accent-button" type="button" data-yt-generate>Write with AI</button>
           </div>
@@ -1931,11 +1875,14 @@
     $('chatSum').textContent = '· ' + (mode[overview.chat?.mode] || 'Reactions');
     $('recordSum').textContent = '· ' + ({ best: 'Best 1080p60', '720p60': '720p 60fps', '720p30': '720p 30fps', '480p': '480p' }[overview.record_quality] || 'Best');
     $('captionSum').textContent = '· ' + (overview.caption_mode === 'text' ? 'Text only' : 'Watch the clip');
-    $('storageSum').textContent = '· ' + (overview.reject_days > 0 ? `delete rejected after ${overview.reject_days} days` : 'keep rejected clips');
     $('logoSum').textContent = '· ' + (overview.logo?.exists ? 'set' : 'none');
+    const up = overview.upload_options || {};
+    $('uploadSum').textContent = '· ' + [up.hashtags ? 'hashtags' : '', up.subtitles ? 'subtitles' : ''].filter(Boolean).join(' + ') || '· off';
+    if (document.activeElement !== $('upHashtags')) $('upHashtags').value = up.hashtags || '';
+    $('upSubtitles').checked = Boolean(up.subtitles);
+    if (document.activeElement !== $('upSubPos')) $('upSubPos').value = Math.round((up.subtitle_pos ?? .76) * 100);
     if (document.activeElement !== $('recordQuality')) $('recordQuality').value = overview.record_quality || 'best';
     if (document.activeElement !== $('captionMode')) $('captionMode').value = overview.caption_mode || 'watch';
-    if (document.activeElement !== $('rejectDays')) $('rejectDays').value = overview.reject_days || 0;
     $('autoPrivacy').value = auto.privacy || 'private';
     $('autoUpload').checked = !!auto.enabled;
     $('autoUpload').disabled = !yt.connected;
@@ -2061,6 +2008,18 @@
       notify(error.message || 'Could not save.');
     }
   });
+  for (const id of ['upHashtags', 'upSubtitles', 'upSubPos']) {
+    $(id).addEventListener('change', async () => {
+      try {
+        overview.upload_options = await sendJson('/api/upload/options', {
+          hashtags: $('upHashtags').value, subtitles: $('upSubtitles').checked, subtitle_pos: Number($('upSubPos').value) / 100 });
+        notify('Saved. New uploads use this.');
+        renderYoutube();
+      } catch (error) {
+        notify(error.message || 'Could not save.');
+      }
+    });
+  }
   $('recordQuality').addEventListener('change', async () => {
     try {
       await sendJson('/api/recording/quality', { quality: $('recordQuality').value });
@@ -2073,14 +2032,6 @@
     try {
       await sendJson('/api/captions/mode', { mode: $('captionMode').value });
       notify($('captionMode').value === 'text' ? 'Captions use text only now.' : 'Gemini will watch each clip for captions.');
-    } catch (error) {
-      notify(error.message || 'Could not save.');
-    }
-  });
-  $('rejectDays').addEventListener('change', async () => {
-    try {
-      overview.reject_days = (await sendJson('/api/cleanup', { reject_days: Number($('rejectDays').value) })).reject_days;
-      notify($('rejectDays').value > 0 ? 'Rejected clips will be deleted after ' + $('rejectDays').value + ' days.' : 'Rejected clips are kept.');
     } catch (error) {
       notify(error.message || 'Could not save.');
     }
@@ -2117,7 +2068,6 @@
 
   function updateClipLibrary(allClips) {
     renderYoutube();
-    renderReview(allClips);
     const clips = shownClips(allClips);
     const saved = allClips.filter(clip => clip.saved).length;
     const space = overview.disk_free_bytes;
@@ -2767,24 +2717,24 @@
         ['failed', 'interrupted'].includes(capture?.status) ? 'error' : '';
     }
     const platform = channel.platform === 'youtube' ? 'YouTube' : 'Twitch';
-    const preference = { stack: 'Stack', overlay: 'Overlay', split: 'Classic split' }[channel.layout] || 'Full video';
-    const mode = channel.chat_reactions ? 'Chat reactions'
-      : channel.quality_ai ? (overview.config.quality_ai ? 'Gemini' : 'Gemini key required') : '';
-    const review = !channel.chat_reactions && reviewLabels[capture?.quality_status];
     return `<article class="row creator-card" data-creator-id="${escapeHtml(channel.id)}" data-tone="${tone}">
       <div><b class="creator-handle">${escapeHtml(channel.handle)}</b>
-        <div class="creator-meta"><span class="platform-label ${platform.toLowerCase()}">${platform}</span><span>${[preference, mode].filter(Boolean).join(' · ')}</span></div>
-        ${review ? `<p class="hint">Gemini · ${review}</p>` : ''}
+        <div class="creator-meta"><span class="platform-label ${platform.toLowerCase()}">${platform}</span></div>
         ${channel.error ? `<p class="hint job-error">${escapeHtml(channel.error)}</p>` : ''}
       </div>
       <span class="state status ${tone}">${escapeHtml(status)}</span>
       <div class="actions">
-        ${rowButton('settings', channel.id, 'Clip settings', { label: `Clip settings for ${channel.handle}` })}
-        ${rowButton('check', channel.id, 'Check now', { label: `Check live status for ${channel.handle}`, disabled: !channel.active || channel.checking })}
-        ${channel.active && channel.can_restart_capture ? rowButton('restart-capture', channel.id, 'Restart capture', { label: `Restart capture for ${channel.handle}` }) : ''}
         ${rowButton('toggle', channel.id, channel.active ? 'Pause' : 'Resume', { disabled: changing })}
-        ${rowButton('remove', channel.id, 'Remove', { danger: true, disabled: changing })}
       </div>
+      <details class="creator-details creator-more">
+        <summary>More</summary>
+        <div class="actions">
+          ${rowButton('settings', channel.id, 'Clip settings', { label: `Clip settings for ${channel.handle}` })}
+          ${rowButton('check', channel.id, 'Check now', { label: `Check live status for ${channel.handle}`, disabled: !channel.active || channel.checking })}
+          ${channel.active && channel.can_restart_capture ? rowButton('restart-capture', channel.id, 'Restart capture', { label: `Restart capture for ${channel.handle}` }) : ''}
+          ${rowButton('remove', channel.id, 'Remove', { danger: true, disabled: changing })}
+        </div>
+      </details>
       ${creatorDetail(channel, jobs, capture, timeline)}
     </article>`;
   }
@@ -2974,6 +2924,13 @@
       $('watched').textContent = monitored.toLocaleString();
       $('recordingNow').textContent = recording.toLocaleString();
       $('exportedClips').textContent = clips.length.toLocaleString();
+      const uploads = overview.youtube?.uploads || {};
+      const uploading = Object.values(uploads).filter(state => state === 'uploading').length;
+      const bar = (id, label, count, active) => { $(id).textContent = `${label} ${count}`; $(id).classList.toggle('on', active && count > 0); };
+      bar('statRecording', 'Recording', recording, true);
+      bar('statToUpload', 'Waiting', clips.filter(clip => !clip.yt_video_id && uploads[clip.id] !== 'uploading').length, false);
+      bar('statUploading', 'Uploading', uploading, true);
+      bar('statLive', 'On YouTube', clips.filter(clip => clip.yt_video_id).length, false);
       const bytes = recordings.reduce((total, job) => total + (job.recording_bytes || 0), 0);
       $('recordingTotal').textContent = recordings.length ? `${recordings.length} saved · ${sizeLabel(bytes)} on disk` : 'Delete source recordings here to free disk space.';
       $('liveTiming').textContent = config.youtube || config.twitch

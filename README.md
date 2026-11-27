@@ -147,3 +147,7 @@ MIT licensed.
 ## Recording quality
 
 Settings → Recording picks the Twitch quality used for the next recording (Best 1080p60, 720p60, 720p30, 480p). If `recorder.log` shows `Sequence gap of N segments`, the laptop or internet can't keep up with the stream and clips can freeze at the start: choose 720p 30fps.
+
+## Every upload: hashtags and subtitles
+
+Settings → Every upload. Hashtags you type there (for example `#gta6 #clipup`) are added to the end of every description on upload, skipping any already in it. "Burn subtitles into every upload" makes subtitles from the clip's speech on your computer (free) and sets their height with a slider. If you already added subtitles in Edit clip, turn it off or they show twice.
