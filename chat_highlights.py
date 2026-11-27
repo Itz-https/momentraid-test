@@ -66,6 +66,17 @@ class ChatBurst:
     at: float
     viewers: int
     score: float = 0.0  # 0-1, how far above normal chat; lets clips be ranked
+    kind: str = "chat"  # what spotted it: chat, sound, motion, or several joined with "+"
+
+
+_REASONS = {"sound": "The stream got much louder than usual.", "motion": "The picture changed a lot."}
+
+
+def _reason(burst: ChatBurst) -> str:
+    kinds = burst.kind.split("+")
+    return " ".join(
+        f"{burst.viewers} different viewers reacted in six seconds of Twitch chat." if kind == "chat" else _REASONS[kind]
+        for kind in kinds)
 
 
 @dataclass
@@ -111,6 +122,28 @@ class ChatReactions:
                 "required_viewers": self._threshold, "pending": len(self._pending),
             }
 
+    def _offer(self, at: float, viewers: int, score: float, kind: str) -> None:
+        """Queue a moment. One already queued within a clip length is the same moment: keep its start and peak, and
+        raise its score when a different signal agrees. The caller holds the lock."""
+        for index, old in enumerate(self._pending):
+            if abs(old.at - at) < _CLIP_LENGTH:
+                kinds = old.kind.split("+")
+                if kind not in kinds:
+                    kinds.append(kind)
+                bonus = .15 if len(kinds) > len(old.kind.split("+")) else 0
+                self._pending[index] = ChatBurst(old.at, max(old.viewers, viewers),
+                                                 min(1.0, max(old.score, score) + bonus), "+".join(kinds))
+                return
+        if abs(at - self._last_at) < _CLIP_LENGTH:
+            return  # that moment was already clipped
+        queue = sorted([*self._pending, ChatBurst(at, viewers, score, kind)], key=lambda burst: burst.at)
+        self._pending = deque(queue, maxlen=64)
+        self._last_at = max(self._last_at, at)
+
+    def add_signal(self, at: float, score: float, kind: str) -> None:
+        with self._lock:
+            self._offer(at, 0, score, kind)
+
     def _advance(self, slot: int) -> None:
         previous = self._slot
         if previous is None:
@@ -136,12 +169,7 @@ class ChatReactions:
             position = max(bucket.position for bucket in recent)
             at = max(0.0, position - _REACTION_LAG)
             score = min(1.0, max((viewers - usual) / spread / 10, requests / 6))
-            if at - self._last_at >= _CLIP_LENGTH:
-                self._pending.append(ChatBurst(at, viewers, score))
-                self._last_at = at
-            elif self._pending and self._pending[-1].at == self._last_at and score > self._pending[-1].score:
-                # Same moment still building: keep its start, record its peak strength.
-                self._pending[-1] = ChatBurst(self._last_at, viewers, score)
+            self._offer(at, viewers, score, "chat")
         oldest = slot - _BURST_BUCKETS - _BASELINE_BUCKETS
         self._buckets = {at: bucket for at, bucket in self._buckets.items() if at > oldest}
         self._slot = slot
@@ -264,8 +292,8 @@ class ChatClipEditor:
                 check_active()
                 published = on_clip({
                     "path": str(destination), "start": round(start, 3), "length": length,
-                    "score": burst.score, "title": "Twitch chat reaction",
-                    "reason": f"{burst.viewers} different viewers reacted in six seconds of Twitch chat.",
+                    "score": burst.score, "title": "Twitch chat reaction" if burst.kind == "chat" else "Stream highlight",
+                    "reason": _reason(burst),
                 })
             finally:
                 if not published:
