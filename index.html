@@ -180,6 +180,12 @@
     .logo-stage img { position: absolute; transform: translate(-50%, -50%); cursor: grab; user-select: none; -webkit-user-drag: none; }
     .auto-box output { min-width: 3ch; text-align: right; color: var(--muted); }
     .auto-box input[type=range] { flex: 1; }
+    .review-card { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--input); }
+    .review-card video { display: block; width: 100%; aspect-ratio: 9 / 16; max-height: 60vh; object-fit: contain; background: var(--media); }
+    .review-card .review-body { padding: 14px; display: grid; gap: 8px; }
+    .review-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .review-buttons .wide { grid-column: 1 / -1; }
+    .review-buttons .button { min-height: 48px; font-size: 16px; }
     .badge { display: inline-block; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; background: var(--surface); color: var(--muted); }
     .badge.ok { background: color-mix(in srgb, var(--green) 20%, transparent); color: var(--green); }
     .badge.bad { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
@@ -359,7 +365,7 @@
     }
     @media (max-width: 700px) {
       :root { scroll-padding-top: 118px; }
-      .topbar .shell { grid-template-columns: minmax(0, 1fr) auto; padding-block: 8px; gap: 8px; }
+      .topbar .shell { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding-block: 8px; gap: 8px; }
       .topbar nav { grid-row: 2; grid-column: 1 / -1; gap: 3px; justify-content: space-between; }
       .topbar nav a { flex: 1; text-align: center; padding-inline: 4px; }
       main { padding-top: 22px; }
@@ -395,6 +401,7 @@
     <a href="#watch" class="brand"><span class="mark" aria-hidden="true">↯</span><span>Moment<span class="brand-accent">Raid</span></span></a>
     <nav aria-label="Workspace">
       <a href="#watch" data-nav="watch" aria-current="page">Watchlist</a>
+      <a href="#review" data-nav="review">Review</a>
       <a href="#library" data-nav="library">Clip Library</a>
       <a href="#settings" data-nav="settings">Settings</a>
     </nav>
@@ -526,10 +533,14 @@
       </section>
     </div>
   </section>
+  <section class="screen screen-narrow" id="review" data-screen aria-labelledby="reviewTitle" hidden>
+    <div class="screen-heading"><div><h1 id="reviewTitle" tabindex="-1">Review</h1><p id="reviewCount">Loading…</p></div></div>
+    <div id="reviewBox"></div>
+  </section>
   <section class="screen" id="settings" data-screen aria-labelledby="settingsTitle" hidden>
-    <div class="screen-heading"><div><h1 id="settingsTitle" tabindex="-1">Settings</h1><p>Gemini AI and YouTube upload.</p></div></div>
+    <div class="screen-heading"><div><h1 id="settingsTitle" tabindex="-1">Settings</h1><p>Tap a section to open it.</p></div></div>
     <section class="panel">
-        <details class="divider" id="qualityPanel" open>
+        <details class="divider" id="qualityPanel">
           <summary>Gemini setup and status · <span id="qualityConfigured">Checking settings</span></summary>
           <dl class="quality-status-list">
             <div><dt>Latest job</dt><dd id="qualityLatest">Loading review history…</dd></div>
@@ -544,7 +555,7 @@
             <span id="qualityTestResult" class="hint" role="status"></span>
           </div>
         </details>
-        <details class="divider" id="youtubePanel" open>
+        <details class="divider" id="youtubePanel">
           <summary>YouTube upload · <span id="youtubeState">Checking</span></summary>
           <p class="hint" id="youtubeHelp"></p>
           <p class="hint" id="youtubeCode" hidden></p>
@@ -561,8 +572,8 @@
             <p class="hint" id="autoToday"></p>
           </div>
         </details>
-        <details class="divider" id="logoPanel" open>
-          <summary>Logo</summary>
+        <details class="divider" id="logoPanel">
+          <summary>Logo <span class="hint" id="logoSum"></span></summary>
           <div class="auto-box">
             <label>Upload a PNG, JPG or WebP <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp"></label>
             <div id="logoEditor" hidden>
@@ -583,8 +594,8 @@
             </div>
           </div>
         </details>
-        <details class="divider" id="chatPanel" open>
-          <summary>Chat detection</summary>
+        <details class="divider" id="chatPanel">
+          <summary>Chat detection <span class="hint" id="chatSum"></span></summary>
           <div class="auto-box">
             <label>What counts as an exciting moment
               <select id="chatMode">
@@ -597,24 +608,24 @@
             <div class="actions"><button class="button accent-button" type="button" id="chatSave">Save</button></div>
           </div>
         </details>
-        <details class="divider" id="recordPanel" open>
-          <summary>Recording</summary>
+        <details class="divider" id="recordPanel">
+          <summary>Recording <span class="hint" id="recordSum"></span></summary>
           <div class="auto-box">
             <label>Stream quality
               <select id="recordQuality"><option value="best">Best (1080p60)</option><option value="720p60">720p 60fps</option><option value="720p30">720p 30fps</option><option value="480p">480p</option></select></label>
             <p class="hint">Applies to the next recording. If clips freeze or the log shows "Sequence gap", your laptop or internet can't keep up: pick 720p 30fps.</p>
           </div>
         </details>
-        <details class="divider" id="captionPanel" open>
-          <summary>Captions</summary>
+        <details class="divider" id="captionPanel">
+          <summary>Captions <span class="hint" id="captionSum"></span></summary>
           <div class="auto-box">
             <label>How Gemini writes captions
               <select id="captionMode"><option value="watch">Watch the clip (best)</option><option value="text">Text only (saves Gemini)</option></select></label>
             <p class="hint">Text only sends Gemini the creator, chat reaction and what was said, not the video. Much cheaper, but it can't see what happens on screen.</p>
           </div>
         </details>
-        <details class="divider" id="storagePanel" open>
-          <summary>Storage</summary>
+        <details class="divider" id="storagePanel">
+          <summary>Storage <span class="hint" id="storageSum"></span></summary>
           <div class="auto-box">
             <label>Delete rejected clips after (days, 0 = never) <input type="number" id="rejectDays" min="0" max="365" step="1" value="0"></label>
             <p class="hint">Only clips you tapped Reject on. Saved clips are never deleted. Deleting cannot be undone.</p>
@@ -1666,6 +1677,65 @@
     savedSections.set(id, html);
   }
 
+  // Check often while it uploads, so the result shows within seconds, not at the next 12 s refresh.
+  function watchUpload(id) {
+    let checks = 0;
+    const watch = setInterval(() => {
+      if (overview.youtube.uploads[id] !== 'uploading' || ++checks > 200) clearInterval(watch);
+      else refresh();
+    }, 3000);
+  }
+
+  const reviewSkipped = new Set();
+  let reviewShown = '';
+
+  function renderReview(clips) {
+    const yt = overview.youtube || {}, uploads = yt.uploads || {}, box = $('reviewBox');
+    const queue = clips.filter(c => !c.yt_video_id && c.approval !== 'rejected' && uploads[c.id] !== 'uploading' && !reviewSkipped.has(c.id));
+    $('reviewCount').textContent = queue.length ? queue.length + ' waiting' : 'Nothing waiting';
+    document.querySelector('[data-nav="review"]').textContent = queue.length ? `Review (${queue.length})` : 'Review';
+    const clip = queue.find(c => c.id === reviewShown) || queue[0];
+    if (!clip) { reviewShown = ''; box.innerHTML = empty('<b>All caught up</b>New clips show up here.'); return; }
+    if (clip.id === reviewShown) return; // keep the video playing while the page refreshes
+    reviewShown = clip.id;
+    const route = `/api/clips/${encodeURIComponent(clip.id)}`;
+    box.innerHTML = `<div class="review-card">
+      <video controls playsinline preload="metadata" src="${route}/video"></video>
+      <div class="review-body">
+        <b>${escapeHtml(clip.yt_title || clip.title || clip.creator || 'Highlight')}</b>
+        <p class="hint">${escapeHtml(clip.reason || '')}</p>
+        <p class="hint">${yt.connected ? '' : 'Connect YouTube in Settings to upload.'}</p>
+        <div class="review-buttons">
+          <button class="button accent-button wide" type="button" data-review="approve" ${yt.connected ? '' : 'disabled'}>Approve &amp; upload</button>
+          <button class="button danger" type="button" data-review="reject">Reject</button>
+          <button class="button" type="button" data-review="skip">Skip</button>
+        </div>
+      </div></div>`;
+    for (const button of box.querySelectorAll('[data-review]')) {
+      button.addEventListener('click', async () => {
+        const live = overview.clips.find(c => c.id === clip.id) || clip, action = button.dataset.review;
+        button.disabled = true;
+        try {
+          if (action === 'approve') {
+            if ((live.yt_title || '').trim()) await sendJson(`${route}/caption`, { title: live.yt_title, description: live.yt_description || '', approval: 'approved' });
+            await sendJson(`${route}/publish`, {});
+            overview.youtube.uploads[clip.id] = 'uploading';
+            notify('Uploading. This can take a minute.');
+            watchUpload(clip.id);
+          } else if (action === 'reject') {
+            await sendJson(`${route}/caption`, { title: live.yt_title || '', description: live.yt_description || '', approval: 'rejected' });
+            live.approval = 'rejected';
+          } else reviewSkipped.add(clip.id);
+          reviewShown = '';
+          updateClipLibrary(overview.clips);
+        } catch (error) {
+          button.disabled = false;
+          notify(error.message || 'That did not work.');
+        }
+      });
+    }
+  }
+
   function clipCard(id) {
     const article = document.createElement('article');
     article.className = 'clip-card';
@@ -1718,12 +1788,7 @@
         overview.youtube.uploads[id] = 'uploading';
         updateClipLibrary(overview.clips);
         notify('Writing the caption if needed, then uploading. This can take a minute.');
-        // Check often while it uploads, so the result shows within seconds, not at the next 12 s refresh.
-        let checks = 0;
-        const watch = setInterval(() => {
-          if (overview.youtube.uploads[id] !== 'uploading' || ++checks > 200) clearInterval(watch);
-          else refresh();
-        }, 3000);
+        watchUpload(id);
       } catch (error) {
         uploadButton.disabled = false;
         notify(error.message || 'Could not start the upload.');
@@ -1862,6 +1927,12 @@
       $('chatWords').value = overview.chat?.words ?? '';
       $('chatWords').disabled = $('chatMode').value !== 'action';
     }
+    const mode = { reactions: 'Reactions', action: 'Action words', any: 'Any chat spike' };
+    $('chatSum').textContent = '· ' + (mode[overview.chat?.mode] || 'Reactions');
+    $('recordSum').textContent = '· ' + ({ best: 'Best 1080p60', '720p60': '720p 60fps', '720p30': '720p 30fps', '480p': '480p' }[overview.record_quality] || 'Best');
+    $('captionSum').textContent = '· ' + (overview.caption_mode === 'text' ? 'Text only' : 'Watch the clip');
+    $('storageSum').textContent = '· ' + (overview.reject_days > 0 ? `delete rejected after ${overview.reject_days} days` : 'keep rejected clips');
+    $('logoSum').textContent = '· ' + (overview.logo?.exists ? 'set' : 'none');
     if (document.activeElement !== $('recordQuality')) $('recordQuality').value = overview.record_quality || 'best';
     if (document.activeElement !== $('captionMode')) $('captionMode').value = overview.caption_mode || 'watch';
     if (document.activeElement !== $('rejectDays')) $('rejectDays').value = overview.reject_days || 0;
@@ -2046,6 +2117,7 @@
 
   function updateClipLibrary(allClips) {
     renderYoutube();
+    renderReview(allClips);
     const clips = shownClips(allClips);
     const saved = allClips.filter(clip => clip.saved).length;
     const space = overview.disk_free_bytes;
