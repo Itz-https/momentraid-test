@@ -1924,6 +1924,7 @@ def overview():
                     "uploads": dict(youtube_uploads),
                     "auto": {**auto_upload_settings(), "today": auto_upload_today()}},
         "reject_days": int(app_setting("reject_days", "0")),
+        "upload_options": upload_options(),
         "logo": {"exists": LOGO_FILE.exists(), **logo_settings()},
         "caption_mode": app_setting("caption_mode", "watch"),
         "record_quality": app_setting("record_quality", "best"),
@@ -2539,13 +2540,20 @@ def youtube_login_check():
 def upload_to_youtube(clip_id: str, path: Path, title: str, description: str, privacy: str = "") -> None:
     try:
         token = youtube.access_token(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, youtube_refresh_token())
-        with tempfile.TemporaryDirectory() as tmp:  # the logo goes on a copy; the saved clip stays clean
+        with tempfile.TemporaryDirectory() as tmp:  # subtitles and logo go on a copy; the saved clip stays clean
+            options = upload_options()
+            if options["subtitles"]:
+                cues = transcribe_clip(path, DATA / "speech_models")
+                if cues:  # no speech: nothing to burn in
+                    subtitled = Path(tmp) / "with-subtitles.mp4"
+                    render_clip_edit(path, subtitled, ClipEdit(subtitles=cues, subtitle_position=options["subtitle_pos"]))
+                    path = subtitled
             settings = logo_settings()
             if settings["on"] and LOGO_FILE.exists():
                 stamped = Path(tmp) / "with-logo.mp4"
                 logo.render(path, stamped, LOGO_FILE, settings)
                 path = stamped
-            video_id = youtube.upload(path, title, description, privacy or youtube_privacy(), token)
+            video_id = youtube.upload(path, title, add_hashtags(description), privacy or youtube_privacy(), token)
         modify("UPDATE clips SET yt_video_id=? WHERE id=?", (video_id, clip_id))
         youtube_uploads.pop(clip_id, None)
     except (youtube.YouTubeError, ProcessingError) as exc:
@@ -2553,6 +2561,35 @@ def upload_to_youtube(clip_id: str, path: Path, title: str, description: str, pr
     except Exception as exc:  # The upload runs in a thread; report instead of dying silently.
         print(f"YouTube upload failed ({type(exc).__name__}).", file=sys.stderr)
         youtube_uploads[clip_id] = "The upload failed. Try again."
+
+
+def upload_options() -> dict:
+    return {"hashtags": app_setting("hashtags"), "subtitles": app_setting("upload_subtitles") == "1",
+            "subtitle_pos": float(app_setting("subtitle_pos", "0.76"))}
+
+
+def add_hashtags(description: str) -> str:
+    """Append the always-on hashtags that the description does not already have (YouTube reads at most 15)."""
+    tags = {}
+    for word in re.split(r"[\s,]+", app_setting("hashtags")):
+        if word.strip("#"):
+            tags.setdefault(word.lstrip("#").lower(), "#" + word.lstrip("#"))
+    new = [tag for key, tag in tags.items() if "#" + key not in description.lower()][:15]
+    return f"{description.rstrip()}\n\n{' '.join(new)}".strip() if new else description
+
+
+class UploadOptions(BaseModel):
+    hashtags: str = Field("", max_length=300)
+    subtitles: bool = False
+    subtitle_pos: float = Field(.76, ge=.1, le=.9)  # height of the subtitles, as a fraction of the frame
+
+
+@app.post("/api/upload/options")
+def set_upload_options(body: UploadOptions):
+    set_app_setting("hashtags", body.hashtags.strip())
+    set_app_setting("upload_subtitles", "1" if body.subtitles else "0")
+    set_app_setting("subtitle_pos", body.subtitle_pos)
+    return upload_options()
 
 
 LOGO_FILE = DATA / "logo.png"
