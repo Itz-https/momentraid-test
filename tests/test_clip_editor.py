@@ -287,7 +287,7 @@ def test_bad_privacy_value_in_env_falls_back_to_private(library, monkeypatch):
 def test_caption_mode_setting_saves_and_rejects_unknown_values(library):
     client, _ = library
     assert client.get("/api/overview").json()["caption_mode"] == "watch"
-    assert client.post("/api/captions/mode", json={"mode": "text"}).json() == {"mode": "text"}
+    assert client.post("/api/captions/mode", json={"mode": "text"}).json() == {"mode": "text", "per_day": 10}
     assert client.get("/api/overview").json()["caption_mode"] == "text"
     assert client.post("/api/captions/mode", json={"mode": "other"}).status_code == 422
 
@@ -350,7 +350,7 @@ def test_chat_mode_setting_saves_and_the_detector_uses_it(library):
     assert service.chat_words() == ""  # default: only laughing and shock
     assert client.post("/api/chat/mode", json={"mode": "action", "words": "rob, car"}).json()["mode"] == "action"
     assert service.chat_words() == "rob, car"
-    assert client.get("/api/overview").json()["chat"] == {"mode": "action", "words": "rob, car"}
+    assert client.get("/api/overview").json()["chat"] == {"mode": "action", "words": "rob, car", "sound": True, "motion": True}
     assert client.post("/api/chat/mode", json={"mode": "bad", "words": ""}).status_code == 422
 
 
@@ -392,3 +392,15 @@ def test_upload_adds_hashtags_and_burns_subtitles_when_on(library, monkeypatch, 
     service.upload_to_youtube("hs", path, "T", "Nice clip #x")
     assert sent == [(b"clip", "Nice clip #x")]
     assert client.post("/api/upload/options", json={"subtitle_pos": 2}).status_code == 422
+
+
+def test_daily_caption_cap(library):
+    service.set_app_setting("caption_per_day", 2)
+    assert [service.caption_slot() for _ in range(3)] == [True, True, False]
+    service.set_app_setting("caption_per_day", 0)
+    assert service.caption_slot() is False
+    client, _ = library
+    assert client.post("/api/captions/mode", json={"mode": "text", "per_day": 7}).json() == {"mode": "text", "per_day": 7}
+    assert client.get("/api/overview").json()["caption_per_day"] == 7
+    assert client.post("/api/chat/mode", json={"mode": "any", "sound": False}).json()["motion"] is True
+    assert client.get("/api/overview").json()["chat"]["sound"] is False

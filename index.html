@@ -606,7 +606,9 @@
                 <option value="any">Any chat spike (everything)</option>
               </select></label>
             <label>Action words, separated by commas <textarea id="chatWords" rows="3" maxlength="1000"></textarea></label>
-            <p class="hint">A clip is made when many different people use these words at once, far above how busy chat normally is. "Any chat spike" can also catch raids and giveaways. Changes apply from the next recording.</p>
+            <label class="checkline"><input type="checkbox" id="sigSound"> Also clip when the stream gets much louder</label>
+            <label class="checkline"><input type="checkbox" id="sigMotion"> Also clip big changes on screen</label>
+            <p class="hint">A clip is made when many different people use these words at once, far above how busy chat normally is. Loud or busy moments can also make a clip on their own, compared with that stream's usual level. A clip where chat, sound and picture agree scores higher. "Any chat spike" can also catch raids and giveaways. Changes apply from the next recording.</p>
             <div class="actions"><button class="button accent-button" type="button" id="chatSave">Save</button></div>
           </div>
         </details>
@@ -623,6 +625,7 @@
           <div class="auto-box">
             <label>How Gemini writes captions
               <select id="captionMode"><option value="watch">Watch the clip (best)</option><option value="text">Text only (saves Gemini)</option></select></label>
+            <label>Captions written automatically per day (0 = only when I press Write with AI) <input type="number" id="captionPerDay" min="0" max="500" step="1" value="10"></label>
             <p class="hint">Text only sends Gemini the creator, chat reaction and what was said, not the video. Much cheaper, but it can't see what happens on screen.</p>
           </div>
         </details>
@@ -1870,6 +1873,8 @@
       $('chatMode').value = overview.chat?.mode || 'reactions';
       $('chatWords').value = overview.chat?.words ?? '';
       $('chatWords').disabled = $('chatMode').value !== 'action';
+      $('sigSound').checked = overview.chat?.sound !== false;
+      $('sigMotion').checked = overview.chat?.motion !== false;
     }
     const mode = { reactions: 'Reactions', action: 'Action words', any: 'Any chat spike' };
     $('chatSum').textContent = '· ' + (mode[overview.chat?.mode] || 'Reactions');
@@ -1882,6 +1887,7 @@
     $('upSubtitles').checked = Boolean(up.subtitles);
     if (document.activeElement !== $('upSubPos')) $('upSubPos').value = Math.round((up.subtitle_pos ?? .76) * 100);
     if (document.activeElement !== $('recordQuality')) $('recordQuality').value = overview.record_quality || 'best';
+    if (document.activeElement !== $('captionPerDay')) $('captionPerDay').value = overview.caption_per_day ?? 10;
     if (document.activeElement !== $('captionMode')) $('captionMode').value = overview.caption_mode || 'watch';
     $('autoPrivacy').value = auto.privacy || 'private';
     $('autoUpload').checked = !!auto.enabled;
@@ -2002,7 +2008,8 @@
   $('chatMode').addEventListener('change', () => { $('chatWords').disabled = $('chatMode').value !== 'action'; });
   $('chatSave').addEventListener('click', async () => {
     try {
-      overview.chat = await sendJson('/api/chat/mode', { mode: $('chatMode').value, words: $('chatWords').value });
+      overview.chat = await sendJson('/api/chat/mode', {
+        mode: $('chatMode').value, words: $('chatWords').value, sound: $('sigSound').checked, motion: $('sigMotion').checked });
       notify('Saved. It applies from the next recording.');
     } catch (error) {
       notify(error.message || 'Could not save.');
@@ -2028,10 +2035,10 @@
       notify(error.message || 'Could not save.');
     }
   });
-  $('captionMode').addEventListener('change', async () => {
+  for (const id of ['captionMode', 'captionPerDay']) $(id).addEventListener('change', async () => {
     try {
-      await sendJson('/api/captions/mode', { mode: $('captionMode').value });
-      notify($('captionMode').value === 'text' ? 'Captions use text only now.' : 'Gemini will watch each clip for captions.');
+      await sendJson('/api/captions/mode', { mode: $('captionMode').value, per_day: Number($('captionPerDay').value) });
+      notify('Saved.');
     } catch (error) {
       notify(error.message || 'Could not save.');
     }

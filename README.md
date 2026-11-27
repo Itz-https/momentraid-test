@@ -151,3 +151,7 @@ Settings → Recording picks the Twitch quality used for the next recording (Bes
 ## Every upload: hashtags and subtitles
 
 Settings → Every upload. Hashtags you type there (for example `#gta6 #clipup`) are added to the end of every description on upload, skipping any already in it. "Burn subtitles into every upload" makes subtitles from the clip's speech on your computer (free) and sets their height with a slider. If you already added subtitles in Edit clip, turn it off or they show twice.
+
+## Sound and motion detection
+
+Besides chat, a clip can also start from the stream getting much louder, or the picture changing a lot. Both are compared with that stream's own usual level, so a loud streamer is not constantly clipped. No AI is used, only ffmpeg on your computer. When chat, sound and picture agree on one moment, that clip scores higher. Turn each off in Settings → Chat detection. Automatic Gemini captions are capped per day in Settings → Captions.

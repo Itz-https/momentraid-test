@@ -39,6 +39,7 @@ import captions
 import logo
 import youtube
 from chat_highlights import CapturePosition, ChatClipEditor, ChatReactions
+from media_signals import MediaSignals
 from clip_editor import ClipEdit, render_clip_edit, transcribe_clip
 from engine import (FACE_CAM_PRESETS, REEL_LAYOUTS, FacecamCrop, PanelOffsets, ProcessingError,
                     ffprobe_duration, make_highlights, render_short, validate_facecam_crop,
@@ -305,6 +306,18 @@ def auto_upload(clip_id: str, score: float) -> None:
         set_app_setting("auto_count", max(0, auto_upload_today() - 1))
 
 
+def caption_slot() -> bool:
+    """Reserve one automatic caption for today. False once the daily cap is used up, so a busy stream cannot burn the Gemini quota."""
+    with control_lock:
+        today = date.today().isoformat()
+        used = int(app_setting("caption_count", "0")) if app_setting("caption_day") == today else 0
+        if used >= int(app_setting("caption_per_day", "10")):
+            return False
+        set_app_setting("caption_day", today)
+        set_app_setting("caption_count", used + 1)
+        return True
+
+
 def caption_then_upload(clip_id: str, score: float) -> None:
     if not write_caption(clip_id)[0]:
         auto_upload(clip_id, score)
@@ -335,7 +348,7 @@ def save_clip_if_running(job_id: str, item: dict) -> str | bool:
                             datetime.now(timezone.utc).isoformat(timespec="seconds")))
             except sqlite3.Error:
                 pass  # The optional timeline must not prevent saving an export.
-    if GEMINI_API_KEY and item.get("score", 0) >= AUTO_CAPTION_MIN_SCORE:
+    if GEMINI_API_KEY and item.get("score", 0) >= AUTO_CAPTION_MIN_SCORE and caption_slot():
         threading.Thread(target=caption_then_upload, args=(clip_id, item.get("score", 0)), daemon=True, name="caption").start()
     return clip_id
 
@@ -1147,6 +1160,7 @@ def record_job(job_id: str, stream_url: str, creator: str):
     capture_position = CapturePosition()
     reactions = ChatReactions(words=chat_words(), anything=app_setting("chat_mode") == "any")
     chat_editor = ChatClipEditor(reactions)
+    signals = MediaSignals()
     live_clips = [0]
     log_lock = threading.Lock()
     quality_warning = ""
@@ -1297,6 +1311,9 @@ def record_job(job_id: str, stream_url: str, creator: str):
                 record_job_activity(job_id, "chat_editing",
                                     f"Segment {index + 1} finished. Matching Twitch reactions to the recording.")
             previous_count = live_clips[0]
+            for at, score, kind in signals.analyze(source, offset, sound=app_setting("signal_sound", "1") == "1",
+                                                   motion=app_setting("signal_motion", "1") == "1"):
+                reactions.add_signal(at, score, kind)
             chat_editor.render_ready(CLIPS / job_id / "chat", creator, finished=writer_done.is_set(),
                                      check_active=check_capture_active, on_clip=add_live_clip,
                                      on_error=log_issue, **framing)
@@ -1927,8 +1944,10 @@ def overview():
         "upload_options": upload_options(),
         "logo": {"exists": LOGO_FILE.exists(), **logo_settings()},
         "caption_mode": app_setting("caption_mode", "watch"),
+        "caption_per_day": int(app_setting("caption_per_day", "10")),
         "record_quality": app_setting("record_quality", "best"),
-        "chat": {"mode": app_setting("chat_mode", "reactions"), "words": app_setting("chat_words", ACTION_WORDS)},
+        "chat": {"mode": app_setting("chat_mode", "reactions"), "words": app_setting("chat_words", ACTION_WORDS),
+                 "sound": app_setting("signal_sound", "1") == "1", "motion": app_setting("signal_motion", "1") == "1"},
         "config": {"youtube": bool(YT_KEY), "twitch": bool(TWITCH_ID and TWITCH_SECRET),
                    "twitch_chat_connected": twitch_chat_auth.connected,
                    "telegram": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT),
@@ -2681,13 +2700,17 @@ def chat_words() -> str:
 class ChatMode(BaseModel):
     mode: Literal["reactions", "action", "any"]
     words: str = Field(ACTION_WORDS, max_length=1000)
+    sound: bool = True  # also clip moments where the stream gets much louder
+    motion: bool = True  # also clip big changes on screen
 
 
 @app.post("/api/chat/mode")
 def set_chat_mode(body: ChatMode):
     set_app_setting("chat_mode", body.mode)
     set_app_setting("chat_words", body.words)
-    return {"mode": body.mode, "words": body.words}
+    set_app_setting("signal_sound", "1" if body.sound else "0")
+    set_app_setting("signal_motion", "1" if body.motion else "0")
+    return {"mode": body.mode, "words": body.words, "sound": body.sound, "motion": body.motion}
 
 
 # Lower qualities keep a slow laptop or connection from falling behind live and dropping segments.
@@ -2707,12 +2730,14 @@ def set_record_quality(body: RecordQuality):
 
 class CaptionMode(BaseModel):
     mode: Literal["watch", "text"]
+    per_day: int = Field(10, ge=0, le=500)  # automatic captions per day; 0 = only when you press Write with AI
 
 
 @app.post("/api/captions/mode")
 def set_caption_mode(body: CaptionMode):
     set_app_setting("caption_mode", body.mode)
-    return {"mode": body.mode}
+    set_app_setting("caption_per_day", body.per_day)
+    return {"mode": body.mode, "per_day": body.per_day}
 
 
 @app.post("/api/clips/{clip_id}/youtube")
